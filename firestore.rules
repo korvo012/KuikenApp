@@ -1,0 +1,137 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserRegistration(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+             data.login is string && data.login.size() >= 3 && data.login.size() <= 40 &&
+             data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 25 &&
+             data.email is string && data.email.size() >= 5 && data.email.size() <= 100 &&
+             data.passwordHash is string && data.passwordHash.size() == 64 &&
+             data.roleLabel is string && data.roleLabel.size() >= 1 && data.roleLabel.size() <= 40 &&
+             data.areaName is string && data.areaName.size() >= 1 && data.areaName.size() <= 80 &&
+             (data.latitude is float || data.latitude is int) && data.latitude >= -90 && data.latitude <= 90 &&
+             (data.longitude is float || data.longitude is int) && data.longitude >= -180 && data.longitude <= 180;
+    }
+
+    function isValidMapPin(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+             data.login is string && data.login.size() >= 3 && data.login.size() <= 40 &&
+             data.roleLabel is string && data.roleLabel.size() >= 1 && data.roleLabel.size() <= 40 &&
+             data.areaName is string && data.areaName.size() >= 1 && data.areaName.size() <= 80 &&
+             data.schoolCode is string && data.schoolCode == 'kuiken_2010' &&
+             data.visibleOnMap is bool &&
+             (data.latitude is float || data.latitude is int) && data.latitude >= -90 && data.latitude <= 90 &&
+             (data.longitude is float || data.longitude is int) && data.longitude >= -180 && data.longitude <= 180;
+    }
+
+    // Owner-only private registration record (contains PII: phone, email, passwordHash)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll([
+                         'userId', 'fullName', 'login', 'phone', 'email',
+                         'passwordHash', 'roleLabel', 'areaName', 'latitude', 'longitude',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'fullName', 'login', 'phone', 'email',
+                         'passwordHash', 'roleLabel', 'areaName', 'latitude', 'longitude',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidUserRegistration(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserRegistration(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'fullName', 'login', 'phone', 'email', 'passwordHash',
+                         'roleLabel', 'areaName', 'latitude', 'longitude', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Public non-PII map pins for authenticated Kuiken School community users
+    match /map_pins/{userId} {
+      allow get: if isSignedIn() &&
+                    isValidId(userId) &&
+                    (existing().userId == request.auth.uid ||
+                     (existing().schoolCode == 'kuiken_2010' && existing().visibleOnMap == true));
+
+      allow list: if isSignedIn() &&
+                     existing().schoolCode == 'kuiken_2010' &&
+                     existing().visibleOnMap == true;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll([
+                         'userId', 'fullName', 'login', 'roleLabel', 'areaName',
+                         'schoolCode', 'visibleOnMap', 'latitude', 'longitude',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'fullName', 'login', 'roleLabel', 'areaName',
+                         'schoolCode', 'visibleOnMap', 'latitude', 'longitude',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidMapPin(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidMapPin(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().schoolCode == existing().schoolCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'fullName', 'login', 'roleLabel', 'areaName',
+                         'visibleOnMap', 'latitude', 'longitude', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+  }
+}

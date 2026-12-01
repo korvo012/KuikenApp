@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Күйкен мектебі</string>
+    <string name="school_full_name_kk">«Күйкен жалпы білім беретін мектеп» КММ</string>
+    <string name="school_full_name_ru">КГУ «Общеобразовательная школа Куйкен»</string>
+    <string name="widget_schedule_name">Сабақ кестесі • Күйкен</string>
+    <string name="widget_schedule_description">Бүгінгі қоңырау және сабақ кестесі мен ағымдағы сабақ мәртебесі</string>
+    <string name="widget_teacher_name">Мұғалім кестесі • Күйкен</string>
+    <string name="widget_teacher_description">Таңдалған мұғалімнің бүгінгі сабақ кестесі мен кабинеті</string>
+</resources>

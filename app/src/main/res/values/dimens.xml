@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="kuiken_widget_min_width">250dp</dimen>
+    <dimen name="kuiken_widget_min_height">110dp</dimen>
+    <dimen name="kuiken_widget_min_resize_width">180dp</dimen>
+    <dimen name="kuiken_widget_min_resize_height">110dp</dimen>
+    <dimen name="kuiken_widget_max_resize_width">520dp</dimen>
+    <dimen name="kuiken_widget_max_resize_height">480dp</dimen>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "Күйкен мектебі",
+  "description": "«Күйкен жалпы білім беретін мектеп» КММ (kuikenmektep.edu.kz) ресми сайтының мобильді қосымшасы.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

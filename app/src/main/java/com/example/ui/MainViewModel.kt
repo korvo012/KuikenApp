@@ -1,0 +1,949 @@
+package com.example.ui
+
+import android.app.Application
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.ClassScheduleBundle
+import com.example.data.ClassScheduleRepository
+import com.example.data.LocalRegistrationRecord
+import com.example.data.ScheduleMutationHelper
+import com.example.data.SchoolRepository
+import com.example.data.UserPrefsRepository
+import com.example.model.AppLanguage
+import com.example.model.BellPeriod
+import com.example.model.ClassLessonItem
+import com.example.model.ClassSchedule
+import com.example.model.LiveBellSummary
+import com.example.model.PortalQuickLink
+import com.example.model.SchoolFacts
+import com.example.model.SchoolLifeCategory
+import com.example.model.SchoolLifeSection
+import com.example.model.SchoolNewsItem
+import com.example.model.SchoolShift
+import com.example.model.TeacherLessonItem
+import com.example.model.TeacherSchedule
+import com.example.model.ThemePreference
+import com.example.notifications.LessonReminderScheduler
+import com.example.notifications.LockScreenScheduleNotifier
+import com.example.widget.KuikenScheduleWidget
+import com.example.widget.KuikenTeacherWidget
+import java.util.Calendar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+enum class AppDestination(val route: String) {
+  HOME("home"),
+  NEWS("news"),
+  SCHEDULE("schedule"),
+  SCHOOL_LIFE("school_life"),
+  PORTAL("portal"),
+  CONTACTS("contacts"),
+}
+
+@Immutable
+sealed interface NewsUiState {
+  data object Loading : NewsUiState
+  @Immutable
+  data class Success(
+    val items: List<SchoolNewsItem>,
+    val isLive: Boolean,
+    val isRefreshing: Boolean = false,
+    val sourceName: String? = null,
+    val errorDetail: String? = null,
+    val diagnostics: List<String> = emptyList(),
+  ) : NewsUiState
+}
+
+@Immutable
+sealed interface FacebookPublishEvent {
+  data class PublishedDirect(val postUrl: String) : FacebookPublishEvent
+  data class OpenComposer(val formattedMessage: String, val pageUrl: String) : FacebookPublishEvent
+}
+
+@Immutable
+data class PortalTarget(
+  val url: String = SchoolRepository.PORTAL_URL,
+  val requestNonce: Long = 0L,
+)
+
+@Immutable
+data class MainUiState(
+  val language: AppLanguage = AppLanguage.KK,
+  val themePreference: ThemePreference = ThemePreference.SYSTEM,
+  val schoolFacts: SchoolFacts,
+  val liveBell: LiveBellSummary,
+  val selectedShift: SchoolShift,
+  val firstShiftPeriods: List<BellPeriod> = emptyList(),
+  val secondShiftPeriods: List<BellPeriod> = emptyList(),
+  val newsState: NewsUiState = NewsUiState.Loading,
+  val facebookPageId: String = SchoolRepository.resolvedFacebookPageId(),
+  val hasCustomNews: Boolean = false,
+  val hasCustomSchedule: Boolean = false,
+  val hasCustomClassSchedule: Boolean = false,
+  val hasCustomTeachers: Boolean = false,
+  val selectedCategory: SchoolLifeCategory = SchoolLifeCategory.ALL,
+  val schoolLifeQuery: String = "",
+  val filteredSchoolLife: List<SchoolLifeSection> = emptyList(),
+  val portalQuickLinks: List<PortalQuickLink> = emptyList(),
+  val portalTarget: PortalTarget = PortalTarget(),
+  val activeDestination: AppDestination = AppDestination.HOME,
+  val localRegistration: LocalRegistrationRecord? = null,
+  val localLoginError: Boolean = false,
+  val localRegError: String? = null,
+  val isAdmin: Boolean = false,
+  val adminRegisteredUsers: List<LocalRegistrationRecord> = emptyList(),
+  val classSchedules: List<ClassSchedule> = emptyList(),
+  val teacherSchedules: List<TeacherSchedule> = emptyList(),
+  val selectedClassName: String = "5 «А»",
+  val selectedWeekdayIndex: Int = 0,
+  val selectedTeacherId: Int? = null,
+  val remindersEnabled: Boolean = false,
+  val lockScreenWidgetEnabled: Boolean = false,
+  val nextReminderText: String? = null,
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+  private val prefsRepository = UserPrefsRepository(application.applicationContext)
+  private val schoolRepository = SchoolRepository()
+  private val classScheduleRepository = ClassScheduleRepository()
+
+  private var clockOffsetMs: Long = 0L
+  private var isOnlineTimeSynced: Boolean = false
+  private var latestFirstShift: List<BellPeriod> = schoolRepository.firstShiftPeriods
+  private var latestSecondShift: List<BellPeriod> = schoolRepository.secondShiftPeriods
+
+  private val _bellClockFlow = MutableStateFlow(schoolRepository.computeLiveBellSummary())
+  val liveBellState: StateFlow<LiveBellSummary> = _bellClockFlow.asStateFlow()
+
+  // Only emit upstream into MainUiState when minute/status/shift boundaries actually change,
+  // avoiding full-screen recomposition every second while LiveBellCard ticks independently.
+  private val bellBoundaryFlow =
+    _bellClockFlow.distinctUntilChangedBy { b ->
+      listOf(
+        b.status,
+        b.activeShift,
+        b.currentPeriod?.lessonNumber,
+        b.nextPeriod?.lessonNumber,
+        b.minutesRemaining,
+        b.dayOfWeek,
+        b.isOnlineTime,
+      )
+    }
+
+  private val _facebookEventFlow = MutableStateFlow<FacebookPublishEvent?>(null)
+  val facebookEvent: StateFlow<FacebookPublishEvent?> = _facebookEventFlow.asStateFlow()
+
+  private val selectedShiftFlow = MutableStateFlow(_bellClockFlow.value.activeShift)
+  private val newsStateFlow =
+    MutableStateFlow<NewsUiState>(
+      NewsUiState.Success(
+        items = schoolRepository.baselineNews,
+        isLive = false,
+        isRefreshing = true,
+      )
+    )
+  private val selectedCategoryFlow = MutableStateFlow(SchoolLifeCategory.ALL)
+  private val queryFlow = MutableStateFlow("")
+  private val portalTargetFlow = MutableStateFlow(PortalTarget(SchoolRepository.PORTAL_URL, 0L))
+  private val activeDestinationFlow = MutableStateFlow(AppDestination.HOME)
+  private val localLoginErrorFlow = MutableStateFlow(false)
+  private val localRegErrorFlow = MutableStateFlow<String?>(null)
+  private val baseBundleFlow = MutableStateFlow(ClassScheduleBundle(emptyMap(), emptyList()))
+  private val selectedClassNameFlow = MutableStateFlow("5 «А»")
+  private val selectedWeekdayIndexFlow = MutableStateFlow(currentWeekdayIndex())
+
+  private val filteredSectionsFlow =
+    combine(selectedCategoryFlow, queryFlow, prefsRepository.languageFlow) { category, query, lang ->
+      Triple(category, query, lang)
+    }
+      .map { (category, query, lang) ->
+        val normalizedQuery = query.trim().lowercase()
+        val filtered =
+          schoolRepository.schoolLifeSections.filter { section ->
+            val matchesCat = category == SchoolLifeCategory.ALL || section.category == category
+            val matchesQuery =
+              normalizedQuery.isEmpty() ||
+                section.title.get(lang).lowercase().contains(normalizedQuery) ||
+                section.subtitle.get(lang).lowercase().contains(normalizedQuery) ||
+                section.description.get(lang).lowercase().contains(normalizedQuery) ||
+                section.highlights.any { it.get(lang).lowercase().contains(normalizedQuery) }
+            matchesCat && matchesQuery
+          }
+        FilterStateBundle(category, query, filtered)
+      }
+      .flowOn(Dispatchers.Default)
+
+  private val prefAndClockFlow =
+    combine(
+      prefsRepository.languageFlow,
+      prefsRepository.themePreferenceFlow,
+      bellBoundaryFlow,
+      selectedShiftFlow,
+    ) { lang, theme, bell, shift ->
+      Quad(lang, theme, bell, shift)
+    }
+
+  private val customContentFlow =
+    combine(
+      prefsRepository.customFirstShiftFlow,
+      prefsRepository.customSecondShiftFlow,
+      prefsRepository.customNewsFlow,
+      prefsRepository.customClassSchedulesFlow,
+      prefsRepository.customTeachersFlow,
+    ) { firstCustom, secondCustom, newsCustom, classesCustom, teachersCustom ->
+      CustomContentBundle(firstCustom, secondCustom, newsCustom, classesCustom, teachersCustom)
+    }
+
+  private val localAuthStateFlow =
+    combine(
+      prefsRepository.localRegistrationFlow,
+      localLoginErrorFlow,
+      localRegErrorFlow,
+      prefsRepository.isAdminFlow,
+      prefsRepository.allLocalAccountsFlow,
+    ) { reg, loginErr, regErr, isAdmin, allUsers ->
+      LocalAuthBundle(
+        activeRecord = reg,
+        loginError = loginErr,
+        regError = regErr,
+        isAdmin = isAdmin,
+        allUsers = if (isAdmin) allUsers else emptyList(),
+      )
+    }
+
+  private val reminderSettingsFlow =
+    combine(
+      prefsRepository.selectedTeacherIdFlow,
+      prefsRepository.remindersEnabledFlow,
+      prefsRepository.lockScreenWidgetEnabledFlow,
+    ) { teacherId, enabled, lockScreenEnabled ->
+      Triple(teacherId, enabled, lockScreenEnabled)
+    }
+
+  // Heavy 43-class & 117-teacher time synchronization runs strictly on Dispatchers.Default
+  // and only recomputes when schedule/shift/reminder data changes (never on UI nav or seconds).
+  private val computedScheduleDataFlow =
+    combine(baseBundleFlow, customContentFlow, reminderSettingsFlow) {
+      bundle,
+      customContent,
+      reminderTriple ->
+      Triple(bundle, customContent, reminderTriple)
+    }
+      .map { (bundle, customContent, reminderTriple) ->
+        val effectiveFirstShift = customContent.firstShift ?: schoolRepository.firstShiftPeriods
+        val effectiveSecondShift = customContent.secondShift ?: schoolRepository.secondShiftPeriods
+
+        val rawClasses = customContent.classes ?: bundle.classes
+        val syncedClasses =
+          ScheduleMutationHelper.syncClassTimes(
+            rawClasses,
+            effectiveFirstShift,
+            effectiveSecondShift,
+          )
+
+        val rawTeachers =
+          customContent.teachers
+            ?: classScheduleRepository.buildTeacherSchedules(
+              bundle,
+              effectiveFirstShift,
+              effectiveSecondShift,
+            )
+        val syncedTeachers =
+          ScheduleMutationHelper.syncTeacherTimes(
+            rawTeachers,
+            effectiveFirstShift,
+            effectiveSecondShift,
+          )
+
+        val selectedTeacherId = reminderTriple.first
+        val remindersEnabled = reminderTriple.second
+        val lockScreenEnabled = reminderTriple.third
+        val selectedTeacher =
+          selectedTeacherId?.let { tid -> syncedTeachers.firstOrNull { it.teacherId == tid } }
+
+        val nextReminderText =
+          if (remindersEnabled) {
+            LessonReminderScheduler.computeNextReminderEvent(
+                nowMillis = System.currentTimeMillis(),
+                selectedTeacher = selectedTeacher,
+                firstShift = effectiveFirstShift,
+                secondShift = effectiveSecondShift,
+                minutesBefore = 10,
+              )
+              ?.let { ScheduleMutationHelper.formatTriggerTimestamp(it.triggerAtMillis) }
+          } else {
+            null
+          }
+
+        ComputedScheduleState(
+          firstShift = effectiveFirstShift,
+          secondShift = effectiveSecondShift,
+          customNews = customContent.news,
+          hasCustomSchedule =
+            customContent.firstShift != null || customContent.secondShift != null,
+          hasCustomClassSchedule = customContent.classes != null,
+          hasCustomTeachers = customContent.teachers != null,
+          syncedClasses = syncedClasses,
+          syncedTeachers = syncedTeachers,
+          selectedTeacherId = selectedTeacherId,
+          remindersEnabled = remindersEnabled,
+          lockScreenWidgetEnabled = lockScreenEnabled,
+          nextReminderText = nextReminderText,
+        )
+      }
+      .flowOn(Dispatchers.Default)
+
+  private val selectionFlow =
+    combine(selectedClassNameFlow, selectedWeekdayIndexFlow) { className, weekdayIdx ->
+      className to weekdayIdx
+    }
+
+  val uiState: StateFlow<MainUiState> =
+    combine(
+        prefAndClockFlow,
+        newsStateFlow,
+        filteredSectionsFlow,
+        portalTargetFlow,
+        activeDestinationFlow,
+        localAuthStateFlow,
+        computedScheduleDataFlow,
+        selectionFlow,
+      ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val prefClock = values[0] as Quad<AppLanguage, ThemePreference, LiveBellSummary, SchoolShift>
+        val fetchedNewsState = values[1] as NewsUiState
+        val filterBundle = values[2] as FilterStateBundle
+        val portalTarget = values[3] as PortalTarget
+        val destination = values[4] as AppDestination
+        val localAuth = values[5] as LocalAuthBundle
+        val schedData = values[6] as ComputedScheduleState
+        @Suppress("UNCHECKED_CAST")
+        val selection = values[7] as Pair<String, Int>
+
+        val (lang, theme, bell, shift) = prefClock
+        latestFirstShift = schedData.firstShift
+        latestSecondShift = schedData.secondShift
+
+        val effectiveNewsState =
+          when (fetchedNewsState) {
+            is NewsUiState.Loading ->
+              if (!schedData.customNews.isNullOrEmpty()) {
+                NewsUiState.Success(
+                  items = SchoolRepository.sortNewsByPublishedTime(schedData.customNews),
+                  isLive = false,
+                  isRefreshing = true,
+                )
+              } else {
+                NewsUiState.Loading
+              }
+            is NewsUiState.Success ->
+              NewsUiState.Success(
+                items =
+                  SchoolRepository.mergeAppAndFacebookNews(
+                    customNews = schedData.customNews,
+                    facebookNews = fetchedNewsState.items,
+                  ),
+                isLive = fetchedNewsState.isLive,
+                isRefreshing = fetchedNewsState.isRefreshing,
+                sourceName = fetchedNewsState.sourceName,
+                errorDetail = fetchedNewsState.errorDetail,
+                diagnostics = fetchedNewsState.diagnostics,
+              )
+          }
+
+        MainUiState(
+          language = lang,
+          themePreference = theme,
+          schoolFacts = schoolRepository.schoolFacts,
+          liveBell = bell,
+          selectedShift = shift,
+          firstShiftPeriods = schedData.firstShift,
+          secondShiftPeriods = schedData.secondShift,
+          newsState = effectiveNewsState,
+          facebookPageId = SchoolRepository.resolvedFacebookPageId(),
+          hasCustomNews = !schedData.customNews.isNullOrEmpty(),
+          hasCustomSchedule = schedData.hasCustomSchedule,
+          hasCustomClassSchedule = schedData.hasCustomClassSchedule,
+          hasCustomTeachers = schedData.hasCustomTeachers,
+          selectedCategory = filterBundle.category,
+          schoolLifeQuery = filterBundle.query,
+          filteredSchoolLife = filterBundle.filteredSections,
+          portalQuickLinks = schoolRepository.portalQuickLinks,
+          portalTarget = portalTarget,
+          activeDestination = destination,
+          localRegistration = localAuth.activeRecord,
+          localLoginError = localAuth.loginError,
+          localRegError = localAuth.regError,
+          isAdmin = localAuth.isAdmin,
+          adminRegisteredUsers = localAuth.allUsers,
+          classSchedules = schedData.syncedClasses,
+          teacherSchedules = schedData.syncedTeachers,
+          selectedClassName = selection.first,
+          selectedWeekdayIndex = selection.second,
+          selectedTeacherId = schedData.selectedTeacherId,
+          remindersEnabled = schedData.remindersEnabled,
+          lockScreenWidgetEnabled = schedData.lockScreenWidgetEnabled,
+          nextReminderText = schedData.nextReminderText,
+        )
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue =
+          MainUiState(
+            schoolFacts = schoolRepository.schoolFacts,
+            liveBell = _bellClockFlow.value,
+            selectedShift = selectedShiftFlow.value,
+            firstShiftPeriods = schoolRepository.firstShiftPeriods,
+            secondShiftPeriods = schoolRepository.secondShiftPeriods,
+            newsState = newsStateFlow.value,
+            filteredSchoolLife = schoolRepository.schoolLifeSections,
+            portalQuickLinks = schoolRepository.portalQuickLinks,
+          ),
+      )
+
+  init {
+    refreshNews(AppLanguage.KK)
+    syncOnlineTime()
+    startBellTicker()
+    loadClassScheduleBundle()
+    viewModelScope.launch {
+      bellBoundaryFlow.collect {
+        if (prefsRepository.lockScreenWidgetEnabledFlow.first()) {
+          LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
+        }
+      }
+    }
+  }
+
+  private fun loadClassScheduleBundle() {
+    viewModelScope.launch {
+      val bundle =
+        runCatching { classScheduleRepository.loadBundleFromAssets(getApplication()) }
+          .getOrDefault(ClassScheduleBundle(emptyMap(), emptyList()))
+      baseBundleFlow.value = bundle
+      val savedClass = prefsRepository.selectedClassNameFlow.first()
+      if (savedClass != null && bundle.classes.any { it.className == savedClass }) {
+        selectedClassNameFlow.value = savedClass
+      } else if (bundle.classes.isNotEmpty() && bundle.classes.none { it.className == selectedClassNameFlow.value }) {
+        val fallbackClass = bundle.classes.first().className
+        selectedClassNameFlow.value = fallbackClass
+        prefsRepository.setSelectedClassName(fallbackClass)
+      } else {
+        prefsRepository.setSelectedClassName(selectedClassNameFlow.value)
+      }
+      LessonReminderScheduler.scheduleFromPrefs(getApplication())
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
+    }
+  }
+
+  private fun currentWeekdayIndex(): Int =
+    when (Calendar.getInstance().get(Calendar.DAY_OF_WEEK)) {
+      Calendar.MONDAY -> 0
+      Calendar.TUESDAY -> 1
+      Calendar.WEDNESDAY -> 2
+      Calendar.THURSDAY -> 3
+      Calendar.FRIDAY -> 4
+      Calendar.SATURDAY -> 5
+      Calendar.SUNDAY -> 6
+      else -> 0
+    }
+
+  private fun syncOnlineTime() {
+    viewModelScope.launch {
+      val result = schoolRepository.fetchOnlineClockOffsetMs()
+      clockOffsetMs = result.offsetMs
+      isOnlineTimeSynced = result.isOnlineSynced
+      recomputeBellClock()
+      selectedShiftFlow.value = _bellClockFlow.value.activeShift
+    }
+  }
+
+  private fun recomputeBellClock() {
+    val cal = schoolRepository.buildSchoolCalendar(clockOffsetMs, isOnlineTimeSynced)
+    _bellClockFlow.value =
+      schoolRepository.computeLiveBellSummary(
+        now = cal,
+        isOnlineTime = isOnlineTimeSynced,
+        firstShift = latestFirstShift,
+        secondShift = latestSecondShift,
+      )
+  }
+
+  private fun startBellTicker() {
+    viewModelScope.launch {
+      while (isActive) {
+        delay(1_000L)
+        recomputeBellClock()
+      }
+    }
+  }
+
+  fun refreshNews(language: AppLanguage = uiState.value.language) {
+    viewModelScope.launch {
+      val current = newsStateFlow.value
+      newsStateFlow.value =
+        if (current is NewsUiState.Success) {
+          current.copy(isRefreshing = true)
+        } else {
+          NewsUiState.Success(
+            items = schoolRepository.baselineNews,
+            isLive = false,
+            isRefreshing = true,
+          )
+        }
+      val result = schoolRepository.fetchFacebookNews(language)
+      newsStateFlow.value =
+        NewsUiState.Success(
+          items = result.items,
+          isLive = result.isLiveConnected,
+          isRefreshing = false,
+          sourceName = result.sourceName,
+          errorDetail = result.errorMessage,
+          diagnostics = result.diagnostics,
+        )
+    }
+  }
+
+  fun openNewsFeed() {
+    activeDestinationFlow.value = AppDestination.NEWS
+    val current = newsStateFlow.value
+    if (current !is NewsUiState.Success || (!current.isLive && !current.isRefreshing)) {
+      refreshNews()
+    }
+  }
+
+  fun consumeFacebookEvent() {
+    _facebookEventFlow.value = null
+  }
+
+  fun toggleLanguage() {
+    val nextLang = if (uiState.value.language == AppLanguage.KK) AppLanguage.RU else AppLanguage.KK
+    setLanguage(nextLang)
+  }
+
+  fun setLanguage(language: AppLanguage) {
+    viewModelScope.launch {
+      prefsRepository.setLanguage(language)
+      refreshNews(language)
+      KuikenScheduleWidget.updateAllWidgets(getApplication())
+      KuikenTeacherWidget.updateAllWidgets(getApplication())
+      LessonReminderScheduler.scheduleFromPrefs(getApplication())
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
+    }
+  }
+
+  fun setThemePreference(preference: ThemePreference) {
+    viewModelScope.launch { prefsRepository.setThemePreference(preference) }
+  }
+
+  fun selectDestination(destination: AppDestination) {
+    activeDestinationFlow.value = destination
+  }
+
+  fun selectShift(shift: SchoolShift) {
+    selectedShiftFlow.value = shift
+  }
+
+  fun selectClass(className: String) {
+    selectedClassNameFlow.value = className
+    viewModelScope.launch {
+      prefsRepository.setSelectedClassName(className)
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
+    }
+  }
+
+  fun selectWeekday(weekdayIndex: Int) {
+    selectedWeekdayIndexFlow.value = weekdayIndex.coerceIn(0, 6)
+  }
+
+  fun selectWidgetTeacher(teacherId: Int?) {
+    viewModelScope.launch {
+      prefsRepository.setSelectedTeacherId(teacherId)
+      KuikenTeacherWidget.updateAllWidgets(getApplication(), forcedTeacherId = teacherId)
+      LessonReminderScheduler.scheduleFromPrefs(getApplication())
+    }
+  }
+
+  fun setRemindersEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      prefsRepository.setRemindersEnabled(enabled)
+      if (enabled) {
+        LessonReminderScheduler.scheduleFromPrefs(getApplication())
+      } else {
+        LessonReminderScheduler.cancelReminder(getApplication())
+      }
+    }
+  }
+
+  fun setLockScreenWidgetEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+      prefsRepository.setLockScreenWidgetEnabled(enabled)
+      if (enabled) {
+        LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
+      } else {
+        LockScreenScheduleNotifier.cancel(getApplication())
+      }
+    }
+  }
+
+  fun selectSchoolLifeCategory(category: SchoolLifeCategory) {
+    selectedCategoryFlow.value = category
+  }
+
+  fun updateSchoolLifeQuery(query: String) {
+    queryFlow.value = query
+  }
+
+  fun openSchoolLifeCategory(category: SchoolLifeCategory) {
+    selectedCategoryFlow.value = category
+    queryFlow.value = ""
+    activeDestinationFlow.value = AppDestination.SCHOOL_LIFE
+  }
+
+  fun openPortalUrl(url: String) {
+    portalTargetFlow.value =
+      PortalTarget(
+        url = url.ifBlank { SchoolRepository.PORTAL_URL },
+        requestNonce = System.currentTimeMillis(),
+      )
+    activeDestinationFlow.value = AppDestination.PORTAL
+  }
+
+  fun saveLocalRegistration(
+    fullName: String,
+    phone: String,
+    login: String,
+    rawPassword: String,
+    email: String,
+    roleLabel: String,
+    areaName: String,
+    latitude: Double,
+    longitude: Double,
+  ) {
+    viewModelScope.launch {
+      localLoginErrorFlow.value = false
+      localRegErrorFlow.value = null
+      val res =
+        prefsRepository.saveLocalRegistration(
+          fullName = fullName,
+          phone = phone,
+          login = login,
+          rawPassword = rawPassword,
+          email = email,
+          roleLabel = roleLabel,
+          areaName = areaName,
+          latitude = latitude,
+          longitude = longitude,
+        )
+      if (res.isFailure) {
+        localRegErrorFlow.value = stringsFor(uiState.value.language).reservedAdminLoginError
+      }
+    }
+  }
+
+  fun loginLocal(login: String, rawPassword: String) {
+    viewModelScope.launch {
+      val ok = prefsRepository.loginLocal(login, rawPassword)
+      localLoginErrorFlow.value = !ok
+    }
+  }
+
+  fun clearLocalErrors() {
+    localLoginErrorFlow.value = false
+    localRegErrorFlow.value = null
+  }
+
+  fun logoutLocal() {
+    viewModelScope.launch {
+      localLoginErrorFlow.value = false
+      localRegErrorFlow.value = null
+      prefsRepository.logoutLocal()
+    }
+  }
+
+  // --- Admin-only mutations (strictly guarded by isAdmin == true) ---
+
+  fun saveBellPeriod(period: BellPeriod) {
+    if (!uiState.value.isAdmin) return
+    viewModelScope.launch {
+      val currentList = getPeriodsForShift(period.shift).toMutableList()
+      currentList.removeAll { it.lessonNumber == period.lessonNumber }
+      currentList.add(period)
+      val sorted = currentList.sortedBy { it.lessonNumber }
+      if (period.shift == SchoolShift.FIRST) latestFirstShift = sorted
+      else latestSecondShift = sorted
+      prefsRepository.saveCustomSchedule(period.shift, sorted)
+      recomputeBellClock()
+      refreshWidgetsAndAlarms()
+    }
+  }
+
+  fun deleteBellPeriod(shift: SchoolShift, lessonNumber: Int) {
+    if (!uiState.value.isAdmin) return
+    viewModelScope.launch {
+      val currentList = getPeriodsForShift(shift).filterNot { it.lessonNumber == lessonNumber }
+      if (currentList.isEmpty()) return@launch
+      if (shift == SchoolShift.FIRST) latestFirstShift = currentList
+      else latestSecondShift = currentList
+      prefsRepository.saveCustomSchedule(shift, currentList)
+      recomputeBellClock()
+      refreshWidgetsAndAlarms()
+    }
+  }
+
+  fun resetScheduleToDefault() {
+    if (!uiState.value.isAdmin) return
+    viewModelScope.launch {
+      latestFirstShift = schoolRepository.firstShiftPeriods
+      latestSecondShift = schoolRepository.secondShiftPeriods
+      prefsRepository.resetCustomSchedule()
+      recomputeBellClock()
+      refreshWidgetsAndAlarms()
+    }
+  }
+
+  fun upsertTeacher(
+    teacherId: Int?,
+    name: String,
+    defaultRoom: String?,
+    homeroomClass: String?,
+    phone: String? = null,
+    email: String? = null,
+    biography: String? = null,
+  ) {
+    if (!uiState.value.isAdmin || name.isBlank()) return
+    viewModelScope.launch {
+      val updated =
+        ScheduleMutationHelper.upsertTeacher(
+          current = uiState.value.teacherSchedules,
+          teacherId = teacherId,
+          name = name,
+          defaultRoom = defaultRoom,
+          homeroomClass = homeroomClass,
+          phone = phone,
+          email = email,
+          biography = biography,
+        )
+      prefsRepository.saveCustomTeachers(updated)
+      refreshWidgetsAndAlarms()
+    }
+  }
+
+  fun deleteTeacher(teacherId: Int) {
+    if (!uiState.value.isAdmin) return
+    viewModelScope.launch {
+      val updated = uiState.value.teacherSchedules.filterNot { it.teacherId == teacherId }
+      prefsRepository.saveCustomTeachers(updated)
+      if (uiState.value.selectedTeacherId == teacherId) {
+        prefsRepository.setSelectedTeacherId(null)
+      }
+      refreshWidgetsAndAlarms()
+    }
+  }
+
+  fun upsertTeacherLesson(teacherId: Int, weekdayIndex: Int, lesson: TeacherLessonItem) {
+    if (!uiState.value.isAdmin || weekdayIndex !in 0..4) return
+    viewModelScope.launch {
+      val updated =
+        ScheduleMutationHelper.upsertTeacherLesson(
+          current = uiState.value.teacherSchedules,
+          teacherId = teacherId,
+          weekdayIndex = weekdayIndex,
+          lesson = lesson,
+        )
+      prefsRepository.saveCustomTeachers(updated)
+      refreshWidgetsAndAlarms()
+    }
+  }
+
+  fun deleteTeacherLesson(teacherId: Int, weekdayIndex: Int, lessonId: String) {
+    if (!uiState.value.isAdmin || weekdayIndex !in 0..4) return
+    viewModelScope.launch {
+      val updated =
+        ScheduleMutationHelper.deleteTeacherLesson(
+          current = uiState.value.teacherSchedules,
+          teacherId = teacherId,
+          weekdayIndex = weekdayIndex,
+          lessonId = lessonId,
+        )
+      prefsRepository.saveCustomTeachers(updated)
+      refreshWidgetsAndAlarms()
+    }
+  }
+
+  fun resetTeachersToDefault() {
+    if (!uiState.value.isAdmin) return
+    viewModelScope.launch {
+      prefsRepository.resetCustomTeachers()
+      refreshWidgetsAndAlarms()
+    }
+  }
+
+  fun upsertClassLesson(className: String, weekdayIndex: Int, lesson: ClassLessonItem) {
+    if (!uiState.value.isAdmin || weekdayIndex !in 0..4) return
+    viewModelScope.launch {
+      val updated =
+        ScheduleMutationHelper.upsertClassLesson(
+          current = uiState.value.classSchedules,
+          className = className,
+          weekdayIndex = weekdayIndex,
+          lesson = lesson,
+        )
+      prefsRepository.saveCustomClassSchedules(updated)
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
+    }
+  }
+
+  fun deleteClassLesson(className: String, weekdayIndex: Int, lessonNumber: Int) {
+    if (!uiState.value.isAdmin || weekdayIndex !in 0..4) return
+    viewModelScope.launch {
+      val updated =
+        ScheduleMutationHelper.deleteClassLesson(
+          current = uiState.value.classSchedules,
+          className = className,
+          weekdayIndex = weekdayIndex,
+          lessonNumber = lessonNumber,
+        )
+      prefsRepository.saveCustomClassSchedules(updated)
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
+    }
+  }
+
+  fun resetClassSchedulesToDefault() {
+    if (!uiState.value.isAdmin) return
+    viewModelScope.launch {
+      prefsRepository.resetCustomClassSchedules()
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
+    }
+  }
+
+  fun upsertNewsItem(item: SchoolNewsItem, publishToFacebook: Boolean = true) {
+    if (!uiState.value.isAdmin) return
+    viewModelScope.launch {
+      val lang = uiState.value.language
+      val effectiveTs =
+        item.publishedAtMillis.takeIf { it > 0L }
+          ?: SchoolRepository.parseDateLabelToMillis(item.dateLabel).takeIf { it > 0L }
+          ?: System.currentTimeMillis()
+      val normalizedItem =
+        item.copy(
+          publishedAtMillis = effectiveTs,
+          dateLabel =
+            item.dateLabel.trim().ifBlank { SchoolRepository.formatNewsTimestamp(effectiveTs) },
+        )
+      val existingCustom = prefsRepository.customNewsFlow.first().orEmpty().toMutableList()
+      val idx = existingCustom.indexOfFirst { it.id == normalizedItem.id }
+      if (idx >= 0) existingCustom[idx] = normalizedItem else existingCustom.add(0, normalizedItem)
+      prefsRepository.saveCustomNews(existingCustom)
+
+      if (publishToFacebook) {
+        val fbResult = schoolRepository.publishNewsToFacebook(normalizedItem, lang)
+        if (fbResult.publishedDirect && !fbResult.postUrl.isNullOrBlank()) {
+          val withUrl = normalizedItem.copy(articleUrl = fbResult.postUrl, isLiveFromWeb = true)
+          val updatedList =
+            existingCustom.map { if (it.id == normalizedItem.id) withUrl else it }
+          prefsRepository.saveCustomNews(updatedList)
+          _facebookEventFlow.value = FacebookPublishEvent.PublishedDirect(fbResult.postUrl)
+        } else {
+          _facebookEventFlow.value =
+            FacebookPublishEvent.OpenComposer(
+              formattedMessage = fbResult.formattedMessage,
+              pageUrl = fbResult.postUrl ?: SchoolRepository.defaultFacebookUrl(),
+            )
+        }
+      }
+    }
+  }
+
+  fun deleteNewsItem(newsId: String) {
+    if (!uiState.value.isAdmin) return
+    viewModelScope.launch {
+      val existingCustom = prefsRepository.customNewsFlow.first()
+      if (existingCustom != null) {
+        val updated = existingCustom.filterNot { it.id == newsId }
+        if (updated.isEmpty()) {
+          prefsRepository.resetCustomNews()
+        } else {
+          prefsRepository.saveCustomNews(updated)
+        }
+      }
+      val curFetched = newsStateFlow.value
+      if (curFetched is NewsUiState.Success && curFetched.items.any { it.id == newsId }) {
+        newsStateFlow.value =
+          curFetched.copy(items = curFetched.items.filterNot { it.id == newsId })
+      }
+    }
+  }
+
+  fun resetNewsToDefault() {
+    if (!uiState.value.isAdmin) return
+    viewModelScope.launch {
+      prefsRepository.resetCustomNews()
+      refreshNews(uiState.value.language)
+    }
+  }
+
+  fun getPeriodsForShift(shift: SchoolShift): List<BellPeriod> =
+    if (shift == SchoolShift.FIRST) uiState.value.firstShiftPeriods
+    else uiState.value.secondShiftPeriods
+
+  private suspend fun refreshWidgetsAndAlarms() {
+    KuikenScheduleWidget.updateAllWidgets(getApplication())
+    KuikenTeacherWidget.updateAllWidgets(getApplication())
+    LessonReminderScheduler.scheduleFromPrefs(getApplication())
+    LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
+  }
+
+  private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+  private data class CustomContentBundle(
+    val firstShift: List<BellPeriod>?,
+    val secondShift: List<BellPeriod>?,
+    val news: List<SchoolNewsItem>?,
+    val classes: List<ClassSchedule>?,
+    val teachers: List<TeacherSchedule>?,
+  )
+
+  private data class FilterStateBundle(
+    val category: SchoolLifeCategory,
+    val query: String,
+    val filteredSections: List<SchoolLifeSection>,
+  )
+
+  private data class ComputedScheduleState(
+    val firstShift: List<BellPeriod>,
+    val secondShift: List<BellPeriod>,
+    val customNews: List<SchoolNewsItem>?,
+    val hasCustomSchedule: Boolean,
+    val hasCustomClassSchedule: Boolean,
+    val hasCustomTeachers: Boolean,
+    val syncedClasses: List<ClassSchedule>,
+    val syncedTeachers: List<TeacherSchedule>,
+    val selectedTeacherId: Int?,
+    val remindersEnabled: Boolean,
+    val lockScreenWidgetEnabled: Boolean,
+    val nextReminderText: String?,
+  )
+
+  private data class LocalAuthBundle(
+    val activeRecord: LocalRegistrationRecord?,
+    val loginError: Boolean,
+    val regError: String?,
+    val isAdmin: Boolean,
+    val allUsers: List<LocalRegistrationRecord>,
+  )
+}

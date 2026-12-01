@@ -1,0 +1,773 @@
+package com.example
+
+import com.example.data.ClassScheduleRepository
+import com.example.data.SchoolRepository
+import com.example.model.AppLanguage
+import com.example.model.BellStatus
+import com.example.model.SchoolShift
+import com.example.notifications.LessonReminderScheduler
+import com.example.ui.stringsFor
+import com.sun.net.httpserver.HttpServer
+import java.io.File
+import java.net.InetSocketAddress
+import java.util.Calendar
+import java.util.Collections
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SchoolLogicTest {
+
+  @Test
+  fun bellClock_detectsActiveFirstShiftLesson() {
+    val repo = SchoolRepository()
+    val cal =
+      Calendar.getInstance().apply {
+        set(Calendar.YEAR, 2026)
+        set(Calendar.MONTH, Calendar.NOVEMBER)
+        set(Calendar.DAY_OF_MONTH, 23) // Monday
+        set(Calendar.HOUR_OF_DAY, 8)
+        set(Calendar.MINUTE, 15)
+      }
+    val summary = repo.computeLiveBellSummary(cal)
+    assertEquals(BellStatus.ACTIVE_LESSON, summary.status)
+    assertEquals(SchoolShift.FIRST, summary.activeShift)
+    assertEquals(1, summary.currentPeriod?.lessonNumber)
+    assertEquals(25, summary.minutesRemaining)
+  }
+
+  @Test
+  fun bellClock_detectsBreakBetweenSecondShiftLessons() {
+    val repo = SchoolRepository()
+    val cal =
+      Calendar.getInstance().apply {
+        set(Calendar.YEAR, 2026)
+        set(Calendar.MONTH, Calendar.NOVEMBER)
+        set(Calendar.DAY_OF_MONTH, 23) // Monday
+        set(Calendar.HOUR_OF_DAY, 14)
+        set(Calendar.MINUTE, 12)
+      }
+    val summary = repo.computeLiveBellSummary(cal)
+    assertEquals(BellStatus.BREAK, summary.status)
+    assertEquals(SchoolShift.SECOND, summary.activeShift)
+    assertEquals(2, summary.nextPeriod?.lessonNumber)
+    assertEquals(3, summary.minutesRemaining)
+  }
+
+  @Test
+  fun bellClock_detectsWeekendOnSaturdayAndSunday() {
+    val repo = SchoolRepository()
+    val saturday =
+      Calendar.getInstance().apply {
+        set(Calendar.YEAR, 2026)
+        set(Calendar.MONTH, Calendar.NOVEMBER)
+        set(Calendar.DAY_OF_MONTH, 28) // Saturday
+        set(Calendar.HOUR_OF_DAY, 10)
+        set(Calendar.MINUTE, 0)
+      }
+    val satSummary = repo.computeLiveBellSummary(saturday)
+    assertEquals(BellStatus.WEEKEND, satSummary.status)
+    assertEquals(Calendar.SATURDAY, satSummary.dayOfWeek)
+
+    val sunday =
+      Calendar.getInstance().apply {
+        set(Calendar.YEAR, 2026)
+        set(Calendar.MONTH, Calendar.NOVEMBER)
+        set(Calendar.DAY_OF_MONTH, 29) // Sunday
+        set(Calendar.HOUR_OF_DAY, 15)
+        set(Calendar.MINUTE, 0)
+      }
+    val sunSummary = repo.computeLiveBellSummary(sunday)
+    assertEquals(BellStatus.WEEKEND, sunSummary.status)
+    assertEquals(Calendar.SUNDAY, sunSummary.dayOfWeek)
+  }
+
+  @Test
+  fun htmlParser_extractsNewsArticlesFromPortalMarkup() {
+    val repo = SchoolRepository()
+    val sampleHtml =
+      """
+      <html><body>
+        <article>
+          <img src="/uploads/event1.jpg" />
+          <span>25.11.2026</span>
+          <a href="/kk/news/bilim-kuni">Күйкен мектебінде Білім күніне арналған салтанатты жиын өтті</a>
+        </article>
+      </body></html>
+      """.trimIndent()
+    val items = repo.parseHtmlNews(sampleHtml, "https://kuikenmektep.edu.kz/")
+    assertEquals(1, items.size)
+    assertEquals("https://kuikenmektep.edu.kz/kk/news/bilim-kuni", items.first().articleUrl)
+    assertEquals("https://kuikenmektep.edu.kz/uploads/event1.jpg", items.first().imageUrl)
+    assertTrue(items.first().isLiveFromWeb)
+  }
+
+  @Test
+  fun facebookNewsParser_extractsGraphAndHtmlPostsAndFormatsPublishMessage() {
+    val repo = SchoolRepository()
+    val graphJson =
+      """
+      {
+        "data": [
+          {
+            "id": "123456_7890",
+            "message": "Күйкен мектебінде олимпиада жеңімпаздары марапатталды\nБарлық оқушыларды құттықтаймыз!",
+            "created_time": "2026-11-28T09:15:00+0000",
+            "permalink_url": "https://www.facebook.com/kuikenmektep/posts/7890",
+            "full_picture": "https://scontent.xx.fbcdn.net/v/olympiad.jpg"
+          }
+        ]
+      }
+      """.trimIndent()
+
+    val graphItems =
+      repo.parseFacebookGraphJson(graphJson, "https://www.facebook.com/kuikenmektep/")
+    assertEquals(1, graphItems.size)
+    assertEquals(
+      "Күйкен мектебінде олимпиада жеңімпаздары марапатталды",
+      graphItems.first().title.kk,
+    )
+    assertEquals("2026-11-28", graphItems.first().dateLabel)
+    assertEquals(
+      "https://www.facebook.com/kuikenmektep/posts/7890",
+      graphItems.first().articleUrl,
+    )
+    assertEquals("https://scontent.xx.fbcdn.net/v/olympiad.jpg", graphItems.first().imageUrl)
+    assertTrue(graphItems.first().isLiveFromWeb)
+
+    val mbasicHtml =
+      """
+      <html><body>
+        <article>
+          <p>Бейнеу ауданы Күйкен мектебінде спорттық жарыс жоғары деңгейде өтті.</p>
+          <abbr>27 қараша</abbr>
+          <img src="https://scontent.xx.fbcdn.net/v/sport.jpg" />
+          <a href="/story.php?story_fbid=101&amp;id=202">Толығырақ</a>
+        </article>
+      </body></html>
+      """.trimIndent()
+
+    val htmlItems =
+      repo.parseFacebookHtmlPosts(mbasicHtml, "https://www.facebook.com/kuikenmektep/")
+    assertEquals(1, htmlItems.size)
+    assertTrue(htmlItems.first().summary.kk.contains("спорттық жарыс"))
+    assertEquals(
+      "https://www.facebook.com/story.php?story_fbid=101&id=202",
+      htmlItems.first().articleUrl,
+    )
+    assertEquals("27 қараша", htmlItems.first().dateLabel)
+
+    val formatted = repo.formatFacebookPostMessage(graphItems.first(), AppLanguage.KK)
+    assertTrue(formatted.contains("[Facebook]"))
+    assertTrue(formatted.contains("#КүйкенМектебі"))
+  }
+
+  @Test
+  fun bilingualStrings_coverKazakhAndRussian() {
+    val kk = stringsFor(AppLanguage.KK)
+    val ru = stringsFor(AppLanguage.RU)
+    assertEquals("«Күйкен жалпы білім беретін мектеп» КММ", kk.appTitle)
+    assertEquals("КГУ «Общеобразовательная школа Куйкен»", ru.appTitle)
+    assertEquals("Бейнеу ауданы", kk.schoolSubtitle)
+    assertEquals("Жиенов Коблан Нурниязович", kk.projectAuthorName)
+    assertEquals("https://www.instagram.com/koblan_zhienov", kk.projectAuthorInstagramUrl)
+    assertTrue(kk.navSchedule.isNotBlank())
+    assertTrue(ru.navSchedule.isNotBlank())
+  }
+
+  @Test
+  fun youtubeHelperAndFacebookVideo_extractAndMergeProperly() {
+    assertEquals(
+      "dQw4w9WgXcQ",
+      SchoolRepository.extractYoutubeVideoId("https://youtu.be/dQw4w9WgXcQ"),
+    )
+    assertEquals(
+      "dQw4w9WgXcQ",
+      SchoolRepository.extractYoutubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5s"),
+    )
+    assertEquals(
+      "dQw4w9WgXcQ",
+      SchoolRepository.extractYoutubeVideoId("https://www.youtube.com/shorts/dQw4w9WgXcQ"),
+    )
+    assertEquals(
+      "https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+      SchoolRepository.youtubeThumbnailUrl("https://youtu.be/dQw4w9WgXcQ"),
+    )
+
+    val repo = SchoolRepository()
+    val graphWithYt =
+      """
+      {
+        "data": [
+          {
+            "id": "999_111",
+            "message": "Мектеп концерті видеосы https://youtu.be/dQw4w9WgXcQ",
+            "created_time": "2026-11-30T10:00:00+0000",
+            "permalink_url": "https://www.facebook.com/kuikenmektep/posts/111"
+          }
+        ]
+      }
+      """.trimIndent()
+    val fbItems =
+      repo.parseFacebookGraphJson(graphWithYt, "https://www.facebook.com/kuikenmektep/")
+    assertEquals(1, fbItems.size)
+    assertEquals("https://youtu.be/dQw4w9WgXcQ", fbItems.first().videoUrl)
+    assertEquals(
+      "https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+      fbItems.first().imageUrl,
+    )
+
+    val appPost =
+      fbItems.first().copy(
+        id = "custom_1001",
+        articleUrl = "https://www.facebook.com/kuikenmektep/",
+      )
+    val merged = SchoolRepository.mergeAppAndFacebookNews(listOf(appPost), fbItems)
+    assertEquals(2, merged.size)
+  }
+
+  @Test
+  fun classAndTeacherSchedules_parseFromAssetsAndComputeTenMinuteReminder() {
+    val jsonFile =
+      listOf(
+          File("src/main/assets/class_schedules.json"),
+          File("app/src/main/assets/class_schedules.json"),
+        )
+        .first { it.exists() }
+
+    val repo = ClassScheduleRepository()
+    val schoolRepo = SchoolRepository()
+    val bundle = repo.parseClassScheduleBundle(jsonFile.readText(Charsets.UTF_8))
+
+    assertEquals(43, bundle.classes.size)
+    assertEquals(117, bundle.teachers.size)
+    assertTrue(bundle.classes.all { it.days.size == 5 })
+
+    val class8B = bundle.classes.firstOrNull { it.className == "8 «Б»" }
+    assertNotNull(class8B)
+    assertEquals("Максимова Майра", class8B?.homeroomTeacher)
+
+    val class11A = bundle.classes.firstOrNull { it.className == "11 «А»" }
+    assertNotNull(class11A)
+    val monLesson1 = class11A?.days?.firstOrNull()?.firstOrNull { it.lessonNumber == 1 }
+    assertEquals("Ахметова Н", monLesson1?.slots?.get(0)?.teacherName)
+    assertEquals("№34", monLesson1?.slots?.get(0)?.room)
+
+    val teacherSchedules =
+      repo.buildTeacherSchedules(bundle, schoolRepo.firstShiftPeriods, schoolRepo.secondShiftPeriods)
+    assertEquals(117, teacherSchedules.size)
+
+    val akhmetova = teacherSchedules.firstOrNull { it.teacherId == 29 }
+    assertNotNull(akhmetova)
+    assertEquals("Ахметова Н", akhmetova?.teacherName)
+    assertEquals("№34", akhmetova?.defaultRoom)
+    assertTrue((akhmetova?.days?.get(0)?.size ?: 0) >= 2)
+
+    // Test 10-minute before lesson reminder on Monday 07:35 -> expects 07:50 for 08:00 lesson
+    val mondayMorning =
+      Calendar.getInstance().apply {
+        set(Calendar.YEAR, 2026)
+        set(Calendar.MONTH, Calendar.NOVEMBER)
+        set(Calendar.DAY_OF_MONTH, 23) // Monday
+        set(Calendar.HOUR_OF_DAY, 7)
+        set(Calendar.MINUTE, 35)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+      }
+    val event =
+      LessonReminderScheduler.computeNextReminderEvent(
+        nowMillis = mondayMorning.timeInMillis,
+        selectedTeacher = akhmetova,
+        firstShift = schoolRepo.firstShiftPeriods,
+        secondShift = schoolRepo.secondShiftPeriods,
+        minutesBefore = 10,
+      )
+    assertNotNull(event)
+    assertEquals("08:00", event?.startTimeText)
+    val trigCal = Calendar.getInstance().apply { timeInMillis = event!!.triggerAtMillis }
+    assertEquals(7, trigCal.get(Calendar.HOUR_OF_DAY))
+    assertEquals(50, trigCal.get(Calendar.MINUTE))
+  }
+
+  @Test
+  fun teacherProfile_resolvesBiographyContactsAndCustomEdits() {
+    val jsonFile =
+      listOf(
+          File("src/main/assets/class_schedules.json"),
+          File("app/src/main/assets/class_schedules.json"),
+        )
+        .first { it.exists() }
+
+    val repo = ClassScheduleRepository()
+    val schoolRepo = SchoolRepository()
+    val bundle = repo.parseClassScheduleBundle(jsonFile.readText(Charsets.UTF_8))
+    val teacherSchedules =
+      repo.buildTeacherSchedules(bundle, schoolRepo.firstShiftPeriods, schoolRepo.secondShiftPeriods)
+
+    val akhmetova = teacherSchedules.first { it.teacherId == 29 }
+    assertTrue(akhmetova.taughtSubjects.isNotEmpty())
+    assertTrue(akhmetova.taughtClasses.isNotEmpty())
+
+    val bioKk = com.example.data.TeacherProfileHelper.resolvedBiography(akhmetova, AppLanguage.KK)
+    val bioRu = com.example.data.TeacherProfileHelper.resolvedBiography(akhmetova, AppLanguage.RU)
+    assertTrue(bioKk.contains(akhmetova.teacherName))
+    assertTrue(bioRu.contains(akhmetova.teacherName))
+    assertEquals("АН", com.example.data.TeacherProfileHelper.initials(akhmetova.teacherName))
+    assertEquals(
+      schoolRepo.schoolFacts.phoneDisplay,
+      com.example.data.TeacherProfileHelper.resolvedPhone(akhmetova, schoolRepo.schoolFacts),
+    )
+
+    val edited =
+      com.example.data.ScheduleMutationHelper.upsertTeacher(
+        current = teacherSchedules,
+        teacherId = akhmetova.teacherId,
+        name = akhmetova.teacherName,
+        defaultRoom = "№35",
+        homeroomClass = akhmetova.homeroomClass,
+        phone = "+7 701 555 44 33",
+        email = "akhmetova@kuiken.edu.kz",
+        biography = "Жоғары санатты пән мұғалімі.",
+      )
+    val updatedTeacher = edited.first { it.teacherId == akhmetova.teacherId }
+    assertEquals("+7 701 555 44 33", com.example.data.TeacherProfileHelper.resolvedPhone(updatedTeacher, schoolRepo.schoolFacts))
+    assertEquals("akhmetova@kuiken.edu.kz", com.example.data.TeacherProfileHelper.resolvedEmail(updatedTeacher, schoolRepo.schoolFacts))
+    assertEquals("Жоғары санатты пән мұғалімі.", com.example.data.TeacherProfileHelper.resolvedBiography(updatedTeacher, AppLanguage.KK))
+  }
+
+  @Test
+  fun mapsApiKeyValidation_rejectsPlaceholdersAndUuidKeys() {
+    assertFalse(com.example.ui.screens.isLikelyGoogleMapsApiKey(""))
+    assertFalse(com.example.ui.screens.isLikelyGoogleMapsApiKey("MY_MAPS_API_KEY"))
+    assertFalse(com.example.ui.screens.isLikelyGoogleMapsApiKey("a66f3d50-45f8-4a67-aff8-4ca8c80f457c"))
+    assertTrue(com.example.ui.screens.isLikelyGoogleMapsApiKey("AIzaSyDummyKeyForValidationCheck1234567890"))
+  }
+
+  @Test
+  fun webMercatorMath_roundTripsSchoolCoordinates() {
+    val lat = 45.3189
+    val lng = 55.2035
+    val zoom = 15
+    val worldX = com.example.ui.screens.WebMercatorMath.lonToWorldX(lng, zoom)
+    val worldY = com.example.ui.screens.WebMercatorMath.latToWorldY(lat, zoom)
+    val backLng = com.example.ui.screens.WebMercatorMath.worldXToLon(worldX, zoom)
+    val backLat = com.example.ui.screens.WebMercatorMath.worldYToLat(worldY, zoom)
+    assertEquals(lng, backLng, 0.0001)
+    assertEquals(lat, backLat, 0.0001)
+  }
+
+  @Test
+  fun facebookScriptJsonParser_extractsPostsAndBaselineNewsIsPopulated() {
+    val repo = SchoolRepository()
+    assertTrue(repo.baselineNews.size >= 4)
+
+    val modernScriptHtml =
+      """
+      <html><head>
+      <meta content="Күйкен жалпы білім беретін мектебінің ресми парақшасы" property="og:description" />
+      </head><body>
+      <script>
+      {"node":{"comet_sections":{"content":{"story":{"message":{"text":"Күйкен мектебінде ғылыми жобалар байқауы сәтті өтті! https:\/\/youtu.be\/dQw4w9WgXcQ"},"permalink_url":"https:\/\/www.facebook.com\/kuikenmektep\/posts\/4455"}}}}}
+      </script>
+      </body></html>
+      """.trimIndent()
+
+    val parsed =
+      repo.parseFacebookHtmlPosts(modernScriptHtml, "https://www.facebook.com/kuikenmektep/")
+    assertEquals(1, parsed.size)
+    assertTrue(parsed.first().summary.kk.contains("ғылыми жобалар"))
+    assertEquals("https://youtu.be/dQw4w9WgXcQ", parsed.first().videoUrl)
+    assertEquals(
+      "https://www.facebook.com/kuikenmektep/posts/4455",
+      parsed.first().articleUrl,
+    )
+  }
+
+  @Test
+  fun mapTileCache_providesMultiProviderFallbacksForStreetAndSatellite() {
+    val streetUrls =
+      com.example.ui.screens.MapTileCache.tileUrls(
+        com.example.ui.screens.MapLayerMode.STREET,
+        15,
+        21412,
+        11790,
+      )
+    assertTrue(streetUrls.size >= 3)
+    assertTrue(streetUrls[0].contains("arcgisonline.com"))
+    assertTrue(streetUrls[1].contains("cartocdn.com"))
+    assertTrue(streetUrls[2].contains("openstreetmap.org"))
+
+    val satUrls =
+      com.example.ui.screens.MapTileCache.tileUrls(
+        com.example.ui.screens.MapLayerMode.SATELLITE,
+        15,
+        21412,
+        11790,
+      )
+    assertTrue(satUrls.size >= 2)
+    assertTrue(satUrls[0].contains("World_Imagery"))
+  }
+
+  @Test
+  fun rssAndAtomParser_extractsFeedItemsMediaAndYoutubeLinks() {
+    val repo = SchoolRepository()
+    val rssXml =
+      """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+        <channel>
+          <title>Kuiken School</title>
+          <item>
+            <title><![CDATA[Күйкен мектебінде Абай оқулары өтті]]></title>
+            <link>https://kuikenmektep.edu.kz/kk/abai-readings</link>
+            <pubDate>Sat, 28 Nov 2026 09:00:00 +0500</pubDate>
+            <category><![CDATA[Іс-шара]]></category>
+            <enclosure url="/uploads/abai.jpg" type="image/jpeg" />
+            <content:encoded><![CDATA[<p>Мектеп оқушылары Абай өлеңдерін жатқа оқыды. Видео: https://youtu.be/dQw4w9WgXcQ</p>]]></content:encoded>
+          </item>
+        </channel>
+      </rss>
+      """.trimIndent()
+
+    val rssItems = repo.parseRssOrAtomFeed(rssXml, "https://kuikenmektep.edu.kz/kk/feed/")
+    assertEquals(1, rssItems.size)
+    assertEquals("Күйкен мектебінде Абай оқулары өтті", rssItems[0].title.kk)
+    assertEquals("28 Nov 2026", rssItems[0].dateLabel)
+    assertEquals("https://kuikenmektep.edu.kz/kk/abai-readings", rssItems[0].articleUrl)
+    assertEquals("https://kuikenmektep.edu.kz/uploads/abai.jpg", rssItems[0].imageUrl)
+    assertEquals("https://youtu.be/dQw4w9WgXcQ", rssItems[0].videoUrl)
+    assertTrue(rssItems[0].isLiveFromWeb)
+
+    val atomXml =
+      """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+        <entry>
+          <title>Робототехника үйірмесінің жаңа жетістігі</title>
+          <link rel="alternate" href="https://kuikenmektep.edu.kz/kk/robotics-win" />
+          <published>2026-11-29T12:00:00Z</published>
+          <category term="Олимпиада" />
+          <media:thumbnail url="https://kuikenmektep.edu.kz/img/robot.png" />
+          <summary>Күйкен мектебінің командасы облыстық кезеңде жүлделі орын алды.</summary>
+        </entry>
+      </feed>
+      """.trimIndent()
+
+    val atomItems = repo.parseRssOrAtomFeed(atomXml, "https://kuikenmektep.edu.kz/atom.xml")
+    assertEquals(1, atomItems.size)
+    assertEquals("2026-11-29", atomItems[0].dateLabel)
+    assertEquals("Олимпиада", atomItems[0].category.kk)
+    assertEquals("https://kuikenmektep.edu.kz/img/robot.png", atomItems[0].imageUrl)
+  }
+
+  @Test
+  fun wpJsonAndHtmlFeedDiscovery_extractPostsAndFeedLinks() {
+    val repo = SchoolRepository()
+    val htmlWithLink =
+      """
+      <html><head>
+        <link rel="alternate" type="application/rss+xml" title="RSS" href="/kk/custom-news-feed/" />
+      </head><body></body></html>
+      """.trimIndent()
+    val discovered = repo.discoverFeedLinksFromHtml(htmlWithLink, "https://kuikenmektep.edu.kz/kk/")
+    assertEquals(listOf("https://kuikenmektep.edu.kz/kk/custom-news-feed/"), discovered)
+
+    val wpJson =
+      """
+      [
+        {
+          "id": 42,
+          "date": "2026-11-29T08:30:00",
+          "link": "https://kuikenmektep.edu.kz/kk/stem-lab",
+          "title": { "rendered": "STEM зертханасы ашылды" },
+          "excerpt": { "rendered": "<p>Жаңа цифрлық кабинет оқушыларға есігін айқара ашты.</p>" },
+          "_embedded": {
+            "wp:featuredmedia": [
+              { "source_url": "https://kuikenmektep.edu.kz/wp-content/uploads/stem.jpg" }
+            ]
+          }
+        }
+      ]
+      """.trimIndent()
+    val wpItems = repo.parseWpJsonPosts(wpJson, "https://kuikenmektep.edu.kz/")
+    assertEquals(1, wpItems.size)
+    assertEquals("STEM зертханасы ашылды", wpItems[0].title.kk)
+    assertEquals("2026-11-29", wpItems[0].dateLabel)
+    assertEquals("https://kuikenmektep.edu.kz/wp-content/uploads/stem.jpg", wpItems[0].imageUrl)
+  }
+
+  @Test
+  fun newsRepository_logsRedactedHttpAndResolvesRssFallbackOverHttp() = runBlocking {
+    val logs = Collections.synchronizedList(mutableListOf<String>())
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    try {
+      server.createContext("/kuikenmektep/posts") { exchange ->
+        val body =
+          """{"error":{"message":"Invalid OAuth access token.","type":"OAuthException","code":190}}"""
+            .toByteArray(Charsets.UTF_8)
+        exchange.responseHeaders.add("Content-Type", "application/json")
+        exchange.sendResponseHeaders(400, body.size.toLong())
+        exchange.responseBody.use { it.write(body) }
+      }
+      server.createContext("/kuikenmektep/feed") { exchange ->
+        val body =
+          """{"error":{"message":"Invalid OAuth access token.","type":"OAuthException","code":190}}"""
+            .toByteArray(Charsets.UTF_8)
+        exchange.responseHeaders.add("Content-Type", "application/json")
+        exchange.sendResponseHeaders(400, body.size.toLong())
+        exchange.responseBody.use { it.write(body) }
+      }
+      server.createContext("/kk/feed/") { exchange ->
+        val rss =
+          """
+          <?xml version="1.0" encoding="UTF-8"?>
+          <rss version="2.0"><channel>
+            <item>
+              <title>Бейнеу ауданындағы үздік мектеп жаңалығы</title>
+              <link>http://127.0.0.1/news/1</link>
+              <pubDate>Sun, 29 Nov 2026 10:00:00 +0500</pubDate>
+              <description>Мектеп оқушылары математика байқауында жеңімпаз атанды.</description>
+            </item>
+            <item>
+              <title>Ата-аналар жиналысының кестесі жарияланды</title>
+              <link>http://127.0.0.1/news/2</link>
+              <pubDate>Sat, 28 Nov 2026 11:00:00 +0500</pubDate>
+              <description>Барлық сыныптар бойынша кездесу уақыты бекітілді.</description>
+            </item>
+          </channel></rss>
+          """.trimIndent().toByteArray(Charsets.UTF_8)
+        exchange.responseHeaders.add("Content-Type", "application/rss+xml; charset=utf-8")
+        exchange.sendResponseHeaders(200, rss.size.toLong())
+        exchange.responseBody.use { it.write(rss) }
+      }
+      server.start()
+
+      val baseUrl = "http://127.0.0.1:${server.address.port}"
+      val sink: (String) -> Unit = { msg -> logs.add(msg) }
+      val repo = SchoolRepository(client = SchoolRepository.createDefaultClient(sink), logSink = sink)
+
+      val result =
+        repo.fetchFacebookNews(
+          language = AppLanguage.KK,
+          pageIdOverride = "kuikenmektep",
+          graphBaseOverride = baseUrl,
+          siteBaseOverride = baseUrl,
+          customRssOverride = "",
+          skipPublicFacebook = true,
+          graphTokenOverride = "SUPER_SECRET_TEST_TOKEN_999",
+        )
+
+      val diagDump = "diagnostics=${result.diagnostics} logs=$logs"
+      assertTrue(diagDump, result.isLiveConnected)
+      assertEquals(diagDump, "RSS Feed", result.sourceName)
+      assertEquals(diagDump, 2, result.items.size)
+      assertTrue(diagDump, logs.any { it.contains("access_token=***REDACTED***") })
+      assertFalse(diagDump, logs.any { it.contains("SUPER_SECRET_TEST_TOKEN_999") })
+      val parsedErr =
+        repo.parseFacebookGraphError(
+          """{"error":{"message":"Invalid OAuth access token.","type":"OAuthException","code":190,"error_subcode":463}}"""
+        )
+      assertNotNull(parsedErr)
+      assertTrue(parsedErr!!.contains("OAuthException code=190/463"))
+      assertTrue(diagDump, result.diagnostics.any { it.contains("OAuthException") && it.contains("code=190") })
+      assertTrue(diagDump, result.diagnostics.any { it.contains("RSS") && it.contains("HTTP 200") })
+    } finally {
+      server.stop(0)
+    }
+  }
+
+  @Test
+  fun newsSorting_ordersNewestFirstAndExtractsRelayNativeMediaAndTimestamps() {
+    val repo = SchoolRepository()
+
+    // 1. Relay JSON with creation_time, multi-photo fbcdn, and native playable_url MP4 stream
+    val relayHtml =
+      """
+      <html><body><script>
+      {"node":{"creation_time":1795944600,"attachments":[{"media":{"image":{"uri":"https:\/\/scontent.xx.fbcdn.net\/v\/photo1.jpg"}},"playable_url_quality_hd":"https:\/\/video.xx.fbcdn.net\/v\/clip_hd.mp4"}],"story":{"message":{"text":"Күйкен мектебінде жаңа фото және бейне есеп жарияланды!"},"permalink_url":"https:\/\/www.facebook.com\/kuikenmektep\/posts\/8899"},"sub":[{"uri":"https:\/\/scontent.xx.fbcdn.net\/v\/photo2.jpg"}]}}
+      </script></body></html>
+      """.trimIndent()
+
+    val relayPosts =
+      repo.parseFacebookHtmlPosts(relayHtml, "https://www.facebook.com/kuikenmektep/")
+    assertEquals(1, relayPosts.size)
+    val post = relayPosts.first()
+    assertEquals(1795944600L * 1000L, post.publishedAtMillis)
+    assertEquals("https://video.xx.fbcdn.net/v/clip_hd.mp4", post.videoUrl)
+    assertTrue(SchoolRepository.isDirectVideoStreamUrl(post.videoUrl))
+    assertTrue(post.mediaUrls.contains("https://scontent.xx.fbcdn.net/v/photo1.jpg"))
+    assertTrue(post.mediaUrls.contains("https://scontent.xx.fbcdn.net/v/photo2.jpg"))
+    assertEquals(2, post.mediaUrls.size)
+
+    // 2. Graph API multi-photo subattachments + ISO timestamp sorting
+    val graphJson =
+      """
+      {
+        "data": [
+          {
+            "id": "old_1",
+            "message": "Ескі жаңалық мәтіні бар хабарландыру",
+            "created_time": "2026-11-20T08:00:00+0000",
+            "full_picture": "https://scontent.xx.fbcdn.net/v/old1.jpg"
+          },
+          {
+            "id": "new_2",
+            "message": "Жаңа оқиға: мектеп олимпиадасы",
+            "created_time": "2026-11-29T15:30:00+0000",
+            "full_picture": "https://scontent.xx.fbcdn.net/v/new1.jpg",
+            "attachments": {
+              "data": [
+                {
+                  "type": "album",
+                  "subattachments": {
+                    "data": [
+                      { "media": { "image": { "src": "https://scontent.xx.fbcdn.net/v/new2.jpg" } } },
+                      { "media": { "image": { "src": "https://scontent.xx.fbcdn.net/v/new3.jpg" } } }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+      """.trimIndent()
+    val graphItems =
+      repo.parseFacebookGraphJson(graphJson, "https://www.facebook.com/kuikenmektep/")
+    assertEquals(2, graphItems.size)
+    assertEquals(3, graphItems[1].mediaUrls.size)
+    assertTrue(graphItems[1].publishedAtMillis > graphItems[0].publishedAtMillis)
+
+    // 3. Merge + chronological sorting places newest timestamp first
+    val customMiddle =
+      com.example.model.SchoolNewsItem(
+        id = "custom_mid",
+        title = com.example.model.LocalizedText("Аралық жаңалық", "Промежуточная"),
+        dateLabel = "25.11.2026 • 12:00",
+        category = com.example.model.LocalizedText("Facebook", "Facebook"),
+        summary = com.example.model.LocalizedText("Мазмұн", "Содержание"),
+        imageUrl = null,
+        articleUrl = "https://www.facebook.com/kuikenmektep/",
+        isLiveFromWeb = false,
+        publishedAtMillis = SchoolRepository.parseDateLabelToMillis("25.11.2026 • 12:00"),
+      )
+    val mergedSorted = SchoolRepository.mergeAppAndFacebookNews(listOf(customMiddle), graphItems)
+    assertEquals(listOf("fb_new_2", "custom_mid", "fb_old_1"), mergedSorted.map { it.id })
+
+    // 4. Site HTML parser extracts real <p> excerpt instead of stub placeholder
+    val siteHtml =
+      """
+      <html><body>
+        <article>
+          <img src="/uploads/sport1.jpg" />
+          <img src="/uploads/sport2.jpg" />
+          <time datetime="2026-11-28T11:20:00">28.11.2026</time>
+          <a href="/kk/news/sport-fest">«Тең мүмкіндіктер» спорт фестивалі өтті</a>
+          <p>Мектеп оқушылары инклюзивті спорт жарысында жоғары нәтиже көрсетіп, марапатталды.</p>
+        </article>
+      </body></html>
+      """.trimIndent()
+    val htmlParsed = repo.parseHtmlNews(siteHtml, "https://kuikenmektep.edu.kz/")
+    assertEquals(1, htmlParsed.size)
+    assertTrue(htmlParsed[0].summary.kk.contains("инклюзивті спорт жарысында"))
+    assertFalse(htmlParsed[0].summary.kk.contains("Толық мәтінді оқу үшін"))
+    assertEquals(2, htmlParsed[0].mediaUrls.size)
+    assertTrue(htmlParsed[0].publishedAtMillis > 0L)
+  }
+
+  @Test
+  fun htmlImageExtractor_handlesLazySrcsetCssBackgroundAndSkipsJunk() {
+    val repo = SchoolRepository()
+    assertEquals("Наурызбай Сымбат", repo.schoolFacts.director)
+
+    val html =
+      """
+      <div>
+        <img src="https://kuikenmektep.edu.kz/wp-content/themes/school/logo.png" />
+        <img src="data:image/gif;base64,R0lGODlhAQAB" />
+        <img src="/wp-content/blank.png" data-src="/uploads/festival.jpg" />
+        <img src="/wp-content/placeholder.jpg" />
+        <img data-lazy-src="http://cdn.example.org/photos/event_main.jpg" />
+        <img srcset="https://kuikenmektep.edu.kz/img/small.jpg 320w, https://kuikenmektep.edu.kz/img/large.jpg 1024w" />
+        <div style="background-image:url(https\3a //scontent.xx.fbcdn.net/v/bg_photo.jpg)"></div>
+      </div>
+      """.trimIndent()
+
+    val extracted = repo.extractHtmlImageUrls(html, "https://kuikenmektep.edu.kz/")
+    assertFalse(extracted.any { it.contains("logo.png") })
+    assertFalse(extracted.any { it.contains("blank.png") })
+    assertFalse(extracted.any { it.contains("placeholder.jpg") })
+    assertFalse(extracted.any { it.startsWith("data:") })
+    assertTrue(extracted.contains("https://kuikenmektep.edu.kz/uploads/festival.jpg"))
+    assertTrue(extracted.contains("https://cdn.example.org/photos/event_main.jpg"))
+    assertTrue(extracted.contains("https://kuikenmektep.edu.kz/img/large.jpg"))
+    assertTrue(extracted.contains("https://scontent.xx.fbcdn.net/v/bg_photo.jpg"))
+
+    val fbOnly = repo.extractHtmlImageUrls(html, "https://www.facebook.com/kuikenmektep/", requireFbCdn = true)
+    assertEquals(listOf("https://scontent.xx.fbcdn.net/v/bg_photo.jpg"), fbOnly)
+  }
+
+  @Test
+  fun lockScreenNotifier_buildsLessonBreakAndWeekendSchedulesWithBoundaryRefresh() {
+    val schoolRepo = SchoolRepository()
+    val classRepo = ClassScheduleRepository()
+    val jsonFile =
+      listOf(
+          File("src/main/assets/class_schedules.json"),
+          File("app/src/main/assets/class_schedules.json"),
+        )
+        .first { it.exists() }
+    val bundle = classRepo.parseClassScheduleBundle(jsonFile.readText(Charsets.UTF_8))
+    val class11A = bundle.classes.first { it.className == "11 «А»" }
+
+    // Active lesson 1 at Monday 08:15
+    val activeCal =
+      Calendar.getInstance().apply {
+        set(Calendar.YEAR, 2026)
+        set(Calendar.MONTH, Calendar.NOVEMBER)
+        set(Calendar.DAY_OF_MONTH, 23)
+        set(Calendar.HOUR_OF_DAY, 8)
+        set(Calendar.MINUTE, 15)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+      }
+    val activeContent =
+      com.example.notifications.LockScreenScheduleNotifier.buildLockScreenContent(
+        now = activeCal,
+        language = AppLanguage.KK,
+        selectedClass = class11A,
+        firstShift = schoolRepo.firstShiftPeriods,
+        secondShift = schoolRepo.secondShiftPeriods,
+      )
+    assertTrue(activeContent.title.contains("1."))
+    assertTrue(activeContent.title.contains("25 мин қалды"))
+    assertTrue(activeContent.summary.contains("11 «А»"))
+    assertTrue(activeContent.bigText.contains("11 «А»"))
+    assertTrue(activeContent.nextRefreshAtMillis > activeCal.timeInMillis)
+
+    // Weekend notice in RU
+    val weekendCal =
+      Calendar.getInstance().apply {
+        set(Calendar.YEAR, 2026)
+        set(Calendar.MONTH, Calendar.NOVEMBER)
+        set(Calendar.DAY_OF_MONTH, 29)
+        set(Calendar.HOUR_OF_DAY, 11)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+      }
+    val weekendContent =
+      com.example.notifications.LockScreenScheduleNotifier.buildLockScreenContent(
+        now = weekendCal,
+        language = AppLanguage.RU,
+        selectedClass = class11A,
+        firstShift = schoolRepo.firstShiftPeriods,
+        secondShift = schoolRepo.secondShiftPeriods,
+      )
+    assertTrue(weekendContent.title.contains("Выходной"))
+    assertTrue(weekendContent.bigText.contains("Понедельник"))
+  }
+}

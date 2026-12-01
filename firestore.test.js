@@ -1,0 +1,179 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice_uid_123";
+const BOB_UID = "bob_uid_456";
+const SAMPLE_HASH = "a".repeat(64);
+
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Unauthenticated user cannot read or write users or map_pins", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(
+    unauthDb
+      .collection("map_pins")
+      .where("schoolCode", "==", "kuiken_2010")
+      .where("visibleOnMap", "==", true)
+      .get()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      fullName: "Arukhan",
+      login: "arukhan",
+      phone: "+77001234567",
+      email: "a@example.com",
+      passwordHash: SAMPLE_HASH,
+      roleLabel: "Оқушы",
+      areaName: "Бейнеу орталығы",
+      latitude: 45.3189,
+      longitude: 55.2035,
+      createdAt: new Date(Date.now() - 1000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+test("Owner can create and update their private user registration and public map pin", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      fullName: "Арухан Жұлаева",
+      login: "arukhan_k",
+      phone: "+77015554433",
+      email: "arukhan@example.kz",
+      passwordHash: SAMPLE_HASH,
+      roleLabel: "Оқушы",
+      areaName: "Шағырлы көшесі",
+      latitude: 45.3195,
+      longitude: 55.2041,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("map_pins").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      fullName: "Арухан Жұлаева",
+      login: "arukhan_k",
+      roleLabel: "Оқушы",
+      areaName: "Шағырлы көшесі",
+      schoolCode: "kuiken_2010",
+      visibleOnMap: true,
+      latitude: 45.3195,
+      longitude: 55.2041,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Partial update on map pin
+  await assertSucceeds(
+    aliceDb.collection("map_pins").doc(ALICE_UID).update({
+      areaName: "Бейнеу орталығы",
+      latitude: 45.3201,
+      longitude: 55.205,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reject ghost field / immutable field change
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("Cross-user PII isolation and filtered map_pins query alignment", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    const created = new Date(Date.now() - 10000);
+    await db.collection("users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      fullName: "Боб Сейтов",
+      login: "bob_s",
+      phone: "+77770001122",
+      email: "bob@example.kz",
+      passwordHash: SAMPLE_HASH,
+      roleLabel: "Ата-ана",
+      areaName: "Бейнеу",
+      latitude: 45.317,
+      longitude: 55.201,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await db.collection("map_pins").doc(BOB_UID).set({
+      userId: BOB_UID,
+      fullName: "Боб Сейтов",
+      login: "bob_s",
+      roleLabel: "Ата-ана",
+      areaName: "Бейнеу",
+      schoolCode: "kuiken_2010",
+      visibleOnMap: true,
+      latitude: 45.317,
+      longitude: 55.201,
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  // PII isolated: Alice cannot read or modify Bob's /users doc
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).get());
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).update({ fullName: "Hack" }));
+
+  // Filtered community map query succeeds
+  await assertSucceeds(
+    aliceDb
+      .collection("map_pins")
+      .where("schoolCode", "==", "kuiken_2010")
+      .where("visibleOnMap", "==", true)
+      .get()
+  );
+
+  // Unfiltered map_pins list query must be rejected
+  await assertFails(aliceDb.collection("map_pins").get());
+
+  // Alice cannot overwrite Bob's map pin
+  await assertFails(aliceDb.collection("map_pins").doc(BOB_UID).update({ fullName: "Hack" }));
+});

@@ -1,0 +1,53 @@
+{
+  "entities": {
+    "UserRegistration": {
+      "title": "UserRegistration",
+      "description": "Private user registration record containing contact details and password hash.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "fullName": { "type": "string", "description": "User full name (Аты-жөні)." },
+        "login": { "type": "string", "description": "Unique user login handle." },
+        "phone": { "type": "string", "description": "User phone number." },
+        "email": { "type": "string", "description": "User email address." },
+        "passwordHash": { "type": "string", "description": "SHA-256 hex digest of user password." },
+        "roleLabel": { "type": "string", "description": "Community role display label." },
+        "areaName": { "type": "string", "description": "Neighborhood or area label in Beyneu." },
+        "latitude": { "type": "number", "description": "Pin latitude coordinate." },
+        "longitude": { "type": "number", "description": "Pin longitude coordinate." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "fullName", "login", "phone", "email", "passwordHash", "roleLabel", "areaName", "latitude", "longitude", "createdAt", "updatedAt"]
+    },
+    "MapPin": {
+      "title": "MapPin",
+      "description": "Public non-PII map marker representing a registered Kuiken School app user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the pin owner." },
+        "fullName": { "type": "string", "description": "Display name shown on the map marker." },
+        "login": { "type": "string", "description": "User login handle shown on the map marker." },
+        "roleLabel": { "type": "string", "description": "Community role display label." },
+        "areaName": { "type": "string", "description": "Neighborhood or area label in Beyneu." },
+        "schoolCode": { "type": "string", "description": "Community identifier ('kuiken_2010')." },
+        "visibleOnMap": { "type": "boolean", "description": "Whether this marker is visible on the community map." },
+        "latitude": { "type": "number", "description": "Marker latitude coordinate." },
+        "longitude": { "type": "number", "description": "Marker longitude coordinate." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "fullName", "login", "roleLabel", "areaName", "schoolCode", "visibleOnMap", "latitude", "longitude", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserRegistration" },
+      "description": "Owner-only private user registration document isolating PII (phone, email, passwordHash)."
+    },
+    "/map_pins/{userId}": {
+      "schema": { "$ref": "#/entities/MapPin" },
+      "description": "Community map pin records (no PII) visible to authenticated school app users."
+    }
+  }
+}
