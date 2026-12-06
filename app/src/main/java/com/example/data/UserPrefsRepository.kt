@@ -83,6 +83,8 @@ class UserPrefsRepository(private val context: Context) {
     val SELECTED_TEACHER_ID = intPreferencesKey("selected_widget_teacher_id")
     val LOCK_SCREEN_WIDGET_ENABLED = booleanPreferencesKey("lock_screen_widget_enabled")
     val SELECTED_CLASS_NAME = stringPreferencesKey("selected_class_name")
+    val CUSTOM_FACEBOOK_PAGE_ID = stringPreferencesKey("custom_facebook_page_id")
+    val CUSTOM_FACEBOOK_TOKEN = stringPreferencesKey("custom_facebook_token")
   }
 
   val languageFlow: Flow<AppLanguage> =
@@ -160,6 +162,12 @@ class UserPrefsRepository(private val context: Context) {
   val selectedClassNameFlow: Flow<String?> =
     context.dataStore.data.map { prefs -> prefs[Keys.SELECTED_CLASS_NAME]?.takeIf { it.isNotBlank() } }
 
+  val customFacebookPageIdFlow: Flow<String> =
+    context.dataStore.data.map { prefs -> prefs[Keys.CUSTOM_FACEBOOK_PAGE_ID].orEmpty() }
+
+  val customFacebookTokenFlow: Flow<String> =
+    context.dataStore.data.map { prefs -> prefs[Keys.CUSTOM_FACEBOOK_TOKEN].orEmpty() }
+
   suspend fun setLanguage(language: AppLanguage) {
     context.dataStore.edit { prefs -> prefs[Keys.LANGUAGE] = language.code }
   }
@@ -186,6 +194,26 @@ class UserPrefsRepository(private val context: Context) {
     context.dataStore.edit { prefs ->
       if (teacherId == null) prefs.remove(Keys.SELECTED_TEACHER_ID)
       else prefs[Keys.SELECTED_TEACHER_ID] = teacherId
+    }
+  }
+
+  suspend fun saveFacebookCredentials(pageIdInput: String, tokenInput: String) {
+    val cleanPageId =
+      SchoolRepository.extractFacebookPageSlug(pageIdInput).ifBlank { pageIdInput.trim() }
+    val cleanToken = tokenInput.trim()
+    context.dataStore.edit { prefs ->
+      if (cleanPageId.isNotBlank()) prefs[Keys.CUSTOM_FACEBOOK_PAGE_ID] = cleanPageId
+      else prefs.remove(Keys.CUSTOM_FACEBOOK_PAGE_ID)
+
+      if (cleanToken.isNotBlank()) prefs[Keys.CUSTOM_FACEBOOK_TOKEN] = cleanToken
+      else prefs.remove(Keys.CUSTOM_FACEBOOK_TOKEN)
+    }
+  }
+
+  suspend fun clearFacebookCredentials() {
+    context.dataStore.edit { prefs ->
+      prefs.remove(Keys.CUSTOM_FACEBOOK_PAGE_ID)
+      prefs.remove(Keys.CUSTOM_FACEBOOK_TOKEN)
     }
   }
 

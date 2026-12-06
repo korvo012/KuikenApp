@@ -90,6 +90,9 @@ data class MainUiState(
   val secondShiftPeriods: List<BellPeriod> = emptyList(),
   val newsState: NewsUiState = NewsUiState.Loading,
   val facebookPageId: String = SchoolRepository.resolvedFacebookPageId(),
+  val hasCustomFacebookConfig: Boolean = false,
+  val hasSecretsFacebookToken: Boolean = SchoolRepository.hasFacebookAccessToken(),
+  val adminFacebookToken: String = "",
   val hasCustomNews: Boolean = false,
   val hasCustomSchedule: Boolean = false,
   val hasCustomClassSchedule: Boolean = false,
@@ -311,6 +314,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       className to weekdayIdx
     }
 
+  private val facebookConfigFlow =
+    combine(prefsRepository.customFacebookPageIdFlow, prefsRepository.customFacebookTokenFlow) {
+      pageId,
+      token ->
+      pageId to token
+    }
+
   val uiState: StateFlow<MainUiState> =
     combine(
         prefAndClockFlow,
@@ -321,6 +331,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         localAuthStateFlow,
         computedScheduleDataFlow,
         selectionFlow,
+        facebookConfigFlow,
       ) { values ->
         @Suppress("UNCHECKED_CAST")
         val prefClock = values[0] as Quad<AppLanguage, ThemePreference, LiveBellSummary, SchoolShift>
@@ -332,6 +343,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val schedData = values[6] as ComputedScheduleState
         @Suppress("UNCHECKED_CAST")
         val selection = values[7] as Pair<String, Int>
+        @Suppress("UNCHECKED_CAST")
+        val fbConfig = values[8] as Pair<String, String>
 
         val (lang, theme, bell, shift) = prefClock
         latestFirstShift = schedData.firstShift
@@ -373,7 +386,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           firstShiftPeriods = schedData.firstShift,
           secondShiftPeriods = schedData.secondShift,
           newsState = effectiveNewsState,
-          facebookPageId = SchoolRepository.resolvedFacebookPageId(),
+          facebookPageId = SchoolRepository.resolvedFacebookPageId(fbConfig.first),
+          hasCustomFacebookConfig = fbConfig.first.isNotBlank() || fbConfig.second.isNotBlank(),
+          hasSecretsFacebookToken = SchoolRepository.hasFacebookAccessToken(),
+          adminFacebookToken = if (localAuth.isAdmin) fbConfig.second else "",
           hasCustomNews = !schedData.customNews.isNullOrEmpty(),
           hasCustomSchedule = schedData.hasCustomSchedule,
           hasCustomClassSchedule = schedData.hasCustomClassSchedule,
@@ -505,7 +521,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isRefreshing = true,
           )
         }
-      val result = schoolRepository.fetchFacebookNews(language)
+      val savedPageId = prefsRepository.customFacebookPageIdFlow.first().takeIf { it.isNotBlank() }
+      val savedToken = prefsRepository.customFacebookTokenFlow.first().takeIf { it.isNotBlank() }
+      val result =
+        schoolRepository.fetchFacebookNews(
+          language = language,
+          pageIdOverride = savedPageId,
+          graphTokenOverride = savedToken,
+        )
       newsStateFlow.value =
         NewsUiState.Success(
           items = result.items,
@@ -851,7 +874,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       prefsRepository.saveCustomNews(existingCustom)
 
       if (publishToFacebook) {
-        val fbResult = schoolRepository.publishNewsToFacebook(normalizedItem, lang)
+        val savedPageId = prefsRepository.customFacebookPageIdFlow.first().takeIf { it.isNotBlank() }
+        val savedToken = prefsRepository.customFacebookTokenFlow.first().takeIf { it.isNotBlank() }
+        val fbResult =
+          schoolRepository.publishNewsToFacebook(
+            item = normalizedItem,
+            language = lang,
+            pageIdOverride = savedPageId,
+            graphTokenOverride = savedToken,
+          )
         if (fbResult.publishedDirect && !fbResult.postUrl.isNullOrBlank()) {
           val withUrl = normalizedItem.copy(articleUrl = fbResult.postUrl, isLiveFromWeb = true)
           val updatedList =
@@ -862,10 +893,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           _facebookEventFlow.value =
             FacebookPublishEvent.OpenComposer(
               formattedMessage = fbResult.formattedMessage,
-              pageUrl = fbResult.postUrl ?: SchoolRepository.defaultFacebookUrl(),
+              pageUrl = fbResult.postUrl ?: SchoolRepository.defaultFacebookUrl(savedPageId),
             )
         }
       }
+    }
+  }
+
+  fun saveFacebookConfig(pageIdInput: String, tokenInput: String) {
+    if (!uiState.value.isAdmin) return
+    viewModelScope.launch {
+      prefsRepository.saveFacebookCredentials(pageIdInput, tokenInput)
+      refreshNews(uiState.value.language)
+    }
+  }
+
+  fun resetFacebookConfig() {
+    if (!uiState.value.isAdmin) return
+    viewModelScope.launch {
+      prefsRepository.clearFacebookCredentials()
+      refreshNews(uiState.value.language)
     }
   }
 

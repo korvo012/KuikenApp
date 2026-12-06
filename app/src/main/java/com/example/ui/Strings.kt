@@ -254,6 +254,48 @@ data class AppStrings(
   val lockScreenWidgetActiveNote: (String) -> String get() = extended.lockScreenWidgetActiveNote
   val lockScreenWidgetPermissionNote: String get() = extended.lockScreenWidgetPermissionNote
   val photoLoadFallbackLabel: String get() = extended.photoLoadFallbackLabel
+  val fbAutoConfigTitle: String get() = extended.fbAutoConfigTitle
+  val fbAutoConfigSubtitle: String get() = extended.fbAutoConfigSubtitle
+  val fbPageIdLabel: String get() = extended.fbPageIdLabel
+  val fbTokenLabel: String get() = extended.fbTokenLabel
+  val fbTokenPlaceholder: String get() = extended.fbTokenPlaceholder
+  val fbPasteBtn: String get() = extended.fbPasteBtn
+  val fbOpenExplorerBtn: String get() = extended.fbOpenExplorerBtn
+  val fbSaveAndSyncBtn: String get() = extended.fbSaveAndSyncBtn
+  val fbResetConfigBtn: String get() = extended.fbResetConfigBtn
+  val fbStatusConnected: (String, Int) -> String get() = extended.fbStatusConnected
+  val fbStatusDisconnected: String get() = extended.fbStatusDisconnected
+  val fbConfigBtnShort: String get() = extended.fbConfigBtnShort
+  val fbTokenSecretsActive: String get() = extended.fbTokenSecretsActive
+  val newsSocialLikeLabel: String get() = extended.newsSocialLikeLabel
+  val newsSocialCommentsLabel: String get() = extended.newsSocialCommentsLabel
+  val newsSocialSignInBannerTitle: String get() = extended.newsSocialSignInBannerTitle
+  val newsSocialSignInBannerSubtitle: String get() = extended.newsSocialSignInBannerSubtitle
+  val newsSocialSignedInAs: (String) -> String get() = extended.newsSocialSignedInAs
+  val newsSocialCommentHint: String get() = extended.newsSocialCommentHint
+  val newsSocialSendCommentBtn: String get() = extended.newsSocialSendCommentBtn
+  val newsSocialNoCommentsMsg: String get() = extended.newsSocialNoCommentsMsg
+  val newsSocialSignInRequiredMsg: String get() = extended.newsSocialSignInRequiredMsg
+  val newsSocialEditCommentTitle: String get() = extended.newsSocialEditCommentTitle
+  val newsSocialDefaultRole: String get() = extended.newsSocialDefaultRole
+  val newsSocialLikedByPrefix: (Int) -> String get() = extended.newsSocialLikedByPrefix
+  val newsSocialJustNow: String get() = extended.newsSocialJustNow
+  val newsSocialAuthCancelledMsg: String get() = extended.newsSocialAuthCancelledMsg
+  val newsSocialDeleteConfirmTitle: String get() = extended.newsSocialDeleteConfirmTitle
+  val clubsEntTestsTitle: String get() = extended.clubsEntTestsTitle
+  val clubsEntTestsSubtitle: String get() = extended.clubsEntTestsSubtitle
+  val clubsOlympiadTitle: String get() = extended.clubsOlympiadTitle
+  val clubsOlympiadSubtitle: String get() = extended.clubsOlympiadSubtitle
+  val clubsScheduleTitle: String get() = extended.clubsScheduleTitle
+  val clubsScheduleSubtitle: String get() = extended.clubsScheduleSubtitle
+  val clubsOjsbPisaTitle: String get() = extended.clubsOjsbPisaTitle
+  val clubsOjsbPisaSubtitle: String get() = extended.clubsOjsbPisaSubtitle
+  val clubsScoreLabel: (Int, Int) -> String get() = extended.clubsScoreLabel
+  val clubsResetQuizBtn: String get() = extended.clubsResetQuizBtn
+  val clubsShowSolutionBtn: String get() = extended.clubsShowSolutionBtn
+  val clubsHideSolutionBtn: String get() = extended.clubsHideSolutionBtn
+  val clubsCoachLabel: String get() = extended.clubsCoachLabel
+  val clubsGradesLabel: String get() = extended.clubsGradesLabel
 }
 
 data class AppExtendedStrings(
@@ -304,6 +346,48 @@ data class AppExtendedStrings(
   val lockScreenWidgetActiveNote: (String) -> String,
   val lockScreenWidgetPermissionNote: String,
   val photoLoadFallbackLabel: String,
+  val fbAutoConfigTitle: String,
+  val fbAutoConfigSubtitle: String,
+  val fbPageIdLabel: String,
+  val fbTokenLabel: String,
+  val fbTokenPlaceholder: String,
+  val fbPasteBtn: String,
+  val fbOpenExplorerBtn: String,
+  val fbSaveAndSyncBtn: String,
+  val fbResetConfigBtn: String,
+  val fbStatusConnected: (String, Int) -> String,
+  val fbStatusDisconnected: String,
+  val fbConfigBtnShort: String,
+  val fbTokenSecretsActive: String,
+  val newsSocialLikeLabel: String,
+  val newsSocialCommentsLabel: String,
+  val newsSocialSignInBannerTitle: String,
+  val newsSocialSignInBannerSubtitle: String,
+  val newsSocialSignedInAs: (String) -> String,
+  val newsSocialCommentHint: String,
+  val newsSocialSendCommentBtn: String,
+  val newsSocialNoCommentsMsg: String,
+  val newsSocialSignInRequiredMsg: String,
+  val newsSocialEditCommentTitle: String,
+  val newsSocialDefaultRole: String,
+  val newsSocialLikedByPrefix: (Int) -> String,
+  val newsSocialJustNow: String,
+  val newsSocialAuthCancelledMsg: String,
+  val newsSocialDeleteConfirmTitle: String,
+  val clubsEntTestsTitle: String,
+  val clubsEntTestsSubtitle: String,
+  val clubsOlympiadTitle: String,
+  val clubsOlympiadSubtitle: String,
+  val clubsScheduleTitle: String,
+  val clubsScheduleSubtitle: String,
+  val clubsOjsbPisaTitle: String,
+  val clubsOjsbPisaSubtitle: String,
+  val clubsScoreLabel: (Int, Int) -> String,
+  val clubsResetQuizBtn: String,
+  val clubsShowSolutionBtn: String,
+  val clubsHideSolutionBtn: String,
+  val clubsCoachLabel: String,
+  val clubsGradesLabel: String,
 )
 
 fun stringsFor(language: AppLanguage): AppStrings =
@@ -417,7 +501,7 @@ fun stringsFor(language: AppLanguage): AppStrings =
         loginFailedMsg = "Логин немесе құпиясөз қате. Алдымен тіркеліп алыңыз.",
         googleSyncBtn = "Google арқылы бұлтқа қосу (жалпы карта)",
         localSavedNotice = "Сіз картада көрініп тұрсыз! Барлық қолданушылармен онлайн синхрондау үшін Google арқылы қосыңыз.",
-        schoolCoordsLabel = "45.3189° N, 55.2035° E • Бейнеу, Шағырлы к-сі, 1",
+        schoolCoordsLabel = "45.305234° N, 55.169442° E • Бейнеу, Шағырлы к-сі, 1",
         adminModeActiveTitle = "Әкімші режимі белсенді (admin)",
         adminModeSubtitle = "Сабақ кестесін, жаңалықтарды өңдеу және тіркелгендер тізімін көру ашық",
         adminUsersTitle = "Тіркелген қолданушылар тізімі (Әкімші доступы)",
@@ -561,6 +645,48 @@ fun stringsFor(language: AppLanguage): AppStrings =
             lockScreenWidgetActiveNote = { cls -> "Белсенді: $cls • Құлыптау экранында көрінеді" },
             lockScreenWidgetPermissionNote = "Құлыптау экранында көрсету үшін хабарлама рұқсатын беріп, қосқышты қосыңыз",
             photoLoadFallbackLabel = "Мектеп жаңалығы",
+            fbAutoConfigTitle = "Facebook лентасын автоматты қосу",
+            fbAutoConfigSubtitle = "Парақша сілтемесін (немесе ID) және Page Access Token қойыңыз — жаңалықтар бірден жүктеледі",
+            fbPageIdLabel = "Facebook парақша (сілтеме немесе ID)",
+            fbTokenLabel = "Page Access Token (кілт)",
+            fbTokenPlaceholder = "Graph API Explorer-ден алынған токенді қойыңыз",
+            fbPasteBtn = "Қою",
+            fbOpenExplorerBtn = "Graph API Explorer ашу",
+            fbSaveAndSyncBtn = "Сақтау және жүктеу",
+            fbResetConfigBtn = "Әдепкі күйге қайтару",
+            fbStatusConnected = { src, count -> "Қосылды ($src) • $count жарияланым" },
+            fbStatusDisconnected = "Токен енгізілмеген немесе парақша ашық емес",
+            fbConfigBtnShort = "Facebook баптау",
+            fbTokenSecretsActive = "AI Studio Secrets арқылы автоматты қосылған",
+            newsSocialLikeLabel = "Ұнайды",
+            newsSocialCommentsLabel = "Пікірлер",
+            newsSocialSignInBannerTitle = "Тіркелген қолданушылар қауымдастығы",
+            newsSocialSignInBannerSubtitle = "Лайк басу және пікір қалдыру үшін Google арқылы кіріңіз",
+            newsSocialSignedInAs = { name -> "Белсенді: $name • Лайк пен пікір ашық" },
+            newsSocialCommentHint = "Пікіріңізді жазыңыз...",
+            newsSocialSendCommentBtn = "Жіберу",
+            newsSocialNoCommentsMsg = "Әзірге пікір жоқ. Бірінші болып пікір қалдырыңыз!",
+            newsSocialSignInRequiredMsg = "Лайк басу және пікір қалдыру үшін тіркелген Google аккаунтымен кіріңіз.",
+            newsSocialEditCommentTitle = "Пікірді өңдеу",
+            newsSocialDefaultRole = "Қатысушы",
+            newsSocialLikedByPrefix = { count -> "$count адамға ұнады" },
+            newsSocialJustNow = "жаңа ғана",
+            newsSocialAuthCancelledMsg = "Кіру тоқтатылды",
+            newsSocialDeleteConfirmTitle = "Пікірді өшіру керек пе?",
+            clubsEntTestsTitle = "ҰБТ дайындық тесттер",
+            clubsEntTestsSubtitle = "Пәндер бойынша интерактивті жаттығу тесттері",
+            clubsOlympiadTitle = "Олимпиадаға дайындық",
+            clubsOlympiadSubtitle = "Пәндік олимпиада бағыттары және есептер талдауы",
+            clubsScheduleTitle = "Үйірмелер кестесі",
+            clubsScheduleSubtitle = "Апта күндері, кабинеттер және жетекшілер",
+            clubsOjsbPisaTitle = "ОЖСБ және PISA",
+            clubsOjsbPisaSubtitle = "Функционалдық сауаттылық тапсырмалары",
+            clubsScoreLabel = { correct, total -> "Нәтиже: $correct / $total" },
+            clubsResetQuizBtn = "Қайта тапсыру",
+            clubsShowSolutionBtn = "Шешімін көру",
+            clubsHideSolutionBtn = "Шешімін жасыру",
+            clubsCoachLabel = "Жетекші",
+            clubsGradesLabel = "Сыныптар",
           ),
       )
     AppLanguage.RU ->
@@ -672,7 +798,7 @@ fun stringsFor(language: AppLanguage): AppStrings =
         loginFailedMsg = "Неверный логин или пароль. Сначала пройдите регистрацию.",
         googleSyncBtn = "Синхронизация через Google (общая карта)",
         localSavedNotice = "Вы отображаетесь на карте! Подключите Google для онлайн-синхронизации со всеми участниками.",
-        schoolCoordsLabel = "45.3189° N, 55.2035° E • Бейнеу, ул. Шагырлы, 1",
+        schoolCoordsLabel = "45.305234° N, 55.169442° E • Бейнеу, ул. Шагырлы, 1",
         adminModeActiveTitle = "Режим администратора (admin)",
         adminModeSubtitle = "Доступно редактирование расписания, новостей и список зарегистрированных",
         adminUsersTitle = "Список зарегистрированных пользователей (Админ)",
@@ -816,6 +942,48 @@ fun stringsFor(language: AppLanguage): AppStrings =
             lockScreenWidgetActiveNote = { cls -> "Активно: $cls • Показывается на экране блокировки" },
             lockScreenWidgetPermissionNote = "Разрешите уведомления и включите переключатель для показа на экране блокировки",
             photoLoadFallbackLabel = "Новости школы",
+            fbAutoConfigTitle = "Автоподключение ленты Facebook",
+            fbAutoConfigSubtitle = "Вставьте ссылку (или ID) страницы и Page Access Token — лента загрузится автоматически",
+            fbPageIdLabel = "Страница Facebook (ссылка или ID)",
+            fbTokenLabel = "Page Access Token (ключ)",
+            fbTokenPlaceholder = "Вставьте токен из Graph API Explorer",
+            fbPasteBtn = "Вставить",
+            fbOpenExplorerBtn = "Открыть Graph API Explorer",
+            fbSaveAndSyncBtn = "Сохранить и загрузить",
+            fbResetConfigBtn = "Сбросить настройки",
+            fbStatusConnected = { src, count -> "Подключено ($src) • Постов: $count" },
+            fbStatusDisconnected = "Токен не задан или требуется настройка",
+            fbConfigBtnShort = "Настройка FB",
+            fbTokenSecretsActive = "Подключено автоматически через AI Studio Secrets",
+            newsSocialLikeLabel = "Нравится",
+            newsSocialCommentsLabel = "Комментарии",
+            newsSocialSignInBannerTitle = "Сообщество зарегистрированных пользователей",
+            newsSocialSignInBannerSubtitle = "Войдите через Google, чтобы ставить лайки и оставлять комментарии",
+            newsSocialSignedInAs = { name -> "Активно: $name • Лайки и комментарии открыты" },
+            newsSocialCommentHint = "Напишите комментарий...",
+            newsSocialSendCommentBtn = "Отправить",
+            newsSocialNoCommentsMsg = "Пока нет комментариев. Станьте первым!",
+            newsSocialSignInRequiredMsg = "Войдите через зарегистрированный Google аккаунт, чтобы ставить лайки и оставлять комментарии.",
+            newsSocialEditCommentTitle = "Редактировать комментарий",
+            newsSocialDefaultRole = "Участник",
+            newsSocialLikedByPrefix = { count -> "Понравилось: $count" },
+            newsSocialJustNow = "только что",
+            newsSocialAuthCancelledMsg = "Вход отменён",
+            newsSocialDeleteConfirmTitle = "Удалить комментарий?",
+            clubsEntTestsTitle = "Подготовительные тесты ЕНТ",
+            clubsEntTestsSubtitle = "Интерактивные тренировочные тесты по предметам",
+            clubsOlympiadTitle = "Подготовка к олимпиаде",
+            clubsOlympiadSubtitle = "Олимпиадные направления и разбор задач",
+            clubsScheduleTitle = "Расписание кружков",
+            clubsScheduleSubtitle = "Дни недели, кабинеты и руководители",
+            clubsOjsbPisaTitle = "МОДО (ОЖСБ) и PISA",
+            clubsOjsbPisaSubtitle = "Задания по функциональной грамотности",
+            clubsScoreLabel = { correct, total -> "Результат: $correct / $total" },
+            clubsResetQuizBtn = "Пройти заново",
+            clubsShowSolutionBtn = "Показать решение",
+            clubsHideSolutionBtn = "Скрыть решение",
+            clubsCoachLabel = "Руководитель",
+            clubsGradesLabel = "Классы",
           ),
       )
   }

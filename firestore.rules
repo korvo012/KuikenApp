@@ -47,6 +47,22 @@ service cloud.firestore {
              (data.longitude is float || data.longitude is int) && data.longitude >= -180 && data.longitude <= 180;
     }
 
+    function isValidNewsLike(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             isValidId(data.newsId) && data.newsId.size() <= 80 &&
+             data.schoolCode is string && data.schoolCode == 'kuiken_2010' &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80;
+    }
+
+    function isValidNewsComment(data) {
+      return isValidId(data.newsId) && data.newsId.size() <= 80 &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.schoolCode is string && data.schoolCode == 'kuiken_2010' &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.authorRole is string && data.authorRole.size() >= 1 && data.authorRole.size() <= 40 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 500;
+    }
+
     // Owner-only private registration record (contains PII: phone, email, passwordHash)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
@@ -132,6 +148,82 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // News likes shared among registered (authenticated) Kuiken School users
+    match /news_likes/{likeId} {
+      allow get: if isSignedIn() &&
+                    isValidId(likeId) &&
+                    (existing().userId == request.auth.uid ||
+                     existing().schoolCode == 'kuiken_2010');
+
+      allow list: if isSignedIn() &&
+                     existing().schoolCode == 'kuiken_2010';
+
+      allow create: if isSignedIn() &&
+                       isValidId(likeId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'newsId', 'schoolCode', 'authorName', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'newsId', 'schoolCode', 'authorName', 'createdAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidNewsLike(incoming()) &&
+                       likeId == (incoming().newsId + '__' + request.auth.uid);
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+                       isValidId(likeId) &&
+                       existing().userId == request.auth.uid;
+    }
+
+    // News comments shared among registered (authenticated) Kuiken School users
+    match /news_comments/{commentId} {
+      allow get: if isSignedIn() &&
+                    isValidId(commentId) &&
+                    (existing().userId == request.auth.uid ||
+                     existing().schoolCode == 'kuiken_2010');
+
+      allow list: if isSignedIn() &&
+                     existing().schoolCode == 'kuiken_2010';
+
+      allow create: if isSignedIn() &&
+                       isValidId(commentId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'newsId', 'userId', 'schoolCode', 'authorName',
+                         'authorRole', 'text', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'newsId', 'userId', 'schoolCode', 'authorName',
+                         'authorRole', 'text', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidNewsComment(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(commentId) &&
+                       isValidNewsComment(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().newsId == existing().newsId &&
+                       incoming().schoolCode == existing().schoolCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'authorName', 'authorRole', 'text', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(commentId) &&
+                       existing().userId == request.auth.uid;
     }
   }
 }

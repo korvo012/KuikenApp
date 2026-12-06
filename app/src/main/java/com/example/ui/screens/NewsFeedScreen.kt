@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.ZoomIn
@@ -81,6 +82,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -101,20 +103,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.credentials.CredentialManager
 import coil.compose.AsyncImagePainter
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
 import coil.request.ImageRequest
 import com.example.R
+import com.example.data.GoogleAuthHelper
+import com.example.data.NewsSocialRepository
 import com.example.data.SchoolRepository
 import com.example.model.AppLanguage
 import com.example.model.LocalizedText
+import com.example.model.NewsSocialSummary
 import com.example.model.SchoolNewsItem
 import com.example.ui.AppStrings
 import com.example.ui.IntentHelpers
 import com.example.ui.MainUiState
 import com.example.ui.NewsUiState
 import com.example.ui.theme.LocalResponsiveUiSpec
+import com.google.firebase.auth.FirebaseUser
 
 @Suppress("UNUSED_PARAMETER")
 @Composable
@@ -126,19 +133,62 @@ fun NewsFeedScreen(
   onUpsertNews: (SchoolNewsItem, Boolean) -> Unit,
   onDeleteNews: (String) -> Unit,
   onResetNews: () -> Unit,
+  onSaveFacebookConfig: (String, String) -> Unit,
+  onResetFacebookConfig: () -> Unit,
   onLoginLocal: (String, String) -> Unit,
   onClearLocalErrors: () -> Unit,
   onLogoutLocal: () -> Unit,
   modifier: Modifier = Modifier,
+  currentUser: FirebaseUser? = null,
+  userDisplayName: String = "",
+  userRoleLabel: String = "",
+  socialMap: Map<String, NewsSocialSummary> = emptyMap(),
+  socialError: String? = null,
+  busyLikeNewsKeys: Set<String> = emptySet(),
+  isSubmittingComment: Boolean = false,
+  onToggleLike: (String, Boolean) -> Unit = { _, _ -> },
+  onAddComment: (String, String, () -> Unit) -> Unit = { _, _, _ -> },
+  onUpdateComment: (String, String, () -> Unit) -> Unit = { _, _, _ -> },
+  onDeleteComment: (String) -> Unit = {},
+  onDismissSocialError: () -> Unit = {},
 ) {
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val credentialManager = remember(context) { CredentialManager.create(context) }
   val lang = uiState.language
   val spec = LocalResponsiveUiSpec.current
 
   var searchQuery by rememberSaveable { mutableStateOf("") }
   var editingNews by remember { mutableStateOf<SchoolNewsItem?>(null) }
   var showNewsDialog by remember { mutableStateOf(false) }
+  var showFbConfigDialog by remember { mutableStateOf(false) }
   var selectedPost by remember { mutableStateOf<SchoolNewsItem?>(null) }
+  var showSignInPromptDialog by remember { mutableStateOf(false) }
+  var isGoogleSigningIn by remember { mutableStateOf(false) }
+  var googleSignInError by remember { mutableStateOf<String?>(null) }
+
+  fun triggerGoogleSignIn() {
+    if (isGoogleSigningIn) return
+    isGoogleSigningIn = true
+    googleSignInError = null
+    GoogleAuthHelper.onGoogleSignInClicked(
+      context = context,
+      credentialManager = credentialManager,
+      onAuthSuccess = {
+        isGoogleSigningIn = false
+        showSignInPromptDialog = false
+      },
+      onAuthError = { err ->
+        isGoogleSigningIn = false
+        googleSignInError = err
+      },
+      scope = scope,
+      onAuthCancelled = {
+        isGoogleSigningIn = false
+        googleSignInError = strings.newsSocialAuthCancelledMsg
+      },
+    )
+  }
 
   fun openNewPostDialog() {
     val now = System.currentTimeMillis()
@@ -236,6 +286,22 @@ fun NewsFeedScreen(
         )
       }
 
+      item(key = "feed_social_bar") {
+        NewsSocialAuthBar(
+          currentUser = currentUser,
+          displayName = userDisplayName.ifBlank { strings.newsSocialDefaultRole },
+          roleLabel = userRoleLabel,
+          strings = strings,
+          isSigningIn = isGoogleSigningIn,
+          authError = googleSignInError ?: socialError,
+          onDismissAuthError = {
+            googleSignInError = null
+            onDismissSocialError()
+          },
+          onSignInClick = { triggerGoogleSignIn() },
+        )
+      }
+
       if (uiState.isAdmin) {
         item(key = "feed_admin_bar") {
           LazyRow(
@@ -251,6 +317,17 @@ fun NewsFeedScreen(
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(text = strings.adminAddNewsBtn, style = MaterialTheme.typography.labelMedium)
+              }
+            }
+            item {
+              OutlinedButton(
+                onClick = { showFbConfigDialog = true },
+                modifier =
+                  Modifier.minimumInteractiveComponentSize().testTag("feed_admin_fb_config_btn"),
+              ) {
+                Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(text = strings.fbConfigBtnShort, style = MaterialTheme.typography.labelMedium)
               }
             }
             if (uiState.hasCustomNews) {
@@ -358,12 +435,24 @@ fun NewsFeedScreen(
         }
         else -> {
           items(filteredPosts, key = { it.id }) { post ->
+            val newsKey = remember(post.id, post.articleUrl) { NewsSocialRepository.newsKeyFor(post) }
+            val summary = socialMap[newsKey] ?: NewsSocialSummary()
             NewsFeedPostCard(
               item = post,
               schoolName = uiState.schoolFacts.shortName.get(lang),
               language = lang,
               strings = strings,
               isAdmin = uiState.isAdmin,
+              socialSummary = summary,
+              isSignedIn = currentUser != null,
+              isBusyLike = busyLikeNewsKeys.contains(newsKey),
+              onToggleLike = {
+                if (currentUser == null) {
+                  showSignInPromptDialog = true
+                } else {
+                  onToggleLike(newsKey, summary.likedByMe)
+                }
+              },
               onOpenPost = { selectedPost = post },
               onSharePost = {
                 IntentHelpers.shareUrl(
@@ -405,12 +494,45 @@ fun NewsFeedScreen(
   }
 
   selectedPost?.let { post ->
+    val newsKey = remember(post.id, post.articleUrl) { NewsSocialRepository.newsKeyFor(post) }
+    val summary = socialMap[newsKey] ?: NewsSocialSummary()
     NewsPostDetailDialog(
       item = post,
+      newsKey = newsKey,
       schoolName = uiState.schoolFacts.shortName.get(lang),
       language = lang,
       strings = strings,
+      currentUser = currentUser,
+      socialSummary = summary,
+      isBusyLike = busyLikeNewsKeys.contains(newsKey),
+      isSubmittingComment = isSubmittingComment,
+      socialError = socialError,
+      onToggleLike = { currentlyLiked ->
+        if (currentUser == null) {
+          showSignInPromptDialog = true
+        } else {
+          onToggleLike(newsKey, currentlyLiked)
+        }
+      },
+      onRequireSignIn = { showSignInPromptDialog = true },
+      onAddComment = { text, onSuccess -> onAddComment(newsKey, text, onSuccess) },
+      onUpdateComment = onUpdateComment,
+      onDeleteComment = onDeleteComment,
+      onDismissSocialError = onDismissSocialError,
       onDismiss = { selectedPost = null },
+    )
+  }
+
+  if (showSignInPromptDialog && currentUser == null) {
+    NewsSocialSignInDialog(
+      strings = strings,
+      isSigningIn = isGoogleSigningIn,
+      errorMsg = googleSignInError,
+      onSignInClick = { triggerGoogleSignIn() },
+      onDismiss = {
+        showSignInPromptDialog = false
+        googleSignInError = null
+      },
     )
   }
 
@@ -423,6 +545,16 @@ fun NewsFeedScreen(
         onUpsertNews(updated, publishToFacebook)
         showNewsDialog = false
       },
+    )
+  }
+
+  if (showFbConfigDialog && uiState.isAdmin) {
+    FacebookAutoConfigDialog(
+      uiState = uiState,
+      strings = strings,
+      onSaveConfig = onSaveFacebookConfig,
+      onResetConfig = onResetFacebookConfig,
+      onDismiss = { showFbConfigDialog = false },
     )
   }
 }
@@ -554,6 +686,10 @@ private fun NewsFeedPostCard(
   language: AppLanguage,
   strings: AppStrings,
   isAdmin: Boolean,
+  socialSummary: NewsSocialSummary,
+  isSignedIn: Boolean,
+  isBusyLike: Boolean,
+  onToggleLike: () -> Unit,
   onOpenPost: () -> Unit,
   onSharePost: () -> Unit,
   onEdit: () -> Unit,
@@ -758,6 +894,17 @@ private fun NewsFeedPostCard(
           }
         }
 
+        NewsCardSocialCompactRow(
+          summary = socialSummary,
+          isSignedIn = isSignedIn,
+          isBusyLike = isBusyLike,
+          strings = strings,
+          likeTestTag = "news_like_btn_${item.id}",
+          commentTestTag = "news_comment_btn_${item.id}",
+          onLikeClick = onToggleLike,
+          onCommentClick = onOpenPost,
+        )
+
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -831,9 +978,21 @@ private fun NewsFeedPostCard(
 @Composable
 internal fun NewsPostDetailDialog(
   item: SchoolNewsItem,
+  newsKey: String,
   schoolName: String,
   language: AppLanguage,
   strings: AppStrings,
+  currentUser: FirebaseUser?,
+  socialSummary: NewsSocialSummary,
+  isBusyLike: Boolean,
+  isSubmittingComment: Boolean,
+  socialError: String?,
+  onToggleLike: (Boolean) -> Unit,
+  onRequireSignIn: () -> Unit,
+  onAddComment: (String, () -> Unit) -> Unit,
+  onUpdateComment: (String, String, () -> Unit) -> Unit,
+  onDeleteComment: (String) -> Unit,
+  onDismissSocialError: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -1085,6 +1244,22 @@ internal fun NewsPostDetailDialog(
               color = MaterialTheme.colorScheme.onSurface,
             )
           }
+
+          NewsPostSocialSection(
+            newsKey = newsKey,
+            summary = socialSummary,
+            currentUser = currentUser,
+            isBusyLike = isBusyLike,
+            isSubmittingComment = isSubmittingComment,
+            socialError = socialError,
+            strings = strings,
+            onToggleLike = onToggleLike,
+            onRequireSignIn = onRequireSignIn,
+            onAddComment = onAddComment,
+            onUpdateComment = onUpdateComment,
+            onDeleteComment = onDeleteComment,
+            onDismissSocialError = onDismissSocialError,
+          )
         }
 
         HorizontalDivider()

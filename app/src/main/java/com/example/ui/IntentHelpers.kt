@@ -29,7 +29,7 @@ object IntentHelpers {
       val fallback =
         Intent(
           Intent.ACTION_VIEW,
-          Uri.parse("https://maps.google.com/?q=45.3189,55.2035"),
+          Uri.parse("https://maps.google.com/?q=45.305234,55.169442"),
         )
       launchSafe(context, fallback, errorMsg)
     }

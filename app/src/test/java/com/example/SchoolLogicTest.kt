@@ -348,8 +348,10 @@ class SchoolLogicTest {
 
   @Test
   fun webMercatorMath_roundTripsSchoolCoordinates() {
-    val lat = 45.3189
-    val lng = 55.2035
+    val lat = com.example.model.KuikenGeoDefaults.SCHOOL_LAT
+    val lng = com.example.model.KuikenGeoDefaults.SCHOOL_LNG
+    assertEquals(45.305234, lat, 0.000001)
+    assertEquals(55.169442, lng, 0.000001)
     val zoom = 15
     val worldX = com.example.ui.screens.WebMercatorMath.lonToWorldX(lng, zoom)
     val worldY = com.example.ui.screens.WebMercatorMath.latToWorldY(lat, zoom)
@@ -363,27 +365,46 @@ class SchoolLogicTest {
   fun facebookScriptJsonParser_extractsPostsAndBaselineNewsIsPopulated() {
     val repo = SchoolRepository()
     assertTrue(repo.baselineNews.size >= 4)
+    assertEquals("https://www.facebook.com/kuikenom/", SchoolRepository.defaultFacebookUrl())
 
     val modernScriptHtml =
       """
       <html><head>
-      <meta content="Күйкен жалпы білім беретін мектебінің ресми парақшасы" property="og:description" />
+      <meta content="Күйкен жалпы білім беретін мектебі. 520 likes · 12 talking about this." property="og:description" />
       </head><body>
       <script>
-      {"node":{"comet_sections":{"content":{"story":{"message":{"text":"Күйкен мектебінде ғылыми жобалар байқауы сәтті өтті! https:\/\/youtu.be\/dQw4w9WgXcQ"},"permalink_url":"https:\/\/www.facebook.com\/kuikenmektep\/posts\/4455"}}}}}
+      {"node":{"comet_sections":{"content":{"story":{"message":{"__typename":"TextWithEntities","delight_ranges":[],"ranges":[],"text":"Күйкен мектебінде ғылыми жобалар байқауы сәтті өтті! https:\/\/youtu.be\/dQw4w9WgXcQ"},"permalink_url":"https:\/\/www.facebook.com\/kuikenom\/posts\/4455"}}}}}
       </script>
       </body></html>
       """.trimIndent()
 
     val parsed =
-      repo.parseFacebookHtmlPosts(modernScriptHtml, "https://www.facebook.com/kuikenmektep/")
+      repo.parseFacebookHtmlPosts(modernScriptHtml, "https://www.facebook.com/kuikenom/")
     assertEquals(1, parsed.size)
     assertTrue(parsed.first().summary.kk.contains("ғылыми жобалар"))
     assertEquals("https://youtu.be/dQw4w9WgXcQ", parsed.first().videoUrl)
     assertEquals(
-      "https://www.facebook.com/kuikenmektep/posts/4455",
+      "https://www.facebook.com/kuikenom/posts/4455",
       parsed.first().articleUrl,
     )
+
+    val pluginHtml =
+      """
+      <div class="_1dwg _1w_m _q7o userContentWrapper">
+        <abbr data-utime="1795944600">30 қараша</abbr>
+        <div class="_5pbx userContent" data-testid="post_message">
+          <p>«Күйкен жалпы білім беретін мектеп» оқушылары облыстық олимпиадада жүлдегер атанды.</p>
+        </div>
+        <img src="https://scontent.xx.fbcdn.net/v/kuikenom_award.jpg" />
+        <a href="/kuikenom/posts/9988">Толығырақ</a>
+      </div>
+      """.trimIndent()
+    val pluginParsed =
+      repo.parseFacebookHtmlPosts(pluginHtml, "https://www.facebook.com/kuikenom/")
+    assertEquals(1, pluginParsed.size)
+    assertTrue(pluginParsed.first().summary.kk.contains("облыстық олимпиадада"))
+    assertEquals("https://www.facebook.com/kuikenom/posts/9988", pluginParsed.first().articleUrl)
+    assertEquals("https://scontent.xx.fbcdn.net/v/kuikenom_award.jpg", pluginParsed.first().imageUrl)
   }
 
   @Test
@@ -580,6 +601,63 @@ class SchoolLogicTest {
   }
 
   @Test
+  fun newsRepository_retriesGraphMinimalFieldsOnCode100AndTargetsKuikenom() = runBlocking {
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    try {
+      server.createContext("/kuikenom/posts") { exchange ->
+        val query = exchange.requestURI.rawQuery.orEmpty()
+        if (query.contains("attachments")) {
+          val err =
+            """{"error":{"message":"(#100) Tried accessing nonexisting field","type":"OAuthException","code":100}}"""
+              .toByteArray(Charsets.UTF_8)
+          exchange.responseHeaders.add("Content-Type", "application/json")
+          exchange.sendResponseHeaders(400, err.size.toLong())
+          exchange.responseBody.use { it.write(err) }
+        } else {
+          val ok =
+            """
+            {
+              "data": [
+                {
+                  "id": "kuikenom_1",
+                  "message": "Күйкен мектебі жаңалықтары: kuikenom парақшасынан тікелей жазба!",
+                  "created_time": "2026-11-30T14:00:00+0000",
+                  "permalink_url": "https://www.facebook.com/kuikenom/posts/101",
+                  "full_picture": "https://scontent.xx.fbcdn.net/v/kuikenom1.jpg"
+                }
+              ]
+            }
+            """.trimIndent().toByteArray(Charsets.UTF_8)
+          exchange.responseHeaders.add("Content-Type", "application/json")
+          exchange.sendResponseHeaders(200, ok.size.toLong())
+          exchange.responseBody.use { it.write(ok) }
+        }
+      }
+      server.start()
+
+      val baseUrl = "http://127.0.0.1:${server.address.port}"
+      val repo = SchoolRepository(client = SchoolRepository.createDefaultClient())
+      val result =
+        repo.fetchFacebookNews(
+          language = AppLanguage.KK,
+          pageIdOverride = "kuikenom",
+          graphBaseOverride = baseUrl,
+          siteBaseOverride = baseUrl,
+          customRssOverride = "",
+          skipPublicFacebook = true,
+          graphTokenOverride = "TEST_TOKEN",
+        )
+      assertTrue(result.isLiveConnected)
+      assertEquals("Facebook Graph API", result.sourceName)
+      assertEquals("kuikenom", result.pageId)
+      assertEquals(1, result.items.size)
+      assertEquals("https://www.facebook.com/kuikenom/posts/101", result.items.first().articleUrl)
+    } finally {
+      server.stop(0)
+    }
+  }
+
+  @Test
   fun newsSorting_ordersNewestFirstAndExtractsRelayNativeMediaAndTimestamps() {
     val repo = SchoolRepository()
 
@@ -769,5 +847,90 @@ class SchoolLogicTest {
       )
     assertTrue(weekendContent.title.contains("Выходной"))
     assertTrue(weekendContent.bigText.contains("Понедельник"))
+  }
+
+  @Test
+  fun facebookPageSlugExtractor_handlesUrlsHandlesIdsAndOverrides() {
+    assertEquals("kuikenom", SchoolRepository.extractFacebookPageSlug("kuikenom"))
+    assertEquals(
+      "kuikenom",
+      SchoolRepository.extractFacebookPageSlug("https://www.facebook.com/kuikenom"),
+    )
+    assertEquals(
+      "kuikenom",
+      SchoolRepository.extractFacebookPageSlug("https://m.facebook.com/kuikenom/?ref=bookmarks"),
+    )
+    assertEquals(
+      "kuikenom",
+      SchoolRepository.extractFacebookPageSlug("@kuikenom"),
+    )
+    assertEquals(
+      "965467713317070",
+      SchoolRepository.extractFacebookPageSlug("https://www.facebook.com/profile.php?id=965467713317070"),
+    )
+    assertEquals(
+      "custom_school_page",
+      SchoolRepository.resolvedFacebookPageId("https://www.facebook.com/custom_school_page/"),
+    )
+    assertEquals(
+      "https://www.facebook.com/custom_school_page/",
+      SchoolRepository.defaultFacebookUrl("https://fb.com/custom_school_page"),
+    )
+  }
+
+  @Test
+  fun newsSocialKeyHelper_normalizesStableAndVolatileIds() {
+    val baseline =
+      com.example.model.SchoolNewsItem(
+        id = "fb_baseline_1",
+        title = com.example.model.LocalizedText("Тақырып", "Заголовок"),
+        dateLabel = "2026-12-01",
+        category = com.example.model.LocalizedText("Facebook", "Facebook"),
+        summary = com.example.model.LocalizedText("Мәтін", "Текст"),
+        imageUrl = null,
+        articleUrl = "https://www.facebook.com/kuikenom/",
+        isLiveFromWeb = false,
+      )
+    assertEquals("fb_baseline_1", com.example.data.NewsSocialRepository.newsKeyFor(baseline))
+
+    val scraped1 =
+      baseline.copy(
+        id = "fb_post_0",
+        articleUrl = "https://www.facebook.com/kuikenom/posts/pfbid02abc123",
+      )
+    val scraped2 =
+      scraped1.copy(
+        id = "fb_post_4",
+      )
+    val key1 = com.example.data.NewsSocialRepository.newsKeyFor(scraped1)
+    val key2 = com.example.data.NewsSocialRepository.newsKeyFor(scraped2)
+    assertEquals(key1, key2)
+    assertTrue(com.example.data.NewsSocialRepository.isValidFirestoreId(key1))
+  }
+
+  @Test
+  fun clubsModulesData_coversAllFourInAppSections() {
+    val repo = SchoolRepository()
+    val clubsSection =
+      repo.schoolLifeSections.first { it.category == com.example.model.SchoolLifeCategory.CLUBS }
+    val kkHighlights = clubsSection.highlights.map { it.kk }
+    assertTrue(kkHighlights.contains("ҰБТ дайындық тесттер"))
+    assertTrue(kkHighlights.contains("Олимпиадаға дайындық"))
+    assertTrue(kkHighlights.contains("Үйірмелер кестесі"))
+    assertTrue(kkHighlights.contains("ОЖСБ және PISA"))
+
+    assertEquals(4, com.example.data.ClubsDataRepository.entSubjects.size)
+    com.example.data.ClubsDataRepository.entSubjects.forEach { subj ->
+      val qs =
+        com.example.data.ClubsDataRepository.entQuestions.filter { it.subjectId == subj.id }
+      assertTrue(qs.isNotEmpty())
+      qs.forEach { q -> assertTrue(q.correctIndex in q.options.indices) }
+    }
+    assertTrue(com.example.data.ClubsDataRepository.olympiadTracks.isNotEmpty())
+    assertTrue(com.example.data.ClubsDataRepository.clubsSchedule.isNotEmpty())
+    assertTrue(com.example.data.ClubsDataRepository.pisaOjsbTasks.isNotEmpty())
+    com.example.data.ClubsDataRepository.pisaOjsbTasks.forEach { task ->
+      assertTrue(task.correctIndex in task.options.indices)
+    }
   }
 }

@@ -72,6 +72,8 @@ fun ContactsScreen(
   onLoginLocal: (String, String) -> Unit,
   onClearLocalErrors: () -> Unit,
   onLogoutLocal: () -> Unit,
+  onSaveFacebookConfig: (String, String) -> Unit,
+  onResetFacebookConfig: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -428,6 +430,14 @@ fun ContactsScreen(
               }
             }
             if (uiState.isAdmin) {
+              HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+              FacebookAutoConfigSection(
+                uiState = uiState,
+                strings = strings,
+                onSaveConfig = onSaveFacebookConfig,
+                onResetConfig = onResetFacebookConfig,
+              )
+              HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
               OutlinedButton(
                 onClick = onLogoutLocal,
                 modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),

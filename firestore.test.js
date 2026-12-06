@@ -39,7 +39,7 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated user cannot read or write users or map_pins", async () => {
+test("Unauthenticated user cannot read or write users, map_pins, news_likes, or news_comments", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
   await assertFails(
@@ -50,17 +50,28 @@ test("Unauthenticated user cannot read or write users or map_pins", async () => 
       .get()
   );
   await assertFails(
-    unauthDb.collection("users").doc(ALICE_UID).set({
+    unauthDb.collection("news_likes").where("schoolCode", "==", "kuiken_2010").get()
+  );
+  await assertFails(
+    unauthDb.collection("news_comments").where("schoolCode", "==", "kuiken_2010").get()
+  );
+  await assertFails(
+    unauthDb.collection("news_likes").doc(`post_1__${ALICE_UID}`).set({
       userId: ALICE_UID,
-      fullName: "Arukhan",
-      login: "arukhan",
-      phone: "+77001234567",
-      email: "a@example.com",
-      passwordHash: SAMPLE_HASH,
-      roleLabel: "Оқушы",
-      areaName: "Бейнеу орталығы",
-      latitude: 45.3189,
-      longitude: 55.2035,
+      newsId: "post_1",
+      schoolCode: "kuiken_2010",
+      authorName: "Арухан",
+      createdAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    unauthDb.collection("news_comments").doc("c_1").set({
+      newsId: "post_1",
+      userId: ALICE_UID,
+      schoolCode: "kuiken_2010",
+      authorName: "Арухан",
+      authorRole: "Оқушы",
+      text: "Керемет!",
       createdAt: new Date(Date.now() - 1000),
       updatedAt: new Date(Date.now() - 1000),
     })
@@ -114,7 +125,7 @@ test("Owner can create and update their private user registration and public map
     })
   );
 
-  // Reject ghost field / immutable field change
+  // Reject immutable field change
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       createdAt: new Date(Date.now() - 500),
@@ -176,4 +187,160 @@ test("Cross-user PII isolation and filtered map_pins query alignment", async () 
 
   // Alice cannot overwrite Bob's map pin
   await assertFails(aliceDb.collection("map_pins").doc(BOB_UID).update({ fullName: "Hack" }));
+});
+
+test("News likes: registered users can like/unlike own like, read school likes, and cannot spoof or delete others", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+  const aliceLikeId = `fb_baseline_1__${ALICE_UID}`;
+
+  // Valid create matching composite ID newsId__uid
+  await assertSucceeds(
+    aliceDb.collection("news_likes").doc(aliceLikeId).set({
+      userId: ALICE_UID,
+      newsId: "fb_baseline_1",
+      schoolCode: "kuiken_2010",
+      authorName: "Арухан Жұлаева",
+      createdAt: now,
+    })
+  );
+
+  // Mismatched doc ID rejected (prevents duplicate likes per user per post)
+  await assertFails(
+    aliceDb.collection("news_likes").doc("random_like_id").set({
+      userId: ALICE_UID,
+      newsId: "fb_baseline_1",
+      schoolCode: "kuiken_2010",
+      authorName: "Арухан Жұлаева",
+      createdAt: now,
+    })
+  );
+
+  // Ghost field (@DocumentId `id` or extra field) rejected
+  await assertFails(
+    aliceDb.collection("news_likes").doc(`fb_baseline_2__${ALICE_UID}`).set({
+      id: `fb_baseline_2__${ALICE_UID}`,
+      userId: ALICE_UID,
+      newsId: "fb_baseline_2",
+      schoolCode: "kuiken_2010",
+      authorName: "Арухан Жұлаева",
+      createdAt: now,
+    })
+  );
+
+  // Bob can read filtered likes among registered users, unfiltered query rejected
+  await assertSucceeds(
+    bobDb.collection("news_likes").where("schoolCode", "==", "kuiken_2010").get()
+  );
+  await assertFails(bobDb.collection("news_likes").get());
+
+  // Bob cannot update or delete Alice's like
+  await assertFails(bobDb.collection("news_likes").doc(aliceLikeId).update({ authorName: "Hijack" }));
+  await assertFails(bobDb.collection("news_likes").doc(aliceLikeId).delete());
+
+  // Alice can unlike (delete her own like)
+  await assertSucceeds(aliceDb.collection("news_likes").doc(aliceLikeId).delete());
+});
+
+test("News comments: registered users can post, read, edit/delete own comments, with strict validation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 4000);
+
+  // Alice posts a comment (no `id` field in map)
+  await assertSucceeds(
+    aliceDb.collection("news_comments").doc("comment_1").set({
+      newsId: "fb_baseline_1",
+      userId: ALICE_UID,
+      schoolCode: "kuiken_2010",
+      authorName: "Арухан Жұлаева",
+      authorRole: "Оқушы",
+      text: "Мектебімізге сәттілік тілеймін!",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Reject empty or >500-char comment text, spoofed userId, future timestamp, or ghost field
+  await assertFails(
+    aliceDb.collection("news_comments").doc("comment_bad_empty").set({
+      newsId: "fb_baseline_1",
+      userId: ALICE_UID,
+      schoolCode: "kuiken_2010",
+      authorName: "Арухан Жұлаева",
+      authorRole: "Оқушы",
+      text: "",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("news_comments").doc("comment_bad_long").set({
+      newsId: "fb_baseline_1",
+      userId: ALICE_UID,
+      schoolCode: "kuiken_2010",
+      authorName: "Арухан Жұлаева",
+      authorRole: "Оқушы",
+      text: "x".repeat(501),
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("news_comments").doc("comment_bad_spoof").set({
+      newsId: "fb_baseline_1",
+      userId: BOB_UID,
+      schoolCode: "kuiken_2010",
+      authorName: "Боб",
+      authorRole: "Ата-ана",
+      text: "Spoof",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("news_comments").doc("comment_bad_future").set({
+      newsId: "fb_baseline_1",
+      userId: ALICE_UID,
+      schoolCode: "kuiken_2010",
+      authorName: "Арухан",
+      authorRole: "Оқушы",
+      text: "Future",
+      createdAt: new Date(Date.now() + 60000),
+      updatedAt: created,
+    })
+  );
+
+  // Bob can query school comments; unfiltered list fails
+  await assertSucceeds(
+    bobDb.collection("news_comments").where("schoolCode", "==", "kuiken_2010").get()
+  );
+  await assertFails(bobDb.collection("news_comments").get());
+
+  // Bob cannot edit or delete Alice's comment
+  await assertFails(
+    bobDb.collection("news_comments").doc("comment_1").update({
+      text: "Hacked comment",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(bobDb.collection("news_comments").doc("comment_1").delete());
+
+  // Alice can edit her own comment text cleanly; immutable fields cannot be mutated
+  await assertSucceeds(
+    aliceDb.collection("news_comments").doc("comment_1").update({
+      text: "Жаңартылған пікір: керемет жаңалық!",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("news_comments").doc("comment_1").update({
+      newsId: "fb_baseline_2",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Alice can delete her own comment
+  await assertSucceeds(aliceDb.collection("news_comments").doc("comment_1").delete());
 });

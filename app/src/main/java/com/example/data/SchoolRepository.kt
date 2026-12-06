@@ -79,7 +79,7 @@ class SchoolRepository(
     const val LOG_TAG = "KuikenNewsRepo"
     const val BASE_URL = "https://kuikenmektep.edu.kz/"
     const val PORTAL_URL = "https://mektep.edu.kz/"
-    const val DEFAULT_FACEBOOK_PAGE_ID = "kuikenmektep"
+    const val DEFAULT_FACEBOOK_PAGE_ID = "kuikenom"
     const val GRAPH_API_BASE = "https://graph.facebook.com/v21.0"
 
     internal fun safeLog(message: String, throwable: Throwable? = null) {
@@ -134,10 +134,61 @@ class SchoolRepository(
         .build()
     }
 
-    fun resolvedFacebookPageId(): String =
-      BuildConfig.FACEBOOK_PAGE_ID.trim().ifBlank { DEFAULT_FACEBOOK_PAGE_ID }
+    fun extractFacebookPageSlug(raw: String): String {
+      val trimmed = raw.trim()
+      if (trimmed.isBlank()) return ""
+      if (trimmed.startsWith("@")) {
+        return trimmed.removePrefix("@").trim().substringBefore('/').substringBefore('?')
+      }
+      val profileIdMatch =
+        Regex("(?:facebook\\.com|fb\\.com)/profile\\.php\\?(?:.*&)?id=(\\d+)", RegexOption.IGNORE_CASE)
+          .find(trimmed)
+      if (profileIdMatch != null) return profileIdMatch.groupValues[1]
 
-    fun defaultFacebookUrl(): String = "https://www.facebook.com/${resolvedFacebookPageId()}/"
+      val pagesNumericMatch =
+        Regex("(?:facebook\\.com|fb\\.com)/pages/[^/?#&]+/(\\d+)", RegexOption.IGNORE_CASE)
+          .find(trimmed)
+      if (pagesNumericMatch != null) return pagesNumericMatch.groupValues[1]
+
+      val peopleMatch =
+        Regex("(?:facebook\\.com|fb\\.com)/people/[^/?#&]+/([^/?#&]+)", RegexOption.IGNORE_CASE)
+          .find(trimmed)
+      if (peopleMatch != null) return peopleMatch.groupValues[1]
+
+      val pgMatch =
+        Regex("(?:facebook\\.com|fb\\.com)/pg/([^/?#&]+)", RegexOption.IGNORE_CASE)
+          .find(trimmed)
+      if (pgMatch != null) return pgMatch.groupValues[1]
+
+      val slugMatch =
+        Regex("(?:https?://)?(?:www\\.|m\\.|mbasic\\.|web\\.)?(?:facebook\\.com|fb\\.com)/([^/?#&]+)", RegexOption.IGNORE_CASE)
+          .find(trimmed)
+      if (slugMatch != null) {
+        val candidate = slugMatch.groupValues[1].trim()
+        val reserved =
+          setOf("profile.php", "share.php", "sharer.php", "plugins", "watch", "reel", "reels", "groups", "events", "login", "help", "pages", "people")
+        return if (candidate.lowercase() in reserved) "" else candidate
+      }
+
+      if (trimmed.contains("://")) return ""
+      return trimmed.trim('/').substringBefore('/').substringBefore('?').substringBefore('&')
+    }
+
+    fun resolvedFacebookPageId(override: String? = null): String {
+      val overrideSlug = override?.let { extractFacebookPageSlug(it) }.orEmpty()
+      if (overrideSlug.isNotBlank()) return overrideSlug
+      val configured = extractFacebookPageSlug(BuildConfig.FACEBOOK_PAGE_ID).ifBlank { BuildConfig.FACEBOOK_PAGE_ID.trim() }
+      return when {
+        configured.isBlank() ||
+          configured == "kuikenmektep" ||
+          configured == "MY_FACEBOOK_PAGE_ID" ||
+          configured == "965467713317070" -> DEFAULT_FACEBOOK_PAGE_ID
+        else -> configured
+      }
+    }
+
+    fun defaultFacebookUrl(overridePageId: String? = null): String =
+      "https://www.facebook.com/${resolvedFacebookPageId(overridePageId)}/"
 
     fun resolvedCustomRssUrl(): String =
       BuildConfig.NEWS_RSS_URL.trim().takeIf {
@@ -434,7 +485,7 @@ class SchoolRepository(
       floors = 3,
       totalAreaSqM = "8 312,3",
       landAreaHa = "6",
-      geoUri = "geo:45.3189,55.2035?q=45.3189,55.2035(Күйкен+мектебі,+Шағырлы+1,+Бейнеу)",
+      geoUri = "geo:45.305234,55.169442?q=45.305234,55.169442(Күйкен+мектебі,+Шағырлы+1,+Бейнеу)",
     )
 
   val firstShiftPeriods: List<BellPeriod> =
@@ -464,22 +515,23 @@ class SchoolRepository(
       SchoolLifeSection(
         id = "clubs",
         category = SchoolLifeCategory.CLUBS,
-        title = LocalizedText(kk = "Үйірмелер мен секциялар", ru = "Кружки и секции"),
+        title = LocalizedText(kk = "Үйірмелер", ru = "Кружки и подготовка"),
         subtitle =
           LocalizedText(
-            kk = "Шығармашылық, спорт және пәндік даму",
-            ru = "Творческое, спортивное и предметное развитие",
+            kk = "ҰБТ, Олимпиада, кесте, ОЖСБ және PISA",
+            ru = "ЕНТ, Олимпиада, расписание, МОДО и PISA",
           ),
         description =
           LocalizedText(
-            kk = "Оқушылардың бос уақытын тиімді ұйымдастыруға арналған мектепішілік үйірмелер, спорт секциялары (301,6 ш/м спортзал) және шеберхана сабақтары.",
-            ru = "Школьные кружки, спортивные секции (спортзал 301,6 кв.м) и занятия в мастерской для всестороннего развития учащихся.",
+            kk = "Мектепішілік үйірмелер мен дайындық бағыттарын қолданба ішінен таңдап ашыңыз.",
+            ru = "Выберите нужное направление подготовки или расписание кружков прямо в приложении.",
           ),
         highlights =
           listOf(
-            LocalizedText(kk = "Пәндік және олимпиадалық дайындық үйірмелері", ru = "Предметные и олимпиадные кружки"),
-            LocalizedText(kk = "Спорт секциялары: волейбол, баскетбол, тоғызқұмалақ", ru = "Спортивные секции: волейбол, баскетбол, тогызкумалак"),
-            LocalizedText(kk = "Көркем еңбек, өнер және робототехника бағыттары", ru = "Творческий труд, искусство и робототехника"),
+            LocalizedText(kk = "ҰБТ дайындық тесттер", ru = "Подготовительные тесты ЕНТ"),
+            LocalizedText(kk = "Олимпиадаға дайындық", ru = "Подготовка к олимпиадам"),
+            LocalizedText(kk = "Үйірмелер кестесі", ru = "Расписание кружков"),
+            LocalizedText(kk = "ОЖСБ және PISA", ru = "МОДО (ОЖСБ) и PISA"),
           ),
         portalUrl = BASE_URL,
       ),
@@ -757,7 +809,21 @@ class SchoolRepository(
     graphTokenOverride: String? = null,
   ): NewsFetchResult =
     withContext(Dispatchers.IO) {
-      val pageId = pageIdOverride?.takeIf { it.isNotBlank() } ?: resolvedFacebookPageId()
+      val normalizedOverride =
+        pageIdOverride?.let { extractFacebookPageSlug(it).ifBlank { it.trim() } }?.takeIf { it.isNotBlank() }
+      val candidatePageIds =
+        if (normalizedOverride != null) {
+          listOf(normalizedOverride)
+        } else {
+          listOfNotNull(
+            resolvedFacebookPageId(),
+            DEFAULT_FACEBOOK_PAGE_ID,
+            BuildConfig.FACEBOOK_PAGE_ID.trim().takeIf {
+              it.isNotBlank() && it != "kuikenmektep" && it != "MY_FACEBOOK_PAGE_ID"
+            },
+          ).distinct()
+        }
+      val pageId = candidatePageIds.first()
       val graphBase = graphBaseOverride?.trimEnd('/') ?: GRAPH_API_BASE
       val siteBase = siteBaseOverride?.let { "${it.trimEnd('/')}/" } ?: BASE_URL
       val fbPageUrl = "https://www.facebook.com/$pageId/"
@@ -782,45 +848,118 @@ class SchoolRepository(
         graphTokenOverride?.trim()?.takeIf { it.isNotBlank() }
           ?: if (hasFacebookAccessToken()) BuildConfig.FACEBOOK_ACCESS_TOKEN.trim() else ""
       if (effectiveToken.isNotBlank()) {
-        val encodedId = URLEncoder.encode(pageId, "UTF-8")
         val encodedToken = URLEncoder.encode(effectiveToken, "UTF-8")
-        val graphEdges = listOf("posts", "feed")
-        val fieldsParam =
-          URLEncoder.encode(
-            "id,message,story,created_time,permalink_url,full_picture,source,attachments{media,type,url,subattachments{media,type,url}}",
-            "UTF-8",
+        val graphEdges =
+          if (graphBaseOverride != null) listOf("posts", "feed")
+          else listOf("posts", "feed", "published_posts")
+        val fieldSets =
+          listOf(
+            "id,message,story,created_time,permalink_url,full_picture,attachments{media,media_type,type,url,subattachments{media,media_type,type,url}}",
+            "id,message,story,created_time,permalink_url,full_picture",
           )
-        for (edge in graphEdges) {
-          try {
-            val graphUrl =
-              "$graphBase/$encodedId/$edge?fields=$fieldsParam&limit=20&access_token=$encodedToken"
-            val request = Request.Builder().url(graphUrl).get().build()
-            client.newCall(request).execute().use { response ->
-              val body = response.body?.string().orEmpty()
-              if (response.isSuccessful && body.isNotBlank()) {
-                val parsed = parseFacebookGraphJson(body, fbPageUrl)
-                if (parsed.isNotEmpty()) {
-                  val sorted = sortNewsByPublishedTime(parsed)
-                  recordDiagnostic(diagnostics, "GraphAPI /$edge: HTTP ${response.code} (${sorted.size} posts)")
-                  return@withContext commitResult(
-                    NewsFetchResult(
-                      items = sorted,
-                      isLiveConnected = true,
-                      pageId = pageId,
-                      sourceName = "Facebook Graph API",
+
+        for (candidateId in candidatePageIds) {
+          val encodedId = URLEncoder.encode(candidateId, "UTF-8")
+          val candidateUrl = "https://www.facebook.com/$candidateId/"
+          for (edge in graphEdges) {
+            for (rawFields in fieldSets) {
+              var retryMinimal = false
+              try {
+                val fieldsParam = URLEncoder.encode(rawFields, "UTF-8")
+                val graphUrl =
+                  "$graphBase/$encodedId/$edge?fields=$fieldsParam&limit=25&access_token=$encodedToken"
+                val request = Request.Builder().url(graphUrl).get().build()
+                client.newCall(request).execute().use { response ->
+                  val body = response.body?.string().orEmpty()
+                  if (response.isSuccessful && body.isNotBlank()) {
+                    val parsed = parseFacebookGraphJson(body, candidateUrl)
+                    if (parsed.isNotEmpty()) {
+                      val sorted = sortNewsByPublishedTime(parsed)
+                      recordDiagnostic(
+                        diagnostics,
+                        "GraphAPI $candidateId/$edge: HTTP ${response.code} (${sorted.size} posts)",
+                      )
+                      return@withContext commitResult(
+                        NewsFetchResult(
+                          items = sorted,
+                          isLiveConnected = true,
+                          pageId = candidateId,
+                          sourceName = "Facebook Graph API",
+                        )
+                      )
+                    } else {
+                      val errDetail = parseFacebookGraphError(body) ?: "empty data array"
+                      recordDiagnostic(
+                        diagnostics,
+                        "GraphAPI $candidateId/$edge: HTTP ${response.code} -> $errDetail",
+                      )
+                    }
+                  } else {
+                    val errDetail =
+                      parseFacebookGraphError(body) ?: response.message.ifBlank { "HTTP ${response.code}" }
+                    recordDiagnostic(
+                      diagnostics,
+                      "GraphAPI $candidateId/$edge: HTTP ${response.code} ($errDetail)",
                     )
-                  )
-                } else {
-                  val errDetail = parseFacebookGraphError(body) ?: "empty data array"
-                  recordDiagnostic(diagnostics, "GraphAPI /$edge: HTTP ${response.code} -> $errDetail")
+                    if (response.code == 400 && rawFields == fieldSets.first() && errDetail.contains("code=100")) {
+                      retryMinimal = true
+                    }
+                  }
                 }
-              } else {
-                val errDetail = parseFacebookGraphError(body) ?: response.message.ifBlank { "HTTP ${response.code}" }
-                recordDiagnostic(diagnostics, "GraphAPI /$edge: HTTP ${response.code} ($errDetail)")
+              } catch (e: Exception) {
+                recordDiagnostic(
+                  diagnostics,
+                  "GraphAPI $candidateId/$edge: ${e.javaClass.simpleName}: ${e.message}",
+                )
+              }
+              if (!retryMinimal) break
+            }
+          }
+        }
+
+        // If the configured token is a Page Access Token whose /me belongs to a Page, try /me/posts
+        if (graphBaseOverride == null) {
+          try {
+            val meReq =
+              Request.Builder()
+                .url("$graphBase/me?fields=id,name,username,category,link&access_token=$encodedToken")
+                .get()
+                .build()
+            val isPageToken =
+              client.newCall(meReq).execute().use { meResp ->
+                val meBody = meResp.body?.string().orEmpty()
+                val meJson = runCatching { JsonMiniParser(meBody).parseObject() }.getOrNull()
+                meResp.isSuccessful &&
+                  meJson != null &&
+                  (meJson["category"] != null ||
+                    (meJson["username"] as? String).equals(pageId, ignoreCase = true) ||
+                    ((meJson["link"] as? String)?.contains(pageId, ignoreCase = true) == true))
+              }
+            if (isPageToken) {
+              for (edge in listOf("posts", "feed")) {
+                val fieldsParam = URLEncoder.encode(fieldSets.last(), "UTF-8")
+                val mePostsUrl =
+                  "$graphBase/me/$edge?fields=$fieldsParam&limit=25&access_token=$encodedToken"
+                client.newCall(Request.Builder().url(mePostsUrl).get().build()).execute().use { resp ->
+                  val body = resp.body?.string().orEmpty()
+                  val parsed = if (resp.isSuccessful) parseFacebookGraphJson(body, fbPageUrl) else emptyList()
+                  if (parsed.isNotEmpty()) {
+                    val sorted = sortNewsByPublishedTime(parsed)
+                    recordDiagnostic(diagnostics, "GraphAPI /me/$edge: HTTP ${resp.code} (${sorted.size} posts)")
+                    return@withContext commitResult(
+                      NewsFetchResult(
+                        items = sorted,
+                        isLiveConnected = true,
+                        pageId = pageId,
+                        sourceName = "Facebook Graph API",
+                      )
+                    )
+                  }
+                }
               }
             }
           } catch (e: Exception) {
-            recordDiagnostic(diagnostics, "GraphAPI /$edge: ${e.javaClass.simpleName}: ${e.message}")
+            recordDiagnostic(diagnostics, "GraphAPI /me probe: ${e.javaClass.simpleName}: ${e.message}")
           }
         }
       } else {
@@ -830,7 +969,7 @@ class SchoolRepository(
         )
       }
 
-      // 2. Fetch Public Facebook & School Website/RSS concurrently so site news never suppresses Facebook!
+      // 2. Fetch Public Facebook (kuikenom first) & School Website/RSS concurrently
       val (fbResult, siteResult) =
         coroutineScope {
           val fbDeferred =
@@ -838,14 +977,23 @@ class SchoolRepository(
               if (skipPublicFacebook) {
                 SubFetchResult(emptyList(), null)
               } else {
-                fetchPublicFacebookPosts(
-                  pageId = pageId,
-                  fbPageUrl = fbPageUrl,
-                  desktopUa = desktopUa,
-                  mobileUa = mobileUa,
-                  acceptLang = acceptLang,
-                  diagnostics = diagnostics,
-                )
+                var resolved = SubFetchResult(emptyList(), null)
+                for (candidateId in candidatePageIds) {
+                  val res =
+                    fetchPublicFacebookPosts(
+                      pageId = candidateId,
+                      fbPageUrl = "https://www.facebook.com/$candidateId/",
+                      desktopUa = desktopUa,
+                      mobileUa = mobileUa,
+                      acceptLang = acceptLang,
+                      diagnostics = diagnostics,
+                    )
+                  if (res.items.isNotEmpty()) {
+                    resolved = res
+                    break
+                  }
+                }
+                resolved
               }
             }
           val siteDeferred =
@@ -923,7 +1071,8 @@ class SchoolRepository(
     acceptLang: String,
     diagnostics: MutableList<String>,
   ): SubFetchResult {
-    val encodedPageUrl = URLEncoder.encode(fbPageUrl, "UTF-8")
+    val cleanPageUrl = "https://www.facebook.com/$pageId"
+    val encodedPageUrl = URLEncoder.encode(cleanPageUrl, "UTF-8")
     val attempts =
       listOf(
         Triple(
@@ -932,12 +1081,15 @@ class SchoolRepository(
           "iframe",
         ),
         Triple(fbPageUrl, desktopUa, "document"),
+        Triple("$cleanPageUrl/posts", desktopUa, "document"),
         Triple("https://mbasic.facebook.com/$pageId?v=timeline", mobileUa, "document"),
         Triple("https://m.facebook.com/$pageId", mobileUa, "document"),
       )
 
     for ((targetUrl, ua, fetchDest) in attempts) {
       try {
+        val referer =
+          if (fetchDest == "iframe") BASE_URL else "https://www.facebook.com/"
         val request =
           Request.Builder()
             .url(targetUrl)
@@ -946,9 +1098,9 @@ class SchoolRepository(
             .header("Accept-Language", acceptLang)
             .header("Sec-Fetch-Dest", fetchDest)
             .header("Sec-Fetch-Mode", "navigate")
-            .header("Sec-Fetch-Site", "none")
+            .header("Sec-Fetch-Site", if (fetchDest == "iframe") "cross-site" else "none")
             .header("Upgrade-Insecure-Requests", "1")
-            .header("Referer", "https://www.facebook.com/")
+            .header("Referer", referer)
             .build()
 
         client.newCall(request).execute().use { response ->
@@ -1137,19 +1289,24 @@ class SchoolRepository(
   suspend fun publishNewsToFacebook(
     item: SchoolNewsItem,
     language: AppLanguage,
+    pageIdOverride: String? = null,
+    graphTokenOverride: String? = null,
   ): FacebookPublishResult =
     withContext(Dispatchers.IO) {
-      val pageId = resolvedFacebookPageId()
-      val fbPageUrl = defaultFacebookUrl()
+      val pageId = resolvedFacebookPageId(pageIdOverride)
+      val fbPageUrl = defaultFacebookUrl(pageIdOverride)
       val formattedMessage = formatFacebookPostMessage(item, language)
+      val effectiveToken =
+        graphTokenOverride?.trim()?.takeIf { it.isNotBlank() }
+          ?: if (hasFacebookAccessToken()) BuildConfig.FACEBOOK_ACCESS_TOKEN.trim() else ""
 
-      if (hasFacebookAccessToken()) {
+      if (effectiveToken.isNotBlank()) {
         try {
           val encodedId = URLEncoder.encode(pageId, "UTF-8")
           val bodyBuilder =
             FormBody.Builder()
               .add("message", formattedMessage)
-              .add("access_token", BuildConfig.FACEBOOK_ACCESS_TOKEN.trim())
+              .add("access_token", effectiveToken)
 
           val videoLink =
             item.videoUrl?.trim()?.takeIf { it.startsWith("http") }
@@ -1345,10 +1502,12 @@ class SchoolRepository(
     val results = mutableListOf<SchoolNewsItem>()
     val seenText = mutableSetOf<String>()
 
-    // 1. Mobile/mbasic Facebook post containers
+    // 1. Mobile / mbasic / plugins/page.php Facebook post containers
     val articleRegex = Regex("(?is)<article[^>]*>(.*?)</article>")
-    val storyRegex = Regex("(?is)<div[^>]+data-ft=[^>]*>(.*?)</div>\\s*</div>")
+    val pluginBlockSplit = Regex("(?is)(?=<div[^>]+class=\"[^\"]*(?:userContentWrapper|_1dwg)[^\"]*\"|<div[^>]+role=\"article\")")
     val pRegex = Regex("(?is)<p[^>]*>(.*?)</p>")
+    val userContentRegex =
+      Regex("(?is)<div[^>]+(?:class=\"[^\"]*userContent[^\"]*\"|data-testid=\"post_message\")[^>]*>(.*?)</div>")
     val linkRegex = Regex("(?is)<a[^>]+href=[\"']([^\"']*(?:/story\\.php|/posts/|/permalink|/videos/|/reel/)[^\"']*)[\"']")
     val allHrefRegex = Regex("(?is)<a[^>]+href=[\"']([^\"']+)[\"']")
     val videoSrcRegex = Regex("(?is)<(?:video|source)[^>]+src=[\"'](https?://[^\"']+)[\"']")
@@ -1357,9 +1516,18 @@ class SchoolRepository(
     val timeAttrRegex = Regex("(?is)<time[^>]+datetime=[\"']([^\"']+)[\"']")
     val ytUrlRegex = Regex("https?://(?:www\\.|m\\.)?(?:youtube\\.com/[^\\s\"'<>]+|youtu\\.be/[^\\s\"'<>]+)")
 
+    val pluginChunks =
+      if (html.contains("userContentWrapper", ignoreCase = true) ||
+          html.contains("_1dwg", ignoreCase = true) ||
+          html.contains("role=\"article\"", ignoreCase = true)
+      ) {
+        pluginBlockSplit.split(html).drop(1)
+      } else {
+        emptyList()
+      }
+
     val blocks =
-      (articleRegex.findAll(html).map { it.groupValues[1] } +
-          storyRegex.findAll(html).map { it.groupValues[1] })
+      (articleRegex.findAll(html).map { it.groupValues[1] } + pluginChunks.asSequence())
         .toList()
 
     for ((idx, block) in blocks.withIndex()) {
@@ -1368,6 +1536,12 @@ class SchoolRepository(
           .map { cleanText(it.groupValues[1]) }
           .filter { it.length >= 16 }
           .toList()
+          .ifEmpty {
+            userContentRegex.findAll(block)
+              .map { cleanText(it.groupValues[1]) }
+              .filter { it.length >= 16 }
+              .toList()
+          }
       val bodyText = paragraphs.joinToString(" ").trim()
       if (bodyText.length < 20) continue
       if (!seenText.add(bodyText.take(72))) continue
@@ -1442,7 +1616,8 @@ class SchoolRepository(
 
     // 2. Embedded Relay / JSON story message blocks used by modern Facebook web & page plugin
     if (results.isEmpty()) {
-      val jsonMsgRegex = Regex("\"message\"\\s*:\\s*\\{\\s*\"text\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+      val jsonMsgRegex =
+        Regex("\"(?:message|story_message)\"\\s*:\\s*\\{[^{}]{0,700}?\"text\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
       val permalinkRegex = Regex("\"permalink_url\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
       val imgUriRegex =
         Regex("\"(?:uri|url|src|full_picture|image_src)\"\\s*:\\s*\"(https?(?::\\\\/\\\\/|://)(?:[^\"\\\\]|\\\\.)*?(?:fbcdn|scontent)(?:[^\"\\\\]|\\\\.)*?)\"")
@@ -1470,7 +1645,7 @@ class SchoolRepository(
           permalinkRegex.find(windowSlice)?.groupValues?.getOrNull(1)?.let {
             decodeJsonEscapes(it)
           } ?: pageUrl
-        val relayPhotos =
+        val allRelayPhotos =
           imgUriRegex
             .findAll(windowSlice)
             .mapNotNull { normalizeImageUrl(decodeJsonEscapes(it.groupValues[1])) }
@@ -1481,6 +1656,12 @@ class SchoolRepository(
             }
             .distinct()
             .toList()
+        val relayPhotos =
+          allRelayPhotos
+            .filter { url ->
+              !Regex("(?i)(?:^|[/._-])(?:p|s)(?:32x32|40x40|48x48|50x50|60x60)(?:[/._-]|$)").containsMatchIn(url)
+            }
+            .ifEmpty { allRelayPhotos }
         var imageUrl = relayPhotos.firstOrNull()
         val nativeVideo =
           nativeVideoRegex
@@ -1517,7 +1698,7 @@ class SchoolRepository(
       }
     }
 
-    // 3. Fallback: OpenGraph metadata from facebook.com page if public preview returned meta tags
+    // 3. Fallback: OpenGraph metadata only if it carries a real post timestamp (not generic Page bio/likes)
     if (results.isEmpty()) {
       val ogDesc = extractMetaProperty(html, "og:description")?.let { cleanText(it) }.orEmpty()
       val ogTitle = extractMetaProperty(html, "og:title")?.let { cleanText(it) }.orEmpty()
@@ -1526,9 +1707,14 @@ class SchoolRepository(
         extractMetaProperty(html, "article:published_time")
           ?: extractMetaProperty(html, "og:updated_time")
       val ogTs = parseIsoTimestampMillis(ogPub)
+      val looksLikePageStats =
+        Regex("(?i)\\b\\d+\\s*(likes|talking about|followers|нравится|ұнайды|подписчик)")
+          .containsMatchIn(ogDesc)
 
       if (
-        ogDesc.length >= 24 &&
+        ogTs > 0L &&
+          !looksLikePageStats &&
+          ogDesc.length >= 24 &&
           !ogDesc.contains("Log into Facebook", ignoreCase = true) &&
           !ogDesc.contains("Войдите на Facebook", ignoreCase = true)
       ) {
@@ -1537,7 +1723,7 @@ class SchoolRepository(
           SchoolNewsItem(
             id = "fb_og_0",
             title = LocalizedText(kk = title, ru = title),
-            dateLabel = if (ogTs > 0L) formatNewsTimestamp(ogTs) else "Facebook",
+            dateLabel = formatNewsTimestamp(ogTs),
             category = LocalizedText(kk = "Facebook", ru = "Facebook"),
             summary = LocalizedText(kk = ogDesc, ru = ogDesc),
             imageUrl = ogImg,

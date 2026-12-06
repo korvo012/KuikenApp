@@ -64,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AppLanguage
+import com.example.model.ClubsModuleType
 import com.example.model.SchoolLifeCategory
 import com.example.model.SchoolLifeSection
 import com.example.model.TeacherLessonItem
@@ -113,6 +114,7 @@ fun SchoolLifeScreen(
   var editingLessonTeacherId by remember { mutableStateOf<Int?>(null) }
   var editingLessonDayIndex by remember { mutableIntStateOf(0) }
   var editingLessonItem by remember { mutableStateOf<TeacherLessonItem?>(null) }
+  var activeClubsModule by rememberSaveable { mutableStateOf<ClubsModuleType?>(null) }
 
   val selectedTeacherDetail =
     remember(selectedTeacherIdDetail, uiState.teacherSchedules) {
@@ -346,9 +348,13 @@ fun SchoolLifeScreen(
             SchoolLifeSectionCard(
               section = section,
               language = lang,
+              strings = strings,
               openSiteLabel = strings.openSectionOnSite,
-              initiallyExpanded = uiState.selectedCategory != SchoolLifeCategory.ALL,
+              initiallyExpanded =
+                uiState.selectedCategory != SchoolLifeCategory.ALL ||
+                  uiState.schoolLifeQuery.isNotBlank(),
               onOpenPortal = { onOpenPortalUrl(section.portalUrl) },
+              onOpenClubsModule = { moduleType -> activeClubsModule = moduleType },
             )
           }
         }
@@ -386,15 +392,26 @@ fun SchoolLifeScreen(
       },
     )
   }
+
+  activeClubsModule?.let { moduleType ->
+    ClubsModuleDialog(
+      moduleType = moduleType,
+      language = lang,
+      strings = strings,
+      onDismiss = { activeClubsModule = null },
+    )
+  }
 }
 
 @Composable
 private fun SchoolLifeSectionCard(
   section: SchoolLifeSection,
   language: AppLanguage,
+  strings: AppStrings,
   openSiteLabel: String,
   initiallyExpanded: Boolean,
   onOpenPortal: () -> Unit,
+  onOpenClubsModule: (ClubsModuleType) -> Unit,
 ) {
   var expanded by rememberSaveable(section.id, initiallyExpanded) {
     mutableStateOf(initiallyExpanded)
@@ -459,44 +476,51 @@ private fun SchoolLifeSectionCard(
       )
 
       AnimatedVisibility(visible = expanded) {
-        Column(
-          modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          section.highlights.forEach { bullet ->
-            Row(
-              verticalAlignment = Alignment.Top,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
+        if (section.category == SchoolLifeCategory.CLUBS) {
+          ClubsFourModulesGrid(
+            strings = strings,
+            onSelectModule = onOpenClubsModule,
+          )
+        } else {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            section.highlights.forEach { bullet ->
+              Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.CheckCircle,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp).padding(top = 2.dp),
+                )
+                Text(
+                  text = bullet.get(language),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+            FilledTonalButton(
+              onClick = onOpenPortal,
+              modifier =
+                Modifier.fillMaxWidth()
+                  .minimumInteractiveComponentSize()
+                  .testTag("open_portal_${section.id}"),
             ) {
               Icon(
-                imageVector = Icons.Filled.CheckCircle,
+                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp).padding(top = 2.dp),
+                modifier = Modifier.size(16.dp),
               )
-              Text(
-                text = bullet.get(language),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(text = openSiteLabel)
             }
-          }
-
-          Spacer(modifier = Modifier.height(4.dp))
-          FilledTonalButton(
-            onClick = onOpenPortal,
-            modifier =
-              Modifier.fillMaxWidth()
-                .minimumInteractiveComponentSize()
-                .testTag("open_portal_${section.id}"),
-          ) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-              contentDescription = null,
-              modifier = Modifier.size(16.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(text = openSiteLabel)
           }
         }
       }

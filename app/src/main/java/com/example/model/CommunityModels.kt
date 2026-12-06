@@ -18,8 +18,8 @@ data class UserRegistration(
   val passwordHash: String = "",
   val roleLabel: String = "",
   val areaName: String = "",
-  val latitude: Double = 45.3189,
-  val longitude: Double = 55.2035,
+  val latitude: Double = KuikenGeoDefaults.SCHOOL_LAT,
+  val longitude: Double = KuikenGeoDefaults.SCHOOL_LNG,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -35,10 +35,42 @@ data class MapPin(
   val areaName: String = "",
   val schoolCode: String = "kuiken_2010",
   val visibleOnMap: Boolean = true,
-  val latitude: Double = 45.3189,
-  val longitude: Double = 55.2035,
+  val latitude: Double = KuikenGeoDefaults.SCHOOL_LAT,
+  val longitude: Double = KuikenGeoDefaults.SCHOOL_LNG,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class NewsLike(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val newsId: String = "",
+  val schoolCode: String = KuikenGeoDefaults.SCHOOL_CODE,
+  val authorName: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class NewsComment(
+  @DocumentId val id: String = "",
+  val newsId: String = "",
+  val userId: String = "",
+  val schoolCode: String = KuikenGeoDefaults.SCHOOL_CODE,
+  val authorName: String = "",
+  val authorRole: String = "",
+  val text: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+data class NewsSocialSummary(
+  val likeCount: Int = 0,
+  val likedByMe: Boolean = false,
+  val likedByNames: List<String> = emptyList(),
+  val comments: List<NewsComment> = emptyList(),
 )
 
 data class BeyneuAreaPreset(
@@ -49,8 +81,8 @@ data class BeyneuAreaPreset(
 )
 
 object KuikenGeoDefaults {
-  const val SCHOOL_LAT = 45.3189
-  const val SCHOOL_LNG = 55.2035
+  const val SCHOOL_LAT = 45.305234
+  const val SCHOOL_LNG = 55.169442
   const val SCHOOL_CODE = "kuiken_2010"
 
   val beyneuAreas =
@@ -58,8 +90,8 @@ object KuikenGeoDefaults {
       BeyneuAreaPreset(
         id = "shagyrly",
         label = LocalizedText(kk = "Шағырлы көшесі (Мектеп маңы)", ru = "Ул. Шагырлы (Возле школы)"),
-        latitude = 45.3193,
-        longitude = 55.2042,
+        latitude = 45.305234,
+        longitude = 55.169442,
       ),
       BeyneuAreaPreset(
         id = "center",

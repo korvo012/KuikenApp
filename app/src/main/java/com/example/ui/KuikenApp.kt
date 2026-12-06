@@ -47,6 +47,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -62,8 +63,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
+import com.example.data.CommunityRepository
 import com.example.data.GoogleAuthHelper
+import com.example.data.NewsSocialRepository
 import com.example.ui.theme.LocalResponsiveUiSpec
 import com.example.ui.screens.ContactsScreen
 import com.example.ui.screens.HomeScreen
@@ -75,6 +81,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -382,7 +389,56 @@ fun KuikenApp(
                 onOpenSchoolLife = { cat -> viewModel.openSchoolLifeCategory(cat) },
                 onOpenContacts = { viewModel.selectDestination(AppDestination.CONTACTS) },
               )
-            AppDestination.NEWS ->
+            AppDestination.NEWS -> {
+              val signedInUser = currentUser
+              val appContext = context.applicationContext
+              val newsSocialVm: NewsSocialViewModel? =
+                if (signedInUser != null) {
+                  key(signedInUser.uid) {
+                    viewModel(
+                      key = "news_social_${signedInUser.uid}",
+                      factory =
+                        viewModelFactory {
+                          initializer {
+                            val db =
+                              FirebaseFirestore.getInstance(
+                                appContext.getString(R.string.firestore_database_id)
+                              )
+                            NewsSocialViewModel(
+                              socialRepository = NewsSocialRepository(db = db),
+                              communityRepository = CommunityRepository(db = db),
+                              currentUserId = signedInUser.uid,
+                            )
+                          }
+                        },
+                    )
+                  }
+                } else {
+                  null
+                }
+
+              val socialStream = newsSocialVm?.socialByNewsId?.collectAsStateWithLifecycle()?.value
+              val profileStream = newsSocialVm?.currentUserProfile?.collectAsStateWithLifecycle()?.value
+              val busyKeys = newsSocialVm?.busyNewsKeys?.collectAsStateWithLifecycle()?.value ?: emptySet()
+              val isSubmittingComment =
+                newsSocialVm?.isSubmittingComment?.collectAsStateWithLifecycle()?.value ?: false
+              val socialActionError =
+                newsSocialVm?.actionError?.collectAsStateWithLifecycle()?.value
+
+              val socialMap =
+                (socialStream as? FirestoreStreamState.Success)?.data ?: emptyMap()
+              val streamError = (socialStream as? FirestoreStreamState.Error)?.message
+              val combinedSocialError = socialActionError ?: streamError
+              val userProfile = (profileStream as? FirestoreStreamState.Success)?.data
+              val fallbackName =
+                signedInUser?.displayName?.takeIf { it.isNotBlank() }
+                  ?: signedInUser?.email?.substringBefore('@')?.takeIf { it.isNotBlank() }
+                  ?: strings.newsSocialDefaultRole
+              val resolvedDisplayName =
+                userProfile?.fullName?.takeIf { it.isNotBlank() } ?: fallbackName
+              val resolvedRoleLabel =
+                userProfile?.roleLabel?.takeIf { it.isNotBlank() } ?: strings.newsSocialDefaultRole
+
               NewsFeedScreen(
                 uiState = uiState,
                 strings = strings,
@@ -391,10 +447,37 @@ fun KuikenApp(
                 onUpsertNews = { item, publishFb -> viewModel.upsertNewsItem(item, publishFb) },
                 onDeleteNews = { id -> viewModel.deleteNewsItem(id) },
                 onResetNews = { viewModel.resetNewsToDefault() },
+                onSaveFacebookConfig = { pid, tok -> viewModel.saveFacebookConfig(pid, tok) },
+                onResetFacebookConfig = { viewModel.resetFacebookConfig() },
                 onLoginLocal = { login, pass -> viewModel.loginLocal(login, pass) },
                 onClearLocalErrors = { viewModel.clearLocalErrors() },
                 onLogoutLocal = { viewModel.logoutLocal() },
+                currentUser = signedInUser,
+                userDisplayName = resolvedDisplayName,
+                userRoleLabel = resolvedRoleLabel,
+                socialMap = socialMap,
+                socialError = combinedSocialError,
+                busyLikeNewsKeys = busyKeys,
+                isSubmittingComment = isSubmittingComment,
+                onToggleLike = { newsKey, currentlyLiked ->
+                  newsSocialVm?.toggleLike(newsKey, currentlyLiked, resolvedDisplayName)
+                },
+                onAddComment = { newsKey, text, onSuccess ->
+                  newsSocialVm?.addComment(
+                    newsKey = newsKey,
+                    text = text,
+                    fallbackDisplayName = resolvedDisplayName,
+                    fallbackRoleLabel = resolvedRoleLabel,
+                    onSuccess = onSuccess,
+                  )
+                },
+                onUpdateComment = { commentId, newText, onSuccess ->
+                  newsSocialVm?.updateComment(commentId, newText, onSuccess)
+                },
+                onDeleteComment = { commentId -> newsSocialVm?.deleteComment(commentId) },
+                onDismissSocialError = { newsSocialVm?.clearActionError() },
               )
+            }
             AppDestination.SCHEDULE ->
               ScheduleScreen(
                 uiState = uiState,
@@ -454,6 +537,8 @@ fun KuikenApp(
                 onLoginLocal = { login, pass -> viewModel.loginLocal(login, pass) },
                 onClearLocalErrors = { viewModel.clearLocalErrors() },
                 onLogoutLocal = { viewModel.logoutLocal() },
+                onSaveFacebookConfig = { pid, tok -> viewModel.saveFacebookConfig(pid, tok) },
+                onResetFacebookConfig = { viewModel.resetFacebookConfig() },
               )
           }
         }
