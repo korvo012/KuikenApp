@@ -21,8 +21,10 @@ import com.example.model.TeacherLessonItem
 import com.example.model.TeacherSchedule
 import com.example.model.ThemePreference
 import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -98,54 +100,58 @@ class UserPrefsRepository(private val context: Context) {
   val themePreferenceFlow: Flow<ThemePreference> =
     context.dataStore.data.map { prefs ->
       when (prefs[Keys.THEME]) {
-        ThemePreference.LIGHT.key -> ThemePreference.LIGHT
+        ThemePreference.SYSTEM.key -> ThemePreference.SYSTEM
         ThemePreference.DARK.key -> ThemePreference.DARK
-        else -> ThemePreference.SYSTEM
+        else -> ThemePreference.LIGHT
       }
     }
 
   val allLocalAccountsFlow: Flow<List<LocalRegistrationRecord>> =
-    context.dataStore.data.map { prefs -> readAllAccountsFromPrefs(prefs) }
+    context.dataStore.data.map { prefs -> readAllAccountsFromPrefs(prefs) }.flowOn(Dispatchers.Default)
 
   val localRegistrationFlow: Flow<LocalRegistrationRecord?> =
-    context.dataStore.data.map { prefs ->
-      val activeUid = prefs[Keys.ACTIVE_LOCAL_UID]
-      val accounts = readAllAccountsFromPrefs(prefs)
-      if (!activeUid.isNullOrBlank()) {
-        if (activeUid == ADMIN_USER_ID) {
-          return@map builtInAdminRecord(isLoggedIn = true)
+    context.dataStore.data
+      .map { prefs ->
+        val activeUid = prefs[Keys.ACTIVE_LOCAL_UID]
+        val accounts = readAllAccountsFromPrefs(prefs)
+        if (!activeUid.isNullOrBlank()) {
+          if (activeUid == ADMIN_USER_ID) {
+            return@map builtInAdminRecord(isLoggedIn = true)
+          }
+          return@map accounts.firstOrNull { it.userId == activeUid }?.copy(isLoggedIn = true)
         }
-        return@map accounts.firstOrNull { it.userId == activeUid }?.copy(isLoggedIn = true)
+        val legacy = prefs[Keys.LOCAL_REG]?.let { parseRecord(it) }
+        if (legacy != null && legacy.isLoggedIn) legacy else accounts.lastOrNull()?.copy(isLoggedIn = false)
       }
-      val legacy = prefs[Keys.LOCAL_REG]?.let { parseRecord(it) }
-      if (legacy != null && legacy.isLoggedIn) legacy else accounts.lastOrNull()?.copy(isLoggedIn = false)
-    }
+      .flowOn(Dispatchers.Default)
 
   val isAdminFlow: Flow<Boolean> =
     context.dataStore.data.map { prefs -> prefs[Keys.ACTIVE_LOCAL_UID] == ADMIN_USER_ID }
 
   val customFirstShiftFlow: Flow<List<BellPeriod>?> =
-    context.dataStore.data.map { prefs ->
-      prefs[Keys.CUSTOM_FIRST_SHIFT]?.let { parseBellList(it, SchoolShift.FIRST) }
-    }
+    context.dataStore.data
+      .map { prefs -> prefs[Keys.CUSTOM_FIRST_SHIFT]?.let { parseBellList(it, SchoolShift.FIRST) } }
+      .flowOn(Dispatchers.Default)
 
   val customSecondShiftFlow: Flow<List<BellPeriod>?> =
-    context.dataStore.data.map { prefs ->
-      prefs[Keys.CUSTOM_SECOND_SHIFT]?.let { parseBellList(it, SchoolShift.SECOND) }
-    }
+    context.dataStore.data
+      .map { prefs -> prefs[Keys.CUSTOM_SECOND_SHIFT]?.let { parseBellList(it, SchoolShift.SECOND) } }
+      .flowOn(Dispatchers.Default)
 
   val customNewsFlow: Flow<List<SchoolNewsItem>?> =
-    context.dataStore.data.map { prefs -> prefs[Keys.CUSTOM_NEWS]?.let { parseNewsList(it) } }
+    context.dataStore.data
+      .map { prefs -> prefs[Keys.CUSTOM_NEWS]?.let { parseNewsList(it) } }
+      .flowOn(Dispatchers.Default)
 
   val customTeachersFlow: Flow<List<TeacherSchedule>?> =
-    context.dataStore.data.map { prefs ->
-      prefs[Keys.CUSTOM_TEACHERS]?.let { parseTeacherScheduleList(it) }
-    }
+    context.dataStore.data
+      .map { prefs -> prefs[Keys.CUSTOM_TEACHERS]?.let { parseTeacherScheduleList(it) } }
+      .flowOn(Dispatchers.Default)
 
   val customClassSchedulesFlow: Flow<List<ClassSchedule>?> =
-    context.dataStore.data.map { prefs ->
-      prefs[Keys.CUSTOM_CLASS_SCHEDULES]?.let { parseClassScheduleList(it) }
-    }
+    context.dataStore.data
+      .map { prefs -> prefs[Keys.CUSTOM_CLASS_SCHEDULES]?.let { parseClassScheduleList(it) } }
+      .flowOn(Dispatchers.Default)
 
   val remindersEnabledFlow: Flow<Boolean> =
     context.dataStore.data.map { prefs -> prefs[Keys.REMINDERS_ENABLED] ?: false }

@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -138,7 +142,7 @@ fun HomeScreen(
       verticalArrangement = Arrangement.spacedBy(spec.itemSpacing),
     ) {
       if (uiState.isAdmin) {
-        item {
+        item(key = "admin_banner", contentType = "admin_banner") {
           AdminModeBanner(
             strings = strings,
             onSignOut = onLogoutLocal,
@@ -146,7 +150,7 @@ fun HomeScreen(
         }
       }
 
-      item {
+      item(key = "hero_card", contentType = "hero_card") {
         SchoolHeroCard(
           fullName = uiState.schoolFacts.fullName.get(lang),
           districtBadge = strings.schoolSubtitle,
@@ -156,7 +160,7 @@ fun HomeScreen(
         )
       }
 
-      item(key = "live_bell_card") {
+      item(key = "live_bell_card", contentType = "live_bell") {
         LiveBellCard(
           liveBellFlow = liveBellFlow,
           strings = strings,
@@ -164,7 +168,7 @@ fun HomeScreen(
         )
       }
 
-      item(key = "quick_sections") {
+      item(key = "quick_sections", contentType = "quick_sections") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Text(
             text = strings.quickSectionsTitle,
@@ -179,7 +183,7 @@ fun HomeScreen(
         }
       }
 
-      item {
+      item(key = "quick_contact_banner", contentType = "quick_contact") {
         QuickContactBanner(
           strings = strings,
           phoneDisplay = uiState.schoolFacts.phoneDisplay,
@@ -199,7 +203,7 @@ fun HomeScreen(
         )
       }
 
-      item {
+      item(key = "map_and_registration", contentType = "map_and_reg") {
         KuikenMapAndRegistrationSection(
           language = lang,
           strings = strings,
@@ -220,7 +224,9 @@ fun HomeScreen(
         )
       }
 
-      item { Spacer(modifier = Modifier.height(12.dp)) }
+      item(key = "home_bottom_spacer", contentType = "spacer") {
+        Spacer(modifier = Modifier.height(12.dp))
+      }
     }
   }
 
@@ -579,7 +585,11 @@ private fun LiveBellCard(
         }
       }
 
-      AnimatedContent(targetState = headline, label = "bell_status") { title ->
+      AnimatedContent(
+        targetState = headline,
+        transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
+        label = "bell_status",
+      ) { title ->
         val detailLine =
           when (bell.status) {
             BellStatus.WEEKEND -> strings.weekendSubtitle

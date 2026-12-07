@@ -175,7 +175,11 @@ fun LazyListScope.teachersDirectoryItems(
     )
   }
 
-  items(filteredTeachers, key = { it.teacherId }) { teacher ->
+  items(
+    items = filteredTeachers,
+    key = { it.teacherId },
+    contentType = { "teacher_row" },
+  ) { teacher ->
     TeacherDirectoryRowCard(
       teacher = teacher,
       isWidgetSelected = uiState.selectedTeacherId == teacher.teacherId,
@@ -470,7 +474,10 @@ private fun TeacherDirectoryRowCard(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
-        val subjectsPreview = teacher.taughtSubjects.take(2).joinToString(", ")
+        val subjectsPreview =
+          remember(teacher.teacherId, teacher.days) {
+            teacher.taughtSubjects.take(2).joinToString(", ")
+          }
         if (subjectsPreview.isNotBlank()) {
           Text(
             text = subjectsPreview,

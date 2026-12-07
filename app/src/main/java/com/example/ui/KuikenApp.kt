@@ -53,6 +53,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -70,7 +71,9 @@ import com.example.R
 import com.example.data.CommunityRepository
 import com.example.data.GoogleAuthHelper
 import com.example.data.NewsSocialRepository
+import com.example.ui.theme.KazakhOrnamentBackground
 import com.example.ui.theme.LocalResponsiveUiSpec
+import com.example.ui.theme.isKuikenDarkTheme
 import com.example.ui.screens.ContactsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.NewsFeedScreen
@@ -164,43 +167,45 @@ fun KuikenApp(
     }
   }
   val navItems =
-    listOf(
-      NavItemSpec(
-        destination = AppDestination.HOME,
-        label = strings.navHome,
-        selectedIcon = Icons.Filled.Home,
-        unselectedIcon = Icons.Outlined.Home,
-        testTag = "nav_home",
-      ),
-      NavItemSpec(
-        destination = AppDestination.SCHEDULE,
-        label = strings.navSchedule,
-        selectedIcon = Icons.Filled.Schedule,
-        unselectedIcon = Icons.Outlined.Schedule,
-        testTag = "nav_schedule",
-      ),
-      NavItemSpec(
-        destination = AppDestination.SCHOOL_LIFE,
-        label = strings.navSchoolLife,
-        selectedIcon = Icons.Filled.School,
-        unselectedIcon = Icons.Outlined.School,
-        testTag = "nav_school_life",
-      ),
-      NavItemSpec(
-        destination = AppDestination.PORTAL,
-        label = strings.navPortal,
-        selectedIcon = Icons.Filled.Public,
-        unselectedIcon = Icons.Outlined.Public,
-        testTag = "nav_portal",
-      ),
-      NavItemSpec(
-        destination = AppDestination.CONTACTS,
-        label = strings.navContacts,
-        selectedIcon = Icons.Filled.Call,
-        unselectedIcon = Icons.Outlined.Call,
-        testTag = "nav_contacts",
-      ),
-    )
+    remember(strings) {
+      listOf(
+        NavItemSpec(
+          destination = AppDestination.HOME,
+          label = strings.navHome,
+          selectedIcon = Icons.Filled.Home,
+          unselectedIcon = Icons.Outlined.Home,
+          testTag = "nav_home",
+        ),
+        NavItemSpec(
+          destination = AppDestination.SCHEDULE,
+          label = strings.navSchedule,
+          selectedIcon = Icons.Filled.Schedule,
+          unselectedIcon = Icons.Outlined.Schedule,
+          testTag = "nav_schedule",
+        ),
+        NavItemSpec(
+          destination = AppDestination.SCHOOL_LIFE,
+          label = strings.navSchoolLife,
+          selectedIcon = Icons.Filled.School,
+          unselectedIcon = Icons.Outlined.School,
+          testTag = "nav_school_life",
+        ),
+        NavItemSpec(
+          destination = AppDestination.PORTAL,
+          label = strings.navPortal,
+          selectedIcon = Icons.Filled.Public,
+          unselectedIcon = Icons.Outlined.Public,
+          testTag = "nav_portal",
+        ),
+        NavItemSpec(
+          destination = AppDestination.CONTACTS,
+          label = strings.navContacts,
+          selectedIcon = Icons.Filled.Call,
+          unselectedIcon = Icons.Outlined.Call,
+          testTag = "nav_contacts",
+        ),
+      )
+    }
 
   // Return to Home on system Back from secondary tabs
   BackHandler(enabled = uiState.activeDestination != AppDestination.HOME) {
@@ -209,17 +214,23 @@ fun KuikenApp(
 
   val spec = LocalResponsiveUiSpec.current
   val useRail = spec.isTablet
+  val isDark = isKuikenDarkTheme(uiState.themePreference)
 
-  Scaffold(
-    contentWindowInsets = WindowInsets.safeDrawing,
-    topBar = {
-      TopAppBar(
-        colors =
-          TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-          ),
-        title = {
+  KazakhOrnamentBackground(
+    isDark = isDark,
+    modifier = Modifier.fillMaxSize(),
+  ) {
+    Scaffold(
+      containerColor = Color.Transparent,
+      contentWindowInsets = WindowInsets.safeDrawing,
+      topBar = {
+        TopAppBar(
+          colors =
+            TopAppBarDefaults.topAppBarColors(
+              containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+              titleContentColor = MaterialTheme.colorScheme.onSurface,
+            ),
+          title = {
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -292,7 +303,9 @@ fun KuikenApp(
     },
       bottomBar = {
         if (!useRail) {
-          NavigationBar {
+          NavigationBar(
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+          ) {
             navItems.forEach { item ->
               val selected = uiState.activeDestination == item.destination
               NavigationBarItem(
@@ -322,7 +335,10 @@ fun KuikenApp(
     ) { innerPadding ->
       Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
         if (useRail) {
-          NavigationRail(modifier = Modifier.fillMaxHeight()) {
+          NavigationRail(
+            modifier = Modifier.fillMaxHeight(),
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+          ) {
             navItems.forEach { item ->
               val selected = uiState.activeDestination == item.destination
               NavigationRailItem(
@@ -476,6 +492,7 @@ fun KuikenApp(
                 },
                 onDeleteComment = { commentId -> newsSocialVm?.deleteComment(commentId) },
                 onDismissSocialError = { newsSocialVm?.clearActionError() },
+                onLoadOlderNews = { viewModel.loadOlderNews() },
               )
             }
             AppDestination.SCHEDULE ->
@@ -521,6 +538,7 @@ fun KuikenApp(
                   viewModel.deleteTeacherLesson(tid, day, lessonId)
                 },
                 onResetTeachers = { viewModel.resetTeachersToDefault() },
+                onFocusedBack = { viewModel.exitFocusedSchoolLife() },
               )
             AppDestination.PORTAL ->
               PortalBrowserScreen(
@@ -544,4 +562,5 @@ fun KuikenApp(
         }
       }
     }
+  }
 }

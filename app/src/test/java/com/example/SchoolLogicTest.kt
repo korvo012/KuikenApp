@@ -13,6 +13,7 @@ import java.net.InetSocketAddress
 import java.util.Calendar
 import java.util.Collections
 import kotlinx.coroutines.runBlocking
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -174,6 +175,8 @@ class SchoolLogicTest {
     assertEquals("Бейнеу ауданы", kk.schoolSubtitle)
     assertEquals("Жиенов Коблан Нурниязович", kk.projectAuthorName)
     assertEquals("https://www.instagram.com/koblan_zhienov", kk.projectAuthorInstagramUrl)
+    assertEquals("Бұрынғыларын көру", kk.loadOlderNewsBtn)
+    assertEquals("Показать более ранние", ru.loadOlderNewsBtn)
     assertTrue(kk.navSchedule.isNotBlank())
     assertTrue(ru.navSchedule.isNotBlank())
   }
@@ -583,6 +586,7 @@ class SchoolLogicTest {
 
       val diagDump = "diagnostics=${result.diagnostics} logs=$logs"
       assertTrue(diagDump, result.isLiveConnected)
+      assertFalse(diagDump, result.isFacebookLive)
       assertEquals(diagDump, "RSS Feed", result.sourceName)
       assertEquals(diagDump, 2, result.items.size)
       assertTrue(diagDump, logs.any { it.contains("access_token=***REDACTED***") })
@@ -648,6 +652,7 @@ class SchoolLogicTest {
           graphTokenOverride = "TEST_TOKEN",
         )
       assertTrue(result.isLiveConnected)
+      assertTrue(result.isFacebookLive)
       assertEquals("Facebook Graph API", result.sourceName)
       assertEquals("kuikenom", result.pageId)
       assertEquals(1, result.items.size)
@@ -931,6 +936,259 @@ class SchoolLogicTest {
     assertTrue(com.example.data.ClubsDataRepository.pisaOjsbTasks.isNotEmpty())
     com.example.data.ClubsDataRepository.pisaOjsbTasks.forEach { task ->
       assertTrue(task.correctIndex in task.options.indices)
+    }
+  }
+
+  @Test
+  fun entBankAndOlympiadCatalog_verifyRealDatasetsAndZeroDuplicates() {
+    val entFile =
+      listOf(
+          File("src/main/assets/ent_bank.json"),
+          File("app/src/main/assets/ent_bank.json"),
+        )
+        .first { it.exists() }
+    val sections =
+      com.example.data.ClubsDataRepository.parseEntBankJson(entFile.readText(Charsets.UTF_8))
+
+    assertTrue("Expected at least 10 ENT sections", sections.size >= 10)
+    assertFalse(sections.first().isGeneral)
+    assertTrue("Last ENT section must be General Test", sections.last().isGeneral)
+    assertEquals("general", sections.last().id)
+    assertTrue(sections.last().title.kk.contains("Жалпы тест"))
+
+    sections.forEach { section ->
+      assertEquals("Section ${section.id} must have 30 variants", 30, section.variants.size)
+      val seenQuestions = HashSet<String>()
+      section.variants.forEachIndexed { idx, variant ->
+        assertEquals(idx + 1, variant.variantNumber)
+        assertTrue(variant.questions.isNotEmpty())
+        variant.questions.forEach { q ->
+          val normalized = q.question.replace(Regex("\\s+"), " ").trim().lowercase()
+          assertTrue(
+            "Duplicate question in ${section.id}: ${q.question}",
+            seenQuestions.add(normalized),
+          )
+          assertTrue(q.options.size >= 4)
+          assertTrue(q.correctIndex in q.options.indices)
+        }
+      }
+    }
+
+    val catalog = com.example.data.OlympiadBooksCatalog.subjects
+    assertTrue(catalog.size >= 8)
+    catalog.forEach { subject ->
+      assertTrue("${subject.id} must contain PDF books", subject.resources.isNotEmpty())
+      val gradeKeys = subject.resources.map { it.gradeKey }.toSet()
+      assertTrue("${subject.id} should be divided by grades", gradeKeys.size >= 2)
+      subject.resources.forEach { book ->
+        assertTrue(book.pdfUrl.startsWith("https://"))
+        assertTrue(book.title.kk.isNotBlank())
+        assertTrue(book.sourceLabel.isNotBlank())
+      }
+    }
+  }
+
+  @Test
+  fun facebookParser_handlesNestedRelayRangesRelativeDatesAndWebFallback() = runBlocking {
+    val repo = SchoolRepository()
+    val fixedNow = 1796600000_000L // fixed epoch for deterministic relative date math
+
+    // 1. Relative KK/RU/EN and yearless month+day dates preserve newest-first chronological ordering
+    val justNow = SchoolRepository.parseDateLabelToMillis("қазір", fixedNow)
+    val minsAgo = SchoolRepository.parseDateLabelToMillis("15 мин", fixedNow)
+    val hoursAgo = SchoolRepository.parseDateLabelToMillis("3 сағ", fixedNow)
+    val hoursAgoEn = SchoolRepository.parseDateLabelToMillis("5h", fixedNow)
+    val yesterdayRu = SchoolRepository.parseDateLabelToMillis("Вчера в 14:30", fixedNow)
+    val daysAgo = SchoolRepository.parseDateLabelToMillis("4 күн", fixedNow)
+    val yearlessKk = SchoolRepository.parseDateLabelToMillis("6 желтоқсан", fixedNow)
+    val yearlessEn = SchoolRepository.parseDateLabelToMillis("December 5", fixedNow)
+
+    assertTrue(justNow > minsAgo)
+    assertTrue(minsAgo > hoursAgo)
+    assertTrue(hoursAgo > hoursAgoEn)
+    assertTrue(hoursAgoEn > daysAgo)
+    assertTrue(yesterdayRu > 0L)
+    assertTrue(yearlessKk > yearlessEn && yearlessEn > 0L)
+
+    // 2. Relay JSON where "message" contains deeply nested "ranges":[{"entity":{...}}] BEFORE "text"
+    val nestedRelayHtml =
+      """
+      <html><body>
+      <script type="application/json" data-sjs>
+      {"require":[["ScheduledServerJS","handle",null,[{"__bbox":{"result":{"data":{"node":{"creation_time":1796590000,"permalink_url":"https:\/\/www.facebook.com\/kuikenom\/posts\/777001","attachments":[{"media":{"image":{"uri":"https:\/\/scontent.xx.fbcdn.net\/v\/nested_photo.jpg"}}}],"message":{"__typename":"TextWithEntities","ranges":[{"offset":0,"length":13,"entity":{"__typename":"Hashtag","id":"123","url":"https:\/\/www.facebook.com\/hashtag\/kuiken"}}],"text":"Жаңа оқу тоқсанындағы жеңістер мен жаңалықтар kuikenom парақшасында!"}}}}}}]]]}
+      </script>
+      </body></html>
+      """.trimIndent()
+
+    val nestedRelayItems =
+      repo.parseFacebookHtmlPosts(nestedRelayHtml, "https://www.facebook.com/kuikenom/", fixedNow)
+    assertEquals(1, nestedRelayItems.size)
+    assertTrue(nestedRelayItems[0].summary.kk.contains("Жаңа оқу тоқсанындағы"))
+    assertEquals(1796590000_000L, nestedRelayItems[0].publishedAtMillis)
+    assertEquals("https://www.facebook.com/kuikenom/posts/777001", nestedRelayItems[0].articleUrl)
+    assertEquals("https://scontent.xx.fbcdn.net/v/nested_photo.jpg", nestedRelayItems[0].imageUrl)
+
+    // 3. DOM extraction handles nested <div> elements inside userContent/post_message & relative aria-label date
+    val nestedDomHtml =
+      """
+      <div role="article">
+        <a href="/kuikenom/posts/pfbid0999" aria-label="2h">2h</a>
+        <div data-ad-preview="message">
+          <div class="inner-wrap"><div>Мектебімізде республикалық дебат турнирінің іріктеу кезеңі сәтті өтті.</div></div>
+        </div>
+        <img src="https://scontent.xx.fbcdn.net/v/debate.jpg" />
+      </div>
+      """.trimIndent()
+
+    val domParsed =
+      repo.parseFacebookHtmlPosts(nestedDomHtml, "https://www.facebook.com/kuikenom/", fixedNow)
+    assertEquals(1, domParsed.size)
+    assertTrue(domParsed[0].summary.kk.contains("дебат турнирінің"))
+    assertEquals("https://www.facebook.com/kuikenom/posts/pfbid0999", domParsed[0].articleUrl)
+    assertEquals(fixedNow - 2L * 3_600_000L, domParsed[0].publishedAtMillis)
+
+    // 4. Web fallback extractor populates isFacebookLive = true when plain HTTP hits login/JS wall
+    val mockWallClient =
+      okhttp3.OkHttpClient.Builder()
+        .addInterceptor { chain ->
+          val req = chain.request()
+          okhttp3.Response.Builder()
+            .request(req)
+            .protocol(okhttp3.Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body("<html><body>Log into Facebook</body></html>".toResponseBody(null))
+            .build()
+        }
+        .build()
+    val fallbackRepo = SchoolRepository(client = mockWallClient)
+    val webResult =
+      fallbackRepo.fetchFacebookNews(
+        language = AppLanguage.KK,
+        pageIdOverride = "kuikenom",
+        graphBaseOverride = "https://graph.local.test",
+        siteBaseOverride = "https://site.local.test",
+        customRssOverride = "",
+        skipPublicFacebook = false,
+        graphTokenOverride = "",
+        webFallbackFetcher = { targetPage, _ ->
+          if (targetPage == "kuikenom") domParsed else emptyList()
+        },
+      )
+    assertTrue(webResult.isLiveConnected)
+    assertTrue(webResult.isFacebookLive)
+    assertEquals("Facebook Live", webResult.sourceName)
+    assertEquals(1, webResult.items.size)
+    assertEquals("https://www.facebook.com/kuikenom/posts/pfbid0999", webResult.items.first().articleUrl)
+
+    // 5. Combined DOM + Relay JSON extracts posts from BOTH DOM and Relay scripts in same HTML
+    val combinedHtml = nestedDomHtml + "\n" + nestedRelayHtml
+    val combinedParsed =
+      repo.parseFacebookHtmlPosts(combinedHtml, "https://www.facebook.com/kuikenom/", fixedNow)
+    assertEquals(2, combinedParsed.size)
+
+    // 6. Without siteBaseOverride, failed Facebook returns emptyList (no May/site fallback)
+    val offlineNoSite =
+      fallbackRepo.fetchFacebookNews(
+        language = AppLanguage.KK,
+        pageIdOverride = "kuikenom",
+        graphBaseOverride = "https://graph.local.test",
+        siteBaseOverride = null,
+        customRssOverride = null,
+        skipPublicFacebook = false,
+        graphTokenOverride = "",
+        webFallbackFetcher = null,
+      )
+    assertFalse(offlineNoSite.isFacebookLive)
+    assertTrue(offlineNoSite.items.isEmpty())
+
+    // 7. Partial HTTP result (<6 posts) still merges & deduplicates with webFallbackFetcher
+    val partialClient =
+      okhttp3.OkHttpClient.Builder()
+        .addInterceptor { chain ->
+          okhttp3.Response.Builder()
+            .request(chain.request())
+            .protocol(okhttp3.Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(nestedDomHtml.toResponseBody(null))
+            .build()
+        }
+        .build()
+    val partialRepo = SchoolRepository(client = partialClient)
+    val mergedPartialAndWeb =
+      partialRepo.fetchFacebookNews(
+        language = AppLanguage.KK,
+        pageIdOverride = "kuikenom",
+        graphBaseOverride = "https://graph.local.test",
+        skipPublicFacebook = false,
+        graphTokenOverride = "",
+        webFallbackFetcher = { _, _ -> combinedParsed },
+      )
+    assertTrue(mergedPartialAndWeb.isFacebookLive)
+    assertEquals(2, mergedPartialAndWeb.items.size)
+
+    // 8. Graph API paging.next extracts next page URL and fetchNextFacebookGraphPage loads older posts
+    val pageServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    try {
+      val pageBase = "http://127.0.0.1:${pageServer.address.port}"
+      pageServer.createContext("/kuikenom/posts") { exchange ->
+        val query = exchange.requestURI.rawQuery.orEmpty()
+        val payload =
+          if (query.contains("cursor=page2")) {
+            """
+            {
+              "data": [
+                {
+                  "id": "p_older_2",
+                  "message": "Ертерек жарияланған фейсбук хабарландыруы №2",
+                  "created_time": "2026-12-01T10:00:00+0000",
+                  "permalink_url": "https://www.facebook.com/kuikenom/posts/202"
+                }
+              ]
+            }
+            """.trimIndent()
+          } else {
+            """
+            {
+              "data": [
+                {
+                  "id": "p_newest_1",
+                  "message": "Ең жаңа фейсбук жарияланымы №1",
+                  "created_time": "2026-12-06T12:00:00+0000",
+                  "permalink_url": "https://www.facebook.com/kuikenom/posts/101"
+                }
+              ],
+              "paging": {
+                "next": "$pageBase/kuikenom/posts?cursor=page2"
+              }
+            }
+            """.trimIndent()
+          }.toByteArray(Charsets.UTF_8)
+        exchange.responseHeaders.add("Content-Type", "application/json")
+        exchange.sendResponseHeaders(200, payload.size.toLong())
+        exchange.responseBody.use { it.write(payload) }
+      }
+      pageServer.start()
+
+      val pagedRepo = SchoolRepository(client = SchoolRepository.createDefaultClient())
+      val page1 =
+        pagedRepo.fetchFacebookNews(
+          language = AppLanguage.KK,
+          pageIdOverride = "kuikenom",
+          graphBaseOverride = pageBase,
+          skipPublicFacebook = true,
+          graphTokenOverride = "TEST_PAGE_TOKEN",
+        )
+      assertEquals(1, page1.items.size)
+      assertNotNull(page1.nextPageUrl)
+      val page2 = pagedRepo.fetchNextFacebookGraphPage(page1.nextPageUrl!!, "kuikenom")
+      assertEquals(1, page2.items.size)
+      assertEquals("https://www.facebook.com/kuikenom/posts/202", page2.items.first().articleUrl)
+      val combinedAll = SchoolRepository.deduplicateFacebookItems(page1.items + page2.items)
+      assertEquals(listOf("fb_p_newest_1", "fb_p_older_2"), combinedAll.map { it.id })
+    } finally {
+      pageServer.stop(0)
     }
   }
 }

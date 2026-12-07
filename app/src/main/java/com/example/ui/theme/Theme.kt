@@ -15,6 +15,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -72,11 +73,17 @@ private val LightColorScheme =
     onTertiaryContainer = OnTealContainerLight,
     background = SurfaceLight,
     onBackground = OnSurfaceLight,
-    surface = SurfaceLight,
+    surface = CardSurfaceLight,
     onSurface = OnSurfaceLight,
     surfaceVariant = SurfaceVariantLight,
     onSurfaceVariant = OnSurfaceVariantLight,
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF7FBFF),
+    surfaceContainer = Color(0xFFF0F8FF),
+    surfaceContainerHigh = Color(0xFFE7F3FD),
+    surfaceContainerHighest = Color(0xFFDCF0FC),
     outline = OutlineLight,
+    outlineVariant = OutlineVariantLight,
   )
 
 val KuikenShapes =
@@ -88,17 +95,20 @@ val KuikenShapes =
   )
 
 @Composable
+fun isKuikenDarkTheme(themePreference: ThemePreference): Boolean =
+  when (themePreference) {
+    ThemePreference.SYSTEM -> isSystemInDarkTheme()
+    ThemePreference.LIGHT -> false
+    ThemePreference.DARK -> true
+  }
+
+@Composable
 fun KuikenMektepTheme(
-  themePreference: ThemePreference = ThemePreference.SYSTEM,
-  dynamicColor: Boolean = true,
+  themePreference: ThemePreference = ThemePreference.LIGHT,
+  dynamicColor: Boolean = false,
   content: @Composable () -> Unit,
 ) {
-  val darkTheme =
-    when (themePreference) {
-      ThemePreference.SYSTEM -> isSystemInDarkTheme()
-      ThemePreference.LIGHT -> false
-      ThemePreference.DARK -> true
-    }
+  val darkTheme = isKuikenDarkTheme(themePreference)
 
   val colorScheme =
     when {
@@ -115,7 +125,6 @@ fun KuikenMektepTheme(
     val spec =
       remember(availableWidth) {
         val proportionalScale = ((availableWidth.value / 400f).coerceIn(0.84f, 1.06f))
-        // Round to 0.02 steps to prevent excessive typography object churn on tiny constraint diffs
         val smoothScale = kotlin.math.round(proportionalScale * 50f) / 50f
         when {
           availableWidth < 350.dp ->

@@ -89,13 +89,14 @@ fun FacebookAutoConfigSection(
   val newsState = uiState.newsState
   val isRefreshing =
     newsState is NewsUiState.Loading || (newsState as? NewsUiState.Success)?.isRefreshing == true
-  val isLiveConnected = (newsState as? NewsUiState.Success)?.isLive == true
+  val isFacebookLive = (newsState as? NewsUiState.Success)?.isFacebookLive == true
   val livePostsCount = (newsState as? NewsUiState.Success)?.items?.size ?: 0
   val liveSourceName =
     (newsState as? NewsUiState.Success)?.sourceName?.takeIf { it.isNotBlank() } ?: "Facebook"
   val graphDiag =
     (newsState as? NewsUiState.Success)?.diagnostics?.firstOrNull {
-      it.startsWith("GraphAPI", ignoreCase = true)
+      it.startsWith("GraphAPI", ignoreCase = true) ||
+        it.startsWith("FB ", ignoreCase = true)
     }
 
   val parsedSlugPreview =
@@ -135,7 +136,7 @@ fun FacebookAutoConfigSection(
     Surface(
       color =
         when {
-          isLiveConnected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+          isFacebookLive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
           isRefreshing -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
           else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
         },
@@ -153,7 +154,7 @@ fun FacebookAutoConfigSection(
               modifier = Modifier.size(16.dp),
               strokeWidth = 2.dp,
             )
-          isLiveConnected ->
+          isFacebookLive ->
             Icon(
               imageVector = Icons.Filled.CheckCircle,
               contentDescription = null,
@@ -173,18 +174,18 @@ fun FacebookAutoConfigSection(
             text =
               when {
                 isRefreshing -> "${strings.refresh}..."
-                isLiveConnected -> strings.fbStatusConnected(liveSourceName, livePostsCount)
+                isFacebookLive -> strings.fbStatusConnected(liveSourceName, livePostsCount)
                 !graphDiag.isNullOrBlank() -> graphDiag
                 else -> strings.fbStatusDisconnected
               },
             style = MaterialTheme.typography.labelMedium,
             color =
-              if (isLiveConnected) MaterialTheme.colorScheme.onPrimaryContainer
+              if (isFacebookLive) MaterialTheme.colorScheme.onPrimaryContainer
               else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
           )
-          if (!isRefreshing && isLiveConnected && !graphDiag.isNullOrBlank() && liveSourceName != "Facebook Graph API") {
+          if (!isRefreshing && isFacebookLive && !graphDiag.isNullOrBlank() && liveSourceName != "Facebook Graph API") {
             Text(
               text = graphDiag,
               style = MaterialTheme.typography.labelSmall,

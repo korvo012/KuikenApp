@@ -27,6 +27,50 @@ data class PrepQuizQuestion(
 )
 
 @Immutable
+data class EntBankQuestion(
+  val id: String,
+  val question: String,
+  val options: List<String>,
+  val correctIndex: Int,
+)
+
+@Immutable
+data class EntBankVariant(
+  val variantNumber: Int,
+  val questions: List<EntBankQuestion>,
+)
+
+@Immutable
+data class EntBankSection(
+  val id: String,
+  val title: LocalizedText,
+  val subtitle: LocalizedText,
+  val isGeneral: Boolean,
+  val variants: List<EntBankVariant>,
+)
+
+@Immutable
+data class OlympiadPdfResource(
+  val id: String,
+  val subjectId: String,
+  val gradeKey: String,
+  val gradeLabel: LocalizedText,
+  val title: LocalizedText,
+  val sourceLabel: String,
+  val kindLabel: LocalizedText,
+  val pdfUrl: String,
+  val fileSizeLabel: String,
+)
+
+@Immutable
+data class OlympiadSubjectCatalog(
+  val id: String,
+  val title: LocalizedText,
+  val subtitle: LocalizedText,
+  val resources: List<OlympiadPdfResource>,
+)
+
+@Immutable
 data class OlympiadTrack(
   val id: String,
   val subject: LocalizedText,

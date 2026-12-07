@@ -1,13 +1,77 @@
 package com.example.data
 
+import android.content.Context
 import com.example.model.ClubTimetableEntry
+import com.example.model.EntBankQuestion
+import com.example.model.EntBankSection
+import com.example.model.EntBankVariant
 import com.example.model.LocalizedText
 import com.example.model.OlympiadTrack
 import com.example.model.PisaOjsbTask
 import com.example.model.PrepQuizQuestion
 import com.example.model.PrepSubject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 object ClubsDataRepository {
+
+  @Volatile private var cachedEntBank: List<EntBankSection>? = null
+
+  suspend fun loadEntBank(context: Context): List<EntBankSection> {
+    cachedEntBank?.let { return it }
+    val loaded =
+      withContext(Dispatchers.IO) {
+        val raw =
+          context.assets.open("ent_bank.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        parseEntBankJson(raw)
+      }
+    cachedEntBank = loaded
+    return loaded
+  }
+
+  internal fun parseEntBankJson(rawJson: String): List<EntBankSection> {
+    if (rawJson.isBlank()) return emptyList()
+    val root = JsonMiniParser(rawJson).parseObject() ?: return emptyList()
+    val rawSections = root["sections"] as? List<*> ?: return emptyList()
+    return rawSections.mapNotNull { sAny ->
+      val sObj = sAny as? Map<*, *> ?: return@mapNotNull null
+      val id = sObj["id"] as? String ?: return@mapNotNull null
+      val titleKk = sObj["titleKk"] as? String ?: ""
+      val titleRu = sObj["titleRu"] as? String ?: titleKk
+      val subtitleKk = sObj["subtitleKk"] as? String ?: ""
+      val isGeneral = sObj["isGeneral"] as? Boolean ?: false
+      val rawVars = sObj["variants"] as? List<*> ?: emptyList<Any?>()
+      val variants =
+        rawVars.mapNotNull { vAny ->
+          val vObj = vAny as? Map<*, *> ?: return@mapNotNull null
+          val num = (vObj["n"] as? Number)?.toInt() ?: return@mapNotNull null
+          val rawQs = vObj["qs"] as? List<*> ?: emptyList<Any?>()
+          val questions =
+            rawQs.mapNotNull { qAny ->
+              val qObj = qAny as? Map<*, *> ?: return@mapNotNull null
+              val qId = qObj["id"] as? String ?: return@mapNotNull null
+              val qText = qObj["q"] as? String ?: return@mapNotNull null
+              val rawOpts = qObj["o"] as? List<*> ?: emptyList<Any?>()
+              val options = rawOpts.mapNotNull { it as? String }
+              val ans = (qObj["a"] as? Number)?.toInt() ?: return@mapNotNull null
+              EntBankQuestion(
+                id = qId,
+                question = qText,
+                options = options,
+                correctIndex = ans,
+              )
+            }
+          EntBankVariant(variantNumber = num, questions = questions)
+        }
+      EntBankSection(
+        id = id,
+        title = LocalizedText(titleKk, titleRu),
+        subtitle = LocalizedText(subtitleKk, subtitleKk),
+        isGeneral = isGeneral,
+        variants = variants,
+      )
+    }
+  }
 
   val entSubjects: List<PrepSubject> =
     listOf(

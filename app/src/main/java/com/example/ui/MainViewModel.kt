@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ClassScheduleBundle
 import com.example.data.ClassScheduleRepository
+import com.example.data.FacebookWebViewExtractor
 import com.example.data.LocalRegistrationRecord
 import com.example.data.ScheduleMutationHelper
 import com.example.data.SchoolRepository
@@ -29,7 +30,9 @@ import com.example.notifications.LockScreenScheduleNotifier
 import com.example.widget.KuikenScheduleWidget
 import com.example.widget.KuikenTeacherWidget
 import java.util.Calendar
+import java.util.Collections
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -64,6 +67,10 @@ sealed interface NewsUiState {
     val sourceName: String? = null,
     val errorDetail: String? = null,
     val diagnostics: List<String> = emptyList(),
+    val isFacebookLive: Boolean = false,
+    val visibleLimit: Int = 6,
+    val hasMoreToLoad: Boolean = false,
+    val isLoadingMore: Boolean = false,
   ) : NewsUiState
 }
 
@@ -82,7 +89,7 @@ data class PortalTarget(
 @Immutable
 data class MainUiState(
   val language: AppLanguage = AppLanguage.KK,
-  val themePreference: ThemePreference = ThemePreference.SYSTEM,
+  val themePreference: ThemePreference = ThemePreference.LIGHT,
   val schoolFacts: SchoolFacts,
   val liveBell: LiveBellSummary,
   val selectedShift: SchoolShift,
@@ -127,6 +134,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private var isOnlineTimeSynced: Boolean = false
   private var latestFirstShift: List<BellPeriod> = schoolRepository.firstShiftPeriods
   private var latestSecondShift: List<BellPeriod> = schoolRepository.secondShiftPeriods
+  private var newsRefreshJob: Job? = null
+  private var loadOlderNewsJob: Job? = null
+  private var lastNewsSyncTimestampMs: Long = 0L
+  private var nextGraphPageUrl: String? = null
+  private var publicPaginationExhausted: Boolean = false
 
   private val _bellClockFlow = MutableStateFlow(schoolRepository.computeLiveBellSummary())
   val liveBellState: StateFlow<LiveBellSummary> = _bellClockFlow.asStateFlow()
@@ -150,15 +162,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val facebookEvent: StateFlow<FacebookPublishEvent?> = _facebookEventFlow.asStateFlow()
 
   private val selectedShiftFlow = MutableStateFlow(_bellClockFlow.value.activeShift)
-  private val newsStateFlow =
-    MutableStateFlow<NewsUiState>(
-      NewsUiState.Success(
-        items = schoolRepository.baselineNews,
-        isLive = false,
-        isRefreshing = true,
-      )
-    )
+  private val newsStateFlow = MutableStateFlow<NewsUiState>(NewsUiState.Loading)
   private val selectedCategoryFlow = MutableStateFlow(SchoolLifeCategory.ALL)
+  private val openedCategoryFromHomeFlow = MutableStateFlow(false)
   private val queryFlow = MutableStateFlow("")
   private val portalTargetFlow = MutableStateFlow(PortalTarget(SchoolRepository.PORTAL_URL, 0L))
   private val activeDestinationFlow = MutableStateFlow(AppDestination.HOME)
@@ -362,19 +368,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               } else {
                 NewsUiState.Loading
               }
-            is NewsUiState.Success ->
+            is NewsUiState.Success -> {
+              val mergedItems =
+                SchoolRepository.mergeAppAndFacebookNews(
+                  customNews = schedData.customNews,
+                  facebookNews = fetchedNewsState.items,
+                )
               NewsUiState.Success(
-                items =
-                  SchoolRepository.mergeAppAndFacebookNews(
-                    customNews = schedData.customNews,
-                    facebookNews = fetchedNewsState.items,
-                  ),
+                items = mergedItems,
                 isLive = fetchedNewsState.isLive,
                 isRefreshing = fetchedNewsState.isRefreshing,
                 sourceName = fetchedNewsState.sourceName,
                 errorDetail = fetchedNewsState.errorDetail,
                 diagnostics = fetchedNewsState.diagnostics,
+                isFacebookLive = fetchedNewsState.isFacebookLive,
+                visibleLimit = fetchedNewsState.visibleLimit,
+                hasMoreToLoad =
+                  fetchedNewsState.hasMoreToLoad || mergedItems.size > fetchedNewsState.visibleLimit,
+                isLoadingMore = fetchedNewsState.isLoadingMore,
               )
+            }
           }
 
         MainUiState(
@@ -509,42 +522,186 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun refreshNews(language: AppLanguage = uiState.value.language) {
-    viewModelScope.launch {
-      val current = newsStateFlow.value
-      newsStateFlow.value =
-        if (current is NewsUiState.Success) {
-          current.copy(isRefreshing = true)
-        } else {
-          NewsUiState.Success(
-            items = schoolRepository.baselineNews,
-            isLive = false,
-            isRefreshing = true,
+    newsRefreshJob?.cancel()
+    loadOlderNewsJob?.cancel()
+    newsRefreshJob =
+      viewModelScope.launch {
+        val current = newsStateFlow.value
+        newsStateFlow.value =
+          if (current is NewsUiState.Success && current.items.isNotEmpty()) {
+            current.copy(isRefreshing = true, isLoadingMore = false)
+          } else {
+            NewsUiState.Loading
+          }
+        val rawSavedPageId = prefsRepository.customFacebookPageIdFlow.first().trim()
+        val savedPageId =
+          rawSavedPageId.takeIf {
+            it.isNotBlank() &&
+              !it.equals("kuikenmektep", ignoreCase = true) &&
+              it != "965467713317070"
+          }
+        val savedToken = prefsRepository.customFacebookTokenFlow.first().takeIf { it.isNotBlank() }
+        val result =
+          schoolRepository.fetchFacebookNews(
+            language = language,
+            pageIdOverride = savedPageId,
+            graphTokenOverride = savedToken,
+            webFallbackFetcher = { targetPageId, diagnostics ->
+              FacebookWebViewExtractor.fetchPublicFacebookItems(
+                context = getApplication(),
+                pageId = targetPageId,
+                repository = schoolRepository,
+                diagnostics = diagnostics,
+                targetMinPosts = 12,
+                maxScrollSteps = 8,
+              )
+            },
           )
-        }
-      val savedPageId = prefsRepository.customFacebookPageIdFlow.first().takeIf { it.isNotBlank() }
-      val savedToken = prefsRepository.customFacebookTokenFlow.first().takeIf { it.isNotBlank() }
-      val result =
-        schoolRepository.fetchFacebookNews(
-          language = language,
-          pageIdOverride = savedPageId,
-          graphTokenOverride = savedToken,
-        )
+        lastNewsSyncTimestampMs = System.currentTimeMillis()
+        nextGraphPageUrl = result.nextPageUrl
+        publicPaginationExhausted = !result.isFacebookLive || result.nextPageUrl != null
+        val initialLimit = INITIAL_NEWS_PAGE_SIZE
+        val canFetchMoreFromFb =
+          result.items.size > initialLimit ||
+            result.nextPageUrl != null ||
+            (result.isFacebookLive &&
+              result.items.isNotEmpty() &&
+              result.sourceName != "Facebook Graph API")
+        newsStateFlow.value =
+          NewsUiState.Success(
+            items = result.items,
+            isLive = result.isLiveConnected,
+            isRefreshing = false,
+            sourceName = result.sourceName,
+            errorDetail = result.errorMessage,
+            diagnostics = result.diagnostics,
+            isFacebookLive = result.isFacebookLive,
+            visibleLimit = initialLimit,
+            hasMoreToLoad = canFetchMoreFromFb,
+            isLoadingMore = false,
+          )
+      }
+  }
+
+  fun loadOlderNews() {
+    val current = newsStateFlow.value as? NewsUiState.Success ?: return
+    if (current.isRefreshing || current.isLoadingMore) return
+
+    val nextLimit = current.visibleLimit + NEWS_PAGE_STEP
+    val bufferedRemaining = current.items.size > current.visibleLimit
+    val activeNextGraphUrl = nextGraphPageUrl
+    val canFetchRemote =
+      activeNextGraphUrl != null ||
+        (!publicPaginationExhausted &&
+          current.isFacebookLive &&
+          current.sourceName != "Facebook Graph API")
+
+    if (bufferedRemaining) {
+      val stillBuffered = current.items.size > nextLimit
       newsStateFlow.value =
-        NewsUiState.Success(
-          items = result.items,
-          isLive = result.isLiveConnected,
-          isRefreshing = false,
-          sourceName = result.sourceName,
-          errorDetail = result.errorMessage,
-          diagnostics = result.diagnostics,
+        current.copy(
+          visibleLimit = nextLimit,
+          hasMoreToLoad = stillBuffered || canFetchRemote,
         )
+      // Pre-fetch next remote batch quietly if we are nearing the end of our buffer
+      if (!stillBuffered && canFetchRemote) {
+        fetchOlderRemoteFacebookBatch(showLoadingSpinner = false)
+      }
+      return
     }
+
+    if (canFetchRemote) {
+      fetchOlderRemoteFacebookBatch(showLoadingSpinner = true)
+    } else {
+      newsStateFlow.value = current.copy(hasMoreToLoad = false, isLoadingMore = false)
+    }
+  }
+
+  private fun fetchOlderRemoteFacebookBatch(showLoadingSpinner: Boolean) {
+    loadOlderNewsJob?.cancel()
+    loadOlderNewsJob =
+      viewModelScope.launch {
+        val startState = newsStateFlow.value as? NewsUiState.Success ?: return@launch
+        if (showLoadingSpinner) {
+          newsStateFlow.value = startState.copy(isLoadingMore = true)
+        }
+
+        val rawSavedPageId = prefsRepository.customFacebookPageIdFlow.first().trim()
+        val activePageId =
+          rawSavedPageId
+            .takeIf {
+              it.isNotBlank() &&
+                !it.equals("kuikenmektep", ignoreCase = true) &&
+                it != "965467713317070"
+            }
+            ?: SchoolRepository.resolvedFacebookPageId()
+
+        val cursorUrl = nextGraphPageUrl
+        if (cursorUrl != null) {
+          val nextPage =
+            schoolRepository.fetchNextFacebookGraphPage(
+              nextUrl = cursorUrl,
+              pageId = activePageId,
+            )
+          val latestState = newsStateFlow.value as? NewsUiState.Success ?: return@launch
+          val merged = SchoolRepository.deduplicateFacebookItems(latestState.items + nextPage.items)
+          nextGraphPageUrl = nextPage.nextPageUrl
+          val targetLimit =
+            if (showLoadingSpinner) latestState.visibleLimit + NEWS_PAGE_STEP
+            else latestState.visibleLimit
+          val hasMore = merged.size > targetLimit || nextPage.nextPageUrl != null
+          newsStateFlow.value =
+            latestState.copy(
+              items = merged,
+              visibleLimit = targetLimit,
+              hasMoreToLoad = hasMore,
+              isLoadingMore = false,
+            )
+          return@launch
+        }
+
+        val diag = Collections.synchronizedList(mutableListOf<String>())
+        val desiredTotal = startState.items.size + NEWS_PAGE_STEP + 2
+        val olderWebItems =
+          runCatching {
+            FacebookWebViewExtractor.fetchPublicFacebookItems(
+              context = getApplication(),
+              pageId = activePageId,
+              repository = schoolRepository,
+              diagnostics = diag,
+              targetMinPosts = desiredTotal,
+              maxScrollSteps = 12,
+            )
+          }.getOrDefault(emptyList())
+
+        val latestState = newsStateFlow.value as? NewsUiState.Success ?: return@launch
+        val merged = SchoolRepository.deduplicateFacebookItems(latestState.items + olderWebItems)
+        if (merged.size <= latestState.items.size) {
+          publicPaginationExhausted = true
+        }
+        val targetLimit =
+          if (showLoadingSpinner) latestState.visibleLimit + NEWS_PAGE_STEP
+          else latestState.visibleLimit
+        val hasMore = merged.size > targetLimit || !publicPaginationExhausted
+        newsStateFlow.value =
+          latestState.copy(
+            items = merged,
+            visibleLimit = targetLimit,
+            hasMoreToLoad = hasMore,
+            isLoadingMore = false,
+          )
+      }
   }
 
   fun openNewsFeed() {
     activeDestinationFlow.value = AppDestination.NEWS
     val current = newsStateFlow.value
-    if (current !is NewsUiState.Success || (!current.isLive && !current.isRefreshing)) {
+    val isStale = System.currentTimeMillis() - lastNewsSyncTimestampMs > 60_000L
+    if (
+      current !is NewsUiState.Success ||
+        (!current.isFacebookLive && !current.isRefreshing) ||
+        (isStale && !current.isRefreshing)
+    ) {
       refreshNews()
     }
   }
@@ -574,6 +731,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun selectDestination(destination: AppDestination) {
+    if (destination == AppDestination.SCHOOL_LIFE) {
+      selectedCategoryFlow.value = SchoolLifeCategory.ALL
+      queryFlow.value = ""
+      openedCategoryFromHomeFlow.value = false
+    }
     activeDestinationFlow.value = destination
   }
 
@@ -625,6 +787,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun selectSchoolLifeCategory(category: SchoolLifeCategory) {
     selectedCategoryFlow.value = category
+    if (category == SchoolLifeCategory.ALL) {
+      openedCategoryFromHomeFlow.value = false
+    }
   }
 
   fun updateSchoolLifeQuery(query: String) {
@@ -634,7 +799,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun openSchoolLifeCategory(category: SchoolLifeCategory) {
     selectedCategoryFlow.value = category
     queryFlow.value = ""
+    openedCategoryFromHomeFlow.value = category != SchoolLifeCategory.ALL
     activeDestinationFlow.value = AppDestination.SCHOOL_LIFE
+  }
+
+  fun exitFocusedSchoolLife() {
+    if (openedCategoryFromHomeFlow.value) {
+      openedCategoryFromHomeFlow.value = false
+      selectedCategoryFlow.value = SchoolLifeCategory.ALL
+      queryFlow.value = ""
+      activeDestinationFlow.value = AppDestination.HOME
+    } else {
+      selectedCategoryFlow.value = SchoolLifeCategory.ALL
+      queryFlow.value = ""
+    }
   }
 
   fun openPortalUrl(url: String) {
@@ -993,4 +1171,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isAdmin: Boolean,
     val allUsers: List<LocalRegistrationRecord>,
   )
+
+  companion object {
+    private const val INITIAL_NEWS_PAGE_SIZE = 6
+    private const val NEWS_PAGE_STEP = 6
+  }
 }

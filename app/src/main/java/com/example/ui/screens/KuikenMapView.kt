@@ -511,6 +511,7 @@ private fun NativeComposeTileMapView(
   }
 
   Box(modifier = modifier) {
+    val reusableHighwayPath = remember { Path() }
     Canvas(
       modifier =
         Modifier.fillMaxSize()
@@ -602,6 +603,7 @@ private fun NativeComposeTileMapView(
         buildingColor = buildingColor,
         roadOutlineColor = roadOutlineColor,
         roadPrimaryColor = roadPrimaryColor,
+        reusablePath = reusableHighwayPath,
       )
 
       val halfTilesX = size.width / (2f * tilePx)
@@ -751,6 +753,7 @@ private fun DrawScope.drawBeyneuVectorBackdrop(
   buildingColor: Color,
   roadOutlineColor: Color,
   roadPrimaryColor: Color,
+  reusablePath: Path,
 ) {
   val scale = (1 shl (zoom - 15).coerceIn(-3, 3)).toFloat()
   val unit = 56f * scale.coerceIn(0.25f, 4f)
@@ -774,32 +777,30 @@ private fun DrawScope.drawBeyneuVectorBackdrop(
   val h2Y = schoolPt.y - unit * 1.15f
   val v1X = schoolPt.x - unit * 1.45f
   val v2X = schoolPt.x + unit * 1.45f
-  val hwPath =
-    Path().apply {
-      moveTo(schoolPt.x - unit * 7f, schoolPt.y + unit * 2.9f)
-      lineTo(schoolPt.x + unit * 7f, schoolPt.y - unit * 3.1f)
-    }
+  reusablePath.rewind()
+  reusablePath.moveTo(schoolPt.x - unit * 7f, schoolPt.y + unit * 2.9f)
+  reusablePath.lineTo(schoolPt.x + unit * 7f, schoolPt.y - unit * 3.1f)
 
   drawPath(
-    path = hwPath,
+    path = reusablePath,
     color = roadOutlineColor,
     style = Stroke(width = 16f, cap = StrokeCap.Round),
   )
   drawPath(
-    path = hwPath,
+    path = reusablePath,
     color = roadPrimaryColor,
     style = Stroke(width = 12f, cap = StrokeCap.Round),
   )
 
-  listOf(
-    Offset(schoolPt.x - unit * 6f, h1Y) to Offset(schoolPt.x + unit * 6f, h1Y),
-    Offset(schoolPt.x - unit * 6f, h2Y) to Offset(schoolPt.x + unit * 6f, h2Y),
-    Offset(v1X, schoolPt.y - unit * 5f) to Offset(v1X, schoolPt.y + unit * 5f),
-    Offset(v2X, schoolPt.y - unit * 5f) to Offset(v2X, schoolPt.y + unit * 5f),
-  ).forEach { (start, end) ->
+  fun drawStreetSegment(start: Offset, end: Offset) {
     drawLine(color = roadOutlineColor, start = start, end = end, strokeWidth = 10f, cap = StrokeCap.Round)
     drawLine(color = roadPrimaryColor, start = start, end = end, strokeWidth = 7f, cap = StrokeCap.Round)
   }
+
+  drawStreetSegment(Offset(schoolPt.x - unit * 6f, h1Y), Offset(schoolPt.x + unit * 6f, h1Y))
+  drawStreetSegment(Offset(schoolPt.x - unit * 6f, h2Y), Offset(schoolPt.x + unit * 6f, h2Y))
+  drawStreetSegment(Offset(v1X, schoolPt.y - unit * 5f), Offset(v1X, schoolPt.y + unit * 5f))
+  drawStreetSegment(Offset(v2X, schoolPt.y - unit * 5f), Offset(v2X, schoolPt.y + unit * 5f))
 }
 
 @Composable

@@ -296,6 +296,23 @@ data class AppStrings(
   val clubsHideSolutionBtn: String get() = extended.clubsHideSolutionBtn
   val clubsCoachLabel: String get() = extended.clubsCoachLabel
   val clubsGradesLabel: String get() = extended.clubsGradesLabel
+  val entVariantsCountBadge: (Int, Int) -> String get() = extended.entVariantsCountBadge
+  val entVariantTitle: (Int) -> String get() = extended.entVariantTitle
+  val entQuestionsCountShort: (Int) -> String get() = extended.entQuestionsCountShort
+  val entGeneralSectionBadge: String get() = extended.entGeneralSectionBadge
+  val entUniqueQuestionsNote: String get() = extended.entUniqueQuestionsNote
+  val entNextVariantBtn: (Int) -> String get() = extended.entNextVariantBtn
+  val entBackBtn: String get() = extended.entBackBtn
+  val entLoadingBankMsg: String get() = extended.entLoadingBankMsg
+  val olympiadResourcesCount: (Int) -> String get() = extended.olympiadResourcesCount
+  val olympiadOpenPdfBtn: String get() = extended.olympiadOpenPdfBtn
+  val olympiadPdfCachedBadge: String get() = extended.olympiadPdfCachedBadge
+  val olympiadPdfDownloadingMsg: String get() = extended.olympiadPdfDownloadingMsg
+  val olympiadPdfErrorMsg: String get() = extended.olympiadPdfErrorMsg
+  val olympiadPdfPagesCount: (Int) -> String get() = extended.olympiadPdfPagesCount
+  val olympiadPdfPageLabel: (Int, Int) -> String get() = extended.olympiadPdfPageLabel
+  val loadOlderNewsBtn: String get() = extended.loadOlderNewsBtn
+  val loadingOlderNews: String get() = extended.loadingOlderNews
 }
 
 data class AppExtendedStrings(
@@ -388,6 +405,23 @@ data class AppExtendedStrings(
   val clubsHideSolutionBtn: String,
   val clubsCoachLabel: String,
   val clubsGradesLabel: String,
+  val entVariantsCountBadge: (Int, Int) -> String,
+  val entVariantTitle: (Int) -> String,
+  val entQuestionsCountShort: (Int) -> String,
+  val entGeneralSectionBadge: String,
+  val entUniqueQuestionsNote: String,
+  val entNextVariantBtn: (Int) -> String,
+  val entBackBtn: String,
+  val entLoadingBankMsg: String,
+  val olympiadResourcesCount: (Int) -> String,
+  val olympiadOpenPdfBtn: String,
+  val olympiadPdfCachedBadge: String,
+  val olympiadPdfDownloadingMsg: String,
+  val olympiadPdfErrorMsg: String,
+  val olympiadPdfPagesCount: (Int) -> String,
+  val olympiadPdfPageLabel: (Int, Int) -> String,
+  val loadOlderNewsBtn: String,
+  val loadingOlderNews: String,
 )
 
 fun stringsFor(language: AppLanguage): AppStrings =
@@ -421,8 +455,8 @@ fun stringsFor(language: AppLanguage): AppStrings =
         libraryShort = "Кітапхана",
         safetyShort = "Қауіпсіздік",
         newsTitle = "Мектеп жаңалықтары",
-        liveBadge = "Facebook + Мектеп",
-        offlineBadge = "Мектеп жаңалықтары",
+        liveBadge = "Facebook",
+        offlineBadge = "Facebook",
         refresh = "Жаңарту",
         loadingNews = "Жаңалықтар жүктелуде...",
         readOnSite = "Толық оқу",
@@ -614,7 +648,7 @@ fun stringsFor(language: AppLanguage): AppStrings =
             newsFeedPostsCount = { count -> "$count жарияланым" },
             newsFeedReadMore = "Толық мәтін",
             newsFeedShowLess = "Қысқарту",
-            newsFeedOfflineNotice = "Facebook парақшасына тікелей қосылу сәтсіз болды. Мектептің сақталған хабарландырулары көрсетілді.",
+            newsFeedOfflineNotice = "Facebook парақшасынан жаңалықтар жүктелмеді. Интернетті тексеріңіз немесе «Жаңарту» батырмасын басыңыз.",
             newsFeedEmptyMsg = "Таңдалған сүзгі бойынша жарияланым табылмады.",
             newsFeedClearFilterBtn = "Сүзгіні тазалау",
             schoolNewsShort = "Мектеп жаңалықтары",
@@ -687,6 +721,23 @@ fun stringsFor(language: AppLanguage): AppStrings =
             clubsHideSolutionBtn = "Шешімін жасыру",
             clubsCoachLabel = "Жетекші",
             clubsGradesLabel = "Сыныптар",
+            entVariantsCountBadge = { vars, qs -> "$vars нұсқа • $qs сұрақ" },
+            entVariantTitle = { num -> "$num-нұсқа" },
+            entQuestionsCountShort = { qs -> "$qs сұрақ" },
+            entGeneralSectionBadge = "Қорытынды бөлім",
+            entUniqueQuestionsNote = "Барлық 30 нұсқадағы сұрақтар қайталанбайды",
+            entNextVariantBtn = { nextNum -> "Келесі ($nextNum-нұсқа)" },
+            entBackBtn = "Артқа",
+            entLoadingBankMsg = "ҰБТ тест базасы жүктелуде...",
+            olympiadResourcesCount = { count -> "$count PDF кітап / жинақ" },
+            olympiadOpenPdfBtn = "PDF ашу",
+            olympiadPdfCachedBadge = "Жүктелген",
+            olympiadPdfDownloadingMsg = "PDF файл жүктелуде...",
+            olympiadPdfErrorMsg = "PDF файлын жүктеу мүмкін болмады. Интернетті тексеріңіз.",
+            olympiadPdfPagesCount = { count -> "$count бет" },
+            olympiadPdfPageLabel = { page, total -> "$page / $total бет" },
+            loadOlderNewsBtn = "Бұрынғыларын көру",
+            loadingOlderNews = "Бұрынғы жазбалар жүктелуде...",
           ),
       )
     AppLanguage.RU ->
@@ -718,8 +769,8 @@ fun stringsFor(language: AppLanguage): AppStrings =
         libraryShort = "Библиотека",
         safetyShort = "Безопасность",
         newsTitle = "Новости школы",
-        liveBadge = "Facebook + Школа",
-        offlineBadge = "Новости школы",
+        liveBadge = "Facebook",
+        offlineBadge = "Facebook",
         refresh = "Обновить",
         loadingNews = "Загружаем новости...",
         readOnSite = "Читать полностью",
@@ -911,7 +962,7 @@ fun stringsFor(language: AppLanguage): AppStrings =
             newsFeedPostsCount = { count -> "Публикаций: $count" },
             newsFeedReadMore = "Читать полностью",
             newsFeedShowLess = "Свернуть",
-            newsFeedOfflineNotice = "Не удалось загрузить свежие посты из Facebook. Показаны сохранённые записи школы.",
+            newsFeedOfflineNotice = "Не удалось загрузить новости со страницы Facebook. Проверьте интернет или нажмите «Обновить».",
             newsFeedEmptyMsg = "По выбранному фильтру публикаций не найдено.",
             newsFeedClearFilterBtn = "Сбросить фильтр",
             schoolNewsShort = "Новости школы",
@@ -984,6 +1035,23 @@ fun stringsFor(language: AppLanguage): AppStrings =
             clubsHideSolutionBtn = "Скрыть решение",
             clubsCoachLabel = "Руководитель",
             clubsGradesLabel = "Классы",
+            entVariantsCountBadge = { vars, qs -> "$vars вар. • $qs вопр." },
+            entVariantTitle = { num -> "Вариант $num" },
+            entQuestionsCountShort = { qs -> "$qs вопр." },
+            entGeneralSectionBadge = "Итоговый раздел",
+            entUniqueQuestionsNote = "Вопросы во всех 30 вариантах не повторяются",
+            entNextVariantBtn = { nextNum -> "Далее (Вариант $nextNum)" },
+            entBackBtn = "Назад",
+            entLoadingBankMsg = "Загрузка базы тестов ЕНТ...",
+            olympiadResourcesCount = { count -> "$count PDF книг / сборников" },
+            olympiadOpenPdfBtn = "Открыть PDF",
+            olympiadPdfCachedBadge = "Сохранено",
+            olympiadPdfDownloadingMsg = "Загрузка PDF файла...",
+            olympiadPdfErrorMsg = "Не удалось загрузить PDF. Проверьте подключение к интернету.",
+            olympiadPdfPagesCount = { count -> "$count стр." },
+            olympiadPdfPageLabel = { page, total -> "Стр. $page / $total" },
+            loadOlderNewsBtn = "Показать более ранние",
+            loadingOlderNews = "Загружаем более ранние посты...",
           ),
       )
   }

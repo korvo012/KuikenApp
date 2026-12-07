@@ -27,13 +27,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Quiz
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Room
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
@@ -41,10 +35,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,8 +48,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -68,9 +58,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.ClubsDataRepository
 import com.example.model.AppLanguage
 import com.example.model.ClubsModuleType
-import com.example.model.OlympiadTrack
 import com.example.model.PisaOjsbTask
-import com.example.model.PrepQuizQuestion
 import com.example.ui.AppStrings
 
 private data class ClubsModuleCardSpec(
@@ -88,36 +76,38 @@ internal fun ClubsFourModulesGrid(
   modifier: Modifier = Modifier,
 ) {
   val modules =
-    listOf(
-      ClubsModuleCardSpec(
-        type = ClubsModuleType.ENT_TESTS,
-        title = strings.clubsEntTestsTitle,
-        subtitle = strings.clubsEntTestsSubtitle,
-        icon = Icons.Filled.Quiz,
-        testTag = "clubs_item_ent",
-      ),
-      ClubsModuleCardSpec(
-        type = ClubsModuleType.OLYMPIAD,
-        title = strings.clubsOlympiadTitle,
-        subtitle = strings.clubsOlympiadSubtitle,
-        icon = Icons.Filled.EmojiEvents,
-        testTag = "clubs_item_olympiad",
-      ),
-      ClubsModuleCardSpec(
-        type = ClubsModuleType.CLUBS_SCHEDULE,
-        title = strings.clubsScheduleTitle,
-        subtitle = strings.clubsScheduleSubtitle,
-        icon = Icons.Filled.CalendarMonth,
-        testTag = "clubs_item_schedule",
-      ),
-      ClubsModuleCardSpec(
-        type = ClubsModuleType.OJSB_PISA,
-        title = strings.clubsOjsbPisaTitle,
-        subtitle = strings.clubsOjsbPisaSubtitle,
-        icon = Icons.Filled.Assessment,
-        testTag = "clubs_item_pisa",
-      ),
-    )
+    remember(strings) {
+      listOf(
+        ClubsModuleCardSpec(
+          type = ClubsModuleType.ENT_TESTS,
+          title = strings.clubsEntTestsTitle,
+          subtitle = strings.clubsEntTestsSubtitle,
+          icon = Icons.Filled.Quiz,
+          testTag = "clubs_item_ent",
+        ),
+        ClubsModuleCardSpec(
+          type = ClubsModuleType.OLYMPIAD,
+          title = strings.clubsOlympiadTitle,
+          subtitle = strings.clubsOlympiadSubtitle,
+          icon = Icons.Filled.EmojiEvents,
+          testTag = "clubs_item_olympiad",
+        ),
+        ClubsModuleCardSpec(
+          type = ClubsModuleType.CLUBS_SCHEDULE,
+          title = strings.clubsScheduleTitle,
+          subtitle = strings.clubsScheduleSubtitle,
+          icon = Icons.Filled.CalendarMonth,
+          testTag = "clubs_item_schedule",
+        ),
+        ClubsModuleCardSpec(
+          type = ClubsModuleType.OJSB_PISA,
+          title = strings.clubsOjsbPisaTitle,
+          subtitle = strings.clubsOjsbPisaSubtitle,
+          icon = Icons.Filled.Assessment,
+          testTag = "clubs_item_pisa",
+        ),
+      )
+    }
 
   Column(
     modifier = modifier.fillMaxWidth().padding(top = 4.dp).testTag("clubs_modules_grid"),
@@ -259,347 +249,13 @@ internal fun ClubsModuleDialog(
         Box(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
           when (moduleType) {
             ClubsModuleType.ENT_TESTS ->
-              EntPrepTestsContent(language = language, strings = strings)
+              EntPrepSectionsContent(language = language, strings = strings)
             ClubsModuleType.OLYMPIAD ->
-              OlympiadPrepContent(language = language, strings = strings)
+              OlympiadPdfBooksContent(language = language, strings = strings)
             ClubsModuleType.CLUBS_SCHEDULE ->
               ClubsScheduleContent(language = language, strings = strings)
             ClubsModuleType.OJSB_PISA ->
               OjsbPisaPrepContent(language = language, strings = strings)
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun EntPrepTestsContent(
-  language: AppLanguage,
-  strings: AppStrings,
-) {
-  var selectedSubjectId by rememberSaveable {
-    mutableStateOf(ClubsDataRepository.entSubjects.first().id)
-  }
-  val selectedAnswers = remember { mutableStateMapOf<String, Int>() }
-
-  val questions =
-    remember(selectedSubjectId) {
-      ClubsDataRepository.entQuestions.filter { it.subjectId == selectedSubjectId }
-    }
-  val correctCount =
-    questions.count { q -> selectedAnswers[q.id] == q.correctIndex }
-
-  LazyColumn(
-    contentPadding = PaddingValues(16.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    item {
-      LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(ClubsDataRepository.entSubjects, key = { it.id }) { subject ->
-          FilterChip(
-            selected = subject.id == selectedSubjectId,
-            onClick = { selectedSubjectId = subject.id },
-            label = { Text(subject.title.get(language)) },
-            modifier =
-              Modifier.minimumInteractiveComponentSize().testTag("ent_subject_${subject.id}"),
-          )
-        }
-      }
-    }
-
-    item {
-      Surface(
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = strings.clubsScoreLabel(correctCount, questions.size),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-          )
-          TextButton(
-            onClick = { questions.forEach { selectedAnswers.remove(it.id) } },
-            modifier = Modifier.minimumInteractiveComponentSize(),
-          ) {
-            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(text = strings.clubsResetQuizBtn)
-          }
-        }
-      }
-    }
-
-    items(questions, key = { it.id }) { q ->
-      EntQuestionCard(
-        question = q,
-        selectedOption = selectedAnswers[q.id],
-        language = language,
-        onSelectOption = { idx ->
-          if (!selectedAnswers.containsKey(q.id)) {
-            selectedAnswers[q.id] = idx
-          }
-        },
-      )
-    }
-  }
-}
-
-@Composable
-private fun EntQuestionCard(
-  question: PrepQuizQuestion,
-  selectedOption: Int?,
-  language: AppLanguage,
-  onSelectOption: (Int) -> Unit,
-) {
-  ElevatedCard(
-    shape = MaterialTheme.shapes.large,
-    elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Column(
-      modifier = Modifier.fillMaxWidth().padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Text(
-        text = question.question.get(language),
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface,
-      )
-
-      question.options.forEachIndexed { idx, opt ->
-        val answered = selectedOption != null
-        val isSelected = selectedOption == idx
-        val isCorrect = idx == question.correctIndex
-
-        val containerColor: Color =
-          when {
-            !answered -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-            isCorrect -> MaterialTheme.colorScheme.primaryContainer
-            isSelected -> MaterialTheme.colorScheme.errorContainer
-            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-          }
-        val contentColor: Color =
-          when {
-            !answered -> MaterialTheme.colorScheme.onSurface
-            isCorrect -> MaterialTheme.colorScheme.onPrimaryContainer
-            isSelected -> MaterialTheme.colorScheme.onErrorContainer
-            else -> MaterialTheme.colorScheme.onSurfaceVariant
-          }
-
-        Surface(
-          onClick = { onSelectOption(idx) },
-          color = containerColor,
-          shape = MaterialTheme.shapes.medium,
-          modifier =
-            Modifier.fillMaxWidth()
-              .minimumInteractiveComponentSize()
-              .testTag("ent_option_${question.id}_$idx"),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text(
-              text = "${'A' + idx}) ${opt.get(language)}",
-              style = MaterialTheme.typography.bodyMedium,
-              color = contentColor,
-              modifier = Modifier.weight(1f),
-            )
-            if (answered && isCorrect) {
-              Icon(
-                imageVector = Icons.Filled.CheckCircle,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
-              )
-            }
-          }
-        }
-      }
-
-      AnimatedVisibility(visible = selectedOption != null) {
-        Surface(
-          color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-          shape = MaterialTheme.shapes.small,
-          modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-        ) {
-          Text(
-            text = question.explanation.get(language),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-            modifier = Modifier.padding(10.dp),
-          )
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun OlympiadPrepContent(
-  language: AppLanguage,
-  strings: AppStrings,
-) {
-  LazyColumn(
-    contentPadding = PaddingValues(16.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    items(ClubsDataRepository.olympiadTracks, key = { it.id }) { track ->
-      OlympiadTrackCard(track = track, language = language, strings = strings)
-    }
-  }
-}
-
-@Composable
-private fun OlympiadTrackCard(
-  track: OlympiadTrack,
-  language: AppLanguage,
-  strings: AppStrings,
-) {
-  var showSolution by rememberSaveable(track.id) { mutableStateOf(false) }
-
-  ElevatedCard(
-    shape = MaterialTheme.shapes.large,
-    elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp),
-    modifier = Modifier.fillMaxWidth().testTag("olympiad_card_${track.id}"),
-  ) {
-    Column(
-      modifier = Modifier.fillMaxWidth().padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = track.subject.get(language),
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.SemiBold,
-          modifier = Modifier.weight(1f),
-        )
-        Surface(
-          color = MaterialTheme.colorScheme.tertiaryContainer,
-          shape = RoundedCornerShape(8.dp),
-        ) {
-          Text(
-            text = "${track.gradeRange} ${strings.gradeShortSuffix}",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onTertiaryContainer,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-          )
-        }
-      }
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.Person,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(16.dp),
-          )
-          Text(
-            text = "${strings.clubsCoachLabel}: ${track.coach}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.Room,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(16.dp),
-          )
-          Text(
-            text = "${strings.roomLabel} ${track.room}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-      }
-
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        Icon(
-          imageVector = Icons.Filled.Schedule,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.secondary,
-          modifier = Modifier.size(16.dp),
-        )
-        Text(
-          text = track.scheduleSlot.get(language),
-          style = MaterialTheme.typography.labelMedium,
-          color = MaterialTheme.colorScheme.secondary,
-        )
-      }
-
-      Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Column(
-          modifier = Modifier.fillMaxWidth().padding(12.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Text(
-            text = track.sampleTask.get(language),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-          OutlinedButton(
-            onClick = { showSolution = !showSolution },
-            modifier = Modifier.minimumInteractiveComponentSize(),
-          ) {
-            Icon(
-              imageVector =
-                if (showSolution) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-              contentDescription = null,
-              modifier = Modifier.size(16.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-              text =
-                if (showSolution) strings.clubsHideSolutionBtn else strings.clubsShowSolutionBtn
-            )
-          }
-          AnimatedVisibility(visible = showSolution) {
-            Surface(
-              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-              shape = MaterialTheme.shapes.small,
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Text(
-                text = track.solutionHint.get(language),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.padding(10.dp),
-              )
-            }
           }
         }
       }
@@ -645,7 +301,7 @@ private fun ClubsScheduleContent(
       }
     }
 
-    items(entries, key = { it.id }) { entry ->
+    items(entries, key = { it.id }, contentType = { "club_entry" }) { entry ->
       val dayName =
         strings.weekdayFullNames.getOrElse(entry.dayIndex) {
           dayLabels.getOrElse(entry.dayIndex) { "" }
@@ -759,7 +415,7 @@ private fun OjsbPisaPrepContent(
       }
     }
 
-    items(filteredTasks, key = { it.id }) { task ->
+    items(filteredTasks, key = { it.id }, contentType = { "pisa_task" }) { task ->
       PisaOjsbTaskCard(
         task = task,
         selectedOption = selectedAnswers[task.id],

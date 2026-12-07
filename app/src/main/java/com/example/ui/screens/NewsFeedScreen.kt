@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,16 +37,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircleFilled
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
@@ -105,9 +107,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImagePainter
-import coil.compose.SubcomposeAsyncImage
-import coil.compose.SubcomposeAsyncImageContent
+import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
+import coil.size.Size
 import com.example.R
 import com.example.data.GoogleAuthHelper
 import com.example.data.NewsSocialRepository
@@ -151,6 +155,7 @@ fun NewsFeedScreen(
   onUpdateComment: (String, String, () -> Unit) -> Unit = { _, _, _ -> },
   onDeleteComment: (String) -> Unit = {},
   onDismissSocialError: () -> Unit = {},
+  onLoadOlderNews: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -228,6 +233,16 @@ fun NewsFeedScreen(
       }
     }
 
+  val displayedPosts =
+    remember(filteredPosts, searchQuery, newsState) {
+      if (searchQuery.isNotBlank()) {
+        filteredPosts
+      } else {
+        val limit = (newsState as? NewsUiState.Success)?.visibleLimit ?: Int.MAX_VALUE
+        filteredPosts.take(limit.coerceAtLeast(1))
+      }
+    }
+
   val isRefreshing = (newsState as? NewsUiState.Success)?.isRefreshing == true
 
   Box(
@@ -243,7 +258,7 @@ fun NewsFeedScreen(
         FacebookPageFeedBanner(
           schoolName = uiState.schoolFacts.shortName.get(lang),
           strings = strings,
-          postCount = filteredPosts.size,
+          postCount = displayedPosts.size,
           isRefreshing = isRefreshing || newsState is NewsUiState.Loading,
           onBack = onBack,
           onRefresh = onRefreshNews,
@@ -255,6 +270,92 @@ fun NewsFeedScreen(
           LinearProgressIndicator(
             modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
           )
+        }
+      }
+
+      val showFbFallbackNotice =
+        !isRefreshing && newsState is NewsUiState.Success && !newsState.isFacebookLive
+      if (showFbFallbackNotice) {
+        item(key = "fb_fallback_notice") {
+          Card(
+            colors =
+              CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+              ),
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier.fillMaxWidth().testTag("news_feed_fb_fallback_banner"),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Public,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(20.dp),
+                )
+                Text(
+                  text = strings.newsFeedOfflineNotice,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                  modifier = Modifier.weight(1f),
+                )
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                OutlinedButton(
+                  onClick = {
+                    IntentHelpers.openUrlExternal(
+                      context = context,
+                      url = SchoolRepository.defaultFacebookUrl(uiState.facebookPageId),
+                      errorMsg = strings.noAppError,
+                    )
+                  },
+                  modifier =
+                    Modifier.weight(1f)
+                      .minimumInteractiveComponentSize()
+                      .testTag("news_feed_open_fb_btn"),
+                ) {
+                  Icon(
+                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(
+                    text = strings.openFacebookPageBtn,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+                FilledTonalButton(
+                  onClick = onRefreshNews,
+                  modifier =
+                    Modifier.minimumInteractiveComponentSize().testTag("news_feed_retry_fb_btn"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(
+                    text = strings.refresh,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                  )
+                }
+              }
+            }
+          }
         }
       }
 
@@ -434,7 +535,11 @@ fun NewsFeedScreen(
           }
         }
         else -> {
-          items(filteredPosts, key = { it.id }) { post ->
+          items(
+            items = displayedPosts,
+            key = { it.id },
+            contentType = { "news_post" },
+          ) { post ->
             val newsKey = remember(post.id, post.articleUrl) { NewsSocialRepository.newsKeyFor(post) }
             val summary = socialMap[newsKey] ?: NewsSocialSummary()
             NewsFeedPostCard(
@@ -468,6 +573,51 @@ fun NewsFeedScreen(
               },
               onDelete = { onDeleteNews(post.id) },
             )
+          }
+          val successNewsState = newsState as? NewsUiState.Success
+          if (
+            successNewsState != null &&
+              searchQuery.isBlank() &&
+              displayedPosts.isNotEmpty() &&
+              (successNewsState.hasMoreToLoad ||
+                successNewsState.isLoadingMore ||
+                filteredPosts.size > displayedPosts.size)
+          ) {
+            item(key = "feed_load_older_footer") {
+              val isLoadingMore = successNewsState.isLoadingMore
+              FilledTonalButton(
+                onClick = { if (!isLoadingMore) onLoadOlderNews() },
+                enabled = !isLoadingMore,
+                shape = MaterialTheme.shapes.large,
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("news_feed_load_older_btn"),
+              ) {
+                if (isLoadingMore) {
+                  CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                  )
+                  Spacer(modifier = Modifier.width(8.dp))
+                  Text(
+                    text = strings.loadingOlderNews,
+                    style = MaterialTheme.typography.labelLarge,
+                  )
+                } else {
+                  Icon(
+                    imageVector = Icons.Filled.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(
+                    text = strings.loadOlderNewsBtn,
+                    style = MaterialTheme.typography.labelLarge,
+                  )
+                }
+              }
+            }
           }
         }
       }
@@ -705,7 +855,6 @@ private fun NewsFeedPostCard(
     elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
     modifier =
       Modifier.fillMaxWidth()
-        .animateContentSize()
         .clip(MaterialTheme.shapes.large)
         .clickable(onClick = onOpenPost)
         .testTag("news_feed_post_${item.id}"),
@@ -1548,21 +1697,31 @@ private fun NewsPostPhoto(
   }
 
   val request =
-    remember(activeUrl, context) {
+    remember(activeUrl, context, darkBackdrop) {
       ImageRequest.Builder(context)
         .data(activeUrl)
-        .crossfade(true)
-        .allowHardware(false)
+        .apply {
+          if (!darkBackdrop) {
+            size(Size(960, 640))
+            precision(Precision.INEXACT)
+            scale(Scale.FILL)
+          }
+        }
+        .crossfade(120)
         .build()
     }
 
-  SubcomposeAsyncImage(
-    model = request,
-    contentDescription = contentDescription,
-    contentScale = contentScale,
-    modifier = modifier,
-  ) {
-    val state = painter.state
+  val painter = rememberAsyncImagePainter(model = request)
+  val state = painter.state
+
+  Box(modifier = modifier, contentAlignment = Alignment.Center) {
+    Image(
+      painter = painter,
+      contentDescription = contentDescription,
+      contentScale = contentScale,
+      modifier = Modifier.fillMaxSize(),
+    )
+
     when (state) {
       is AsyncImagePainter.State.Loading,
       is AsyncImagePainter.State.Empty -> {
@@ -1618,8 +1777,6 @@ private fun NewsPostPhoto(
               color = if (darkBackdrop) Color.White else MaterialTheme.colorScheme.primary,
             )
           }
-        } else {
-          SubcomposeAsyncImageContent()
         }
       }
     }

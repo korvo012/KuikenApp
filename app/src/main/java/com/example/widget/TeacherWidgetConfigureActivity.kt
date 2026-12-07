@@ -84,7 +84,7 @@ class TeacherWidgetConfigureActivity : ComponentActivity() {
 
     setContent {
       val language by prefsRepo.languageFlow.collectAsState(initial = AppLanguage.KK)
-      val themePref by prefsRepo.themePreferenceFlow.collectAsState(initial = ThemePreference.SYSTEM)
+      val themePref by prefsRepo.themePreferenceFlow.collectAsState(initial = ThemePreference.LIGHT)
       val customFirst by prefsRepo.customFirstShiftFlow.collectAsState(initial = null)
       val customSecond by prefsRepo.customSecondShiftFlow.collectAsState(initial = null)
       val customTeachers by prefsRepo.customTeachersFlow.collectAsState(initial = null)

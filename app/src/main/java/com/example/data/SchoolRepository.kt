@@ -27,6 +27,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.FormBody
@@ -42,6 +43,8 @@ data class NewsFetchResult(
   val errorMessage: String? = null,
   val sourceName: String? = null,
   val diagnostics: List<String> = emptyList(),
+  val isFacebookLive: Boolean = false,
+  val nextPageUrl: String? = null,
 )
 
 data class FacebookPublishResult(
@@ -307,7 +310,10 @@ class SchoolRepository(
       return parseIsoTimestampMillis(s).takeIf { it > 0L } ?: parseDateLabelToMillis(s)
     }
 
-    fun parseDateLabelToMillis(raw: String?): Long {
+    fun parseDateLabelToMillis(
+      raw: String?,
+      nowMillis: Long = System.currentTimeMillis(),
+    ): Long {
       val s = raw?.trim().orEmpty()
       if (s.isBlank()) return 0L
 
@@ -343,33 +349,124 @@ class SchoolRepository(
       }
 
       val lower = s.lowercase()
-      val kzMonths =
+      val currentYear =
+        Calendar.getInstance(TimeZone.getTimeZone("GMT+05:00")).run {
+          timeInMillis = nowMillis
+          get(Calendar.YEAR)
+        }
+
+      // Relative Facebook timestamps: "just now", "қазір", "15 мин", "2 сағ", "5 ч", "3h", "Кеше 14:30", "Yesterday at 09:00", "2d"
+      if (
+        lower.contains("just now") ||
+          lower.contains("қазір") ||
+          lower.contains("жаңа ғана") ||
+          lower.contains("только что") ||
+          lower == "now"
+      ) {
+        return nowMillis
+      }
+      val clockMatch = Regex("(\\d{1,2}):(\\d{2})").find(lower)
+      if (lower.contains("бүгін") || lower.contains("сегодня") || lower.contains("today")) {
+        return if (clockMatch != null) {
+          Calendar.getInstance(TimeZone.getTimeZone("GMT+05:00")).run {
+            timeInMillis = nowMillis
+            set(Calendar.HOUR_OF_DAY, (clockMatch.groupValues[1].toIntOrNull() ?: 12).coerceIn(0, 23))
+            set(Calendar.MINUTE, (clockMatch.groupValues[2].toIntOrNull() ?: 0).coerceIn(0, 59))
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            timeInMillis
+          }
+        } else {
+          nowMillis
+        }
+      }
+      if (lower.contains("кеше") || lower.contains("вчера") || lower.contains("yesterday")) {
+        return Calendar.getInstance(TimeZone.getTimeZone("GMT+05:00")).run {
+          timeInMillis = nowMillis
+          add(Calendar.DAY_OF_YEAR, -1)
+          if (clockMatch != null) {
+            set(Calendar.HOUR_OF_DAY, (clockMatch.groupValues[1].toIntOrNull() ?: 12).coerceIn(0, 23))
+            set(Calendar.MINUTE, (clockMatch.groupValues[2].toIntOrNull() ?: 0).coerceIn(0, 59))
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+          }
+          timeInMillis
+        }
+      }
+      Regex("(?:^|\\s)(\\d{1,3})\\s*(?:мин\\.?|min(?:utes?)?|m)(?:\\b|\\s|$|\\.)")
+        .find(lower)
+        ?.groupValues
+        ?.getOrNull(1)
+        ?.toLongOrNull()
+        ?.let { mins -> return nowMillis - mins * 60_000L }
+      Regex("(?:^|\\s)(\\d{1,3})\\s*(?:сағ\\.?|час(?:а|ов)?|ч\\.?|hrs?|hours?|h)(?:\\b|\\s|$|\\.)")
+        .find(lower)
+        ?.groupValues
+        ?.getOrNull(1)
+        ?.toLongOrNull()
+        ?.let { hours -> return nowMillis - hours * 3_600_000L }
+      Regex("(?:^|\\s)(\\d{1,3})\\s*(?:күн|дн\\.?|день|дня|дней|д\\.?|days?|d)(?:\\b|\\s|$|\\.)")
+        .find(lower)
+        ?.groupValues
+        ?.getOrNull(1)
+        ?.toLongOrNull()
+        ?.let { days -> return nowMillis - days * 86_400_000L }
+      Regex("(?:^|\\s)(\\d{1,2})\\s*(?:апта|нед\\.?|weeks?|wks?|w)(?:\\b|\\s|$|\\.)")
+        .find(lower)
+        ?.groupValues
+        ?.getOrNull(1)
+        ?.toLongOrNull()
+        ?.let { weeks -> return nowMillis - weeks * 7L * 86_400_000L }
+
+      val allMonths =
         listOf(
-          "қаңтар" to 0, "январ" to 0,
-          "ақпан" to 1, "феврал" to 1,
-          "наурыз" to 2, "март" to 2,
-          "сәуір" to 3, "апрел" to 3,
-          "мамыр" to 4, "мая" to 4, "май" to 4,
-          "маусым" to 5, "июн" to 5,
-          "шілде" to 6, "июл" to 6,
-          "тамыз" to 7, "август" to 7,
-          "қыркүйек" to 8, "сентябр" to 8,
-          "қазан" to 9, "октябр" to 9,
-          "қараша" to 10, "ноябр" to 10,
-          "желтоқсан" to 11, "декабр" to 11,
+          "қаңтар" to 0, "январ" to 0, "jan" to 0,
+          "ақпан" to 1, "феврал" to 1, "feb" to 1,
+          "наурыз" to 2, "март" to 2, "mar" to 2,
+          "сәуір" to 3, "апрел" to 3, "apr" to 3,
+          "мамыр" to 4, "мая" to 4, "май" to 4, "may" to 4,
+          "маусым" to 5, "июн" to 5, "jun" to 5,
+          "шілде" to 6, "июл" to 6, "jul" to 6,
+          "тамыз" to 7, "август" to 7, "aug" to 7,
+          "қыркүйек" to 8, "сентябр" to 8, "sep" to 8,
+          "қазан" to 9, "октябр" to 9, "oct" to 9,
+          "қараша" to 10, "ноябр" to 10, "nov" to 10,
+          "желтоқсан" to 11, "декабр" to 11, "dec" to 11,
         )
-      val dayWordMatch = Regex("(\\d{1,2})\\s+([\\p{L}]+)(?:\\s+(\\d{4}))?").find(lower)
+
+      fun resolveDayMonthYear(day: Int, month: Int, explicitYear: Int?): Long {
+        val hour = clockMatch?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 23) ?: 0
+        val minute = clockMatch?.groupValues?.getOrNull(2)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+        val cal =
+          Calendar.getInstance(TimeZone.getTimeZone("GMT+05:00")).apply {
+            clear()
+            set(explicitYear ?: currentYear, month, day.coerceIn(1, 31), hour, minute)
+          }
+        if (explicitYear == null && cal.timeInMillis > nowMillis + 7L * 86_400_000L) {
+          cal.set(Calendar.YEAR, currentYear - 1)
+        }
+        return cal.timeInMillis
+      }
+
+      val dayWordMatch = Regex("(\\d{1,2})\\s+([\\p{L}]+)(?:[,\\s]+(\\d{4}))?").find(lower)
       if (dayWordMatch != null) {
         val day = dayWordMatch.groupValues[1].toIntOrNull()
         val word = dayWordMatch.groupValues[2]
-        val month = kzMonths.firstOrNull { (prefix, _) -> word.startsWith(prefix) }?.second
-        val year = dayWordMatch.groupValues[3].toIntOrNull() ?: 2026
+        val month = allMonths.firstOrNull { (prefix, _) -> word.startsWith(prefix) }?.second
+        val year = dayWordMatch.groupValues[3].toIntOrNull()
         if (day != null && month != null) {
-          return Calendar.getInstance(TimeZone.getTimeZone("GMT+05:00")).run {
-            clear()
-            set(year, month, day.coerceIn(1, 31), 0, 0)
-            timeInMillis
-          }
+          return resolveDayMonthYear(day, month, year)
+        }
+      }
+
+      val wordDayMatch = Regex("([\\p{L}]+)\\s+(\\d{1,2})(?:[,\\s]+(\\d{4}))?").find(lower)
+      if (wordDayMatch != null) {
+        val word = wordDayMatch.groupValues[1]
+        val day = wordDayMatch.groupValues[2].toIntOrNull()
+        val month = allMonths.firstOrNull { (prefix, _) -> word.startsWith(prefix) }?.second
+        val year = wordDayMatch.groupValues[3].toIntOrNull()
+        if (day != null && month != null) {
+          return resolveDayMonthYear(day, month, year)
         }
       }
 
@@ -394,6 +491,58 @@ class SchoolRepository(
         lower.contains(".webm") ||
         lower.contains("fbcdn.net/v/") ||
         lower.contains("video.f")
+    }
+
+    fun deduplicateFacebookItems(items: List<SchoolNewsItem>): List<SchoolNewsItem> {
+      if (items.isEmpty()) return emptyList()
+      val byKey = LinkedHashMap<String, SchoolNewsItem>()
+      for (item in items) {
+        val urlKey = item.articleUrl.trim().trimEnd('/').lowercase()
+        val isGenericPageUrl =
+          urlKey.isBlank() ||
+            urlKey.endsWith("/kuikenom") ||
+            urlKey.endsWith("/kuikenmektep") ||
+            urlKey == "https://www.facebook.com"
+        val textKey =
+          item.summary.kk
+            .ifBlank { item.title.kk }
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .lowercase()
+            .take(72)
+        val key =
+          if (!isGenericPageUrl && (urlKey.contains("/posts/") || urlKey.contains("/permalink") || urlKey.contains("story_fbid") || urlKey.contains("/videos/") || urlKey.contains("/reel/") || urlKey.contains("pfbid"))) {
+            "url:$urlKey"
+          } else {
+            "txt:$textKey"
+          }
+        val existing = byKey[key]
+        if (existing == null) {
+          byKey[key] = item
+        } else {
+          val replaceWithNew =
+            (item.publishedAtMillis > 0L && existing.publishedAtMillis == 0L) ||
+              (item.mediaUrls.size > existing.mediaUrls.size && item.publishedAtMillis >= existing.publishedAtMillis) ||
+              (item.summary.kk.length > existing.summary.kk.length + 20 && existing.publishedAtMillis <= item.publishedAtMillis)
+          if (replaceWithNew) {
+            byKey[key] = item
+          }
+        }
+      }
+      // Also collapse near-duplicate text across different URLs (e.g. permalink vs story.php)
+      val seenText = HashSet<String>()
+      val finalList =
+        sortNewsByPublishedTime(byKey.values.toList()).filter { item ->
+          val txt =
+            item.summary.kk
+              .ifBlank { item.title.kk }
+              .replace(Regex("\\s+"), " ")
+              .trim()
+              .lowercase()
+              .take(72)
+          txt.isBlank() || seenText.add(txt)
+        }
+      return finalList
     }
 
     fun mergeAppAndFacebookNews(
@@ -807,13 +956,20 @@ class SchoolRepository(
     customRssOverride: String? = null,
     skipPublicFacebook: Boolean = false,
     graphTokenOverride: String? = null,
+    webFallbackFetcher: (suspend (pageId: String, diagnostics: MutableList<String>) -> List<SchoolNewsItem>)? = null,
   ): NewsFetchResult =
     withContext(Dispatchers.IO) {
       val normalizedOverride =
         pageIdOverride?.let { extractFacebookPageSlug(it).ifBlank { it.trim() } }?.takeIf { it.isNotBlank() }
       val candidatePageIds =
         if (normalizedOverride != null) {
-          listOf(normalizedOverride)
+          if (graphBaseOverride == null &&
+            (normalizedOverride == "kuikenmektep" || normalizedOverride == "965467713317070")
+          ) {
+            listOf(DEFAULT_FACEBOOK_PAGE_ID, normalizedOverride).distinct()
+          } else {
+            listOf(normalizedOverride)
+          }
         } else {
           listOfNotNull(
             resolvedFacebookPageId(),
@@ -830,9 +986,9 @@ class SchoolRepository(
       val diagnostics = Collections.synchronizedList(mutableListOf<String>())
       val acceptLang = if (language == AppLanguage.KK) "kk-KZ,kk,ru;q=0.8" else "ru-RU,ru,kk;q=0.8"
       val mobileUa =
-        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
       val desktopUa =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
       fun commitResult(result: NewsFetchResult): NewsFetchResult {
         val snapshot = synchronized(diagnostics) { diagnostics.toList() }
@@ -843,7 +999,7 @@ class SchoolRepository(
         return result.copy(diagnostics = snapshot)
       }
 
-      // 1. Primary: Facebook Graph API when FACEBOOK_ACCESS_TOKEN is configured in AI Studio Secrets
+      // 1. Primary: Facebook Graph API when FACEBOOK_ACCESS_TOKEN is configured
       val effectiveToken =
         graphTokenOverride?.trim()?.takeIf { it.isNotBlank() }
           ?: if (hasFacebookAccessToken()) BuildConfig.FACEBOOK_ACCESS_TOKEN.trim() else ""
@@ -868,13 +1024,19 @@ class SchoolRepository(
                 val fieldsParam = URLEncoder.encode(rawFields, "UTF-8")
                 val graphUrl =
                   "$graphBase/$encodedId/$edge?fields=$fieldsParam&limit=25&access_token=$encodedToken"
-                val request = Request.Builder().url(graphUrl).get().build()
+                val request =
+                  Request.Builder()
+                    .url(graphUrl)
+                    .cacheControl(CacheControl.FORCE_NETWORK)
+                    .header("Cache-Control", "no-cache, no-store, max-age=0")
+                    .get()
+                    .build()
                 client.newCall(request).execute().use { response ->
                   val body = response.body?.string().orEmpty()
                   if (response.isSuccessful && body.isNotBlank()) {
-                    val parsed = parseFacebookGraphJson(body, candidateUrl)
-                    if (parsed.isNotEmpty()) {
-                      val sorted = sortNewsByPublishedTime(parsed)
+                    val graphPage = parseFacebookGraphPage(body, candidateUrl)
+                    if (graphPage.items.isNotEmpty()) {
+                      val sorted = sortNewsByPublishedTime(graphPage.items)
                       recordDiagnostic(
                         diagnostics,
                         "GraphAPI $candidateId/$edge: HTTP ${response.code} (${sorted.size} posts)",
@@ -885,6 +1047,8 @@ class SchoolRepository(
                           isLiveConnected = true,
                           pageId = candidateId,
                           sourceName = "Facebook Graph API",
+                          isFacebookLive = true,
+                          nextPageUrl = graphPage.nextPageUrl,
                         )
                       )
                     } else {
@@ -901,7 +1065,7 @@ class SchoolRepository(
                       diagnostics,
                       "GraphAPI $candidateId/$edge: HTTP ${response.code} ($errDetail)",
                     )
-                    if (response.code == 400 && rawFields == fieldSets.first() && errDetail.contains("code=100")) {
+                    if ((response.code == 400 || response.code == 403) && rawFields == fieldSets.first()) {
                       retryMinimal = true
                     }
                   }
@@ -923,6 +1087,7 @@ class SchoolRepository(
             val meReq =
               Request.Builder()
                 .url("$graphBase/me?fields=id,name,username,category,link&access_token=$encodedToken")
+                .cacheControl(CacheControl.FORCE_NETWORK)
                 .get()
                 .build()
             val isPageToken =
@@ -940,11 +1105,15 @@ class SchoolRepository(
                 val fieldsParam = URLEncoder.encode(fieldSets.last(), "UTF-8")
                 val mePostsUrl =
                   "$graphBase/me/$edge?fields=$fieldsParam&limit=25&access_token=$encodedToken"
-                client.newCall(Request.Builder().url(mePostsUrl).get().build()).execute().use { resp ->
+                client.newCall(
+                  Request.Builder().url(mePostsUrl).cacheControl(CacheControl.FORCE_NETWORK).get().build()
+                ).execute().use { resp ->
                   val body = resp.body?.string().orEmpty()
-                  val parsed = if (resp.isSuccessful) parseFacebookGraphJson(body, fbPageUrl) else emptyList()
-                  if (parsed.isNotEmpty()) {
-                    val sorted = sortNewsByPublishedTime(parsed)
+                  val graphPage =
+                    if (resp.isSuccessful) parseFacebookGraphPage(body, fbPageUrl)
+                    else GraphPageParseResult(emptyList(), null)
+                  if (graphPage.items.isNotEmpty()) {
+                    val sorted = sortNewsByPublishedTime(graphPage.items)
                     recordDiagnostic(diagnostics, "GraphAPI /me/$edge: HTTP ${resp.code} (${sorted.size} posts)")
                     return@withContext commitResult(
                       NewsFetchResult(
@@ -952,6 +1121,8 @@ class SchoolRepository(
                         isLiveConnected = true,
                         pageId = pageId,
                         sourceName = "Facebook Graph API",
+                        isFacebookLive = true,
+                        nextPageUrl = graphPage.nextPageUrl,
                       )
                     )
                   }
@@ -969,8 +1140,9 @@ class SchoolRepository(
         )
       }
 
-      // 2. Fetch Public Facebook (kuikenom first) & School Website/RSS concurrently
-      val (fbResult, siteResult) =
+      // 2. Fetch Public Facebook (kuikenom); only touch site RSS when explicitly overridden (tests/custom RSS)
+      val allowSiteFallback = siteBaseOverride != null || !customRssOverride.isNullOrBlank()
+      val (fbHttpResult, siteResult) =
         coroutineScope {
           val fbDeferred =
             async(Dispatchers.IO) {
@@ -998,70 +1170,121 @@ class SchoolRepository(
             }
           val siteDeferred =
             async(Dispatchers.IO) {
-              fetchSchoolSiteNews(
-                language = language,
-                siteBase = siteBase,
-                customRssOverride = customRssOverride,
-                mobileUa = mobileUa,
-                acceptLang = acceptLang,
-                diagnostics = diagnostics,
-              )
+              if (allowSiteFallback) {
+                fetchSchoolSiteNews(
+                  language = language,
+                  siteBase = siteBase,
+                  customRssOverride = customRssOverride,
+                  mobileUa = mobileUa,
+                  acceptLang = acceptLang,
+                  diagnostics = diagnostics,
+                )
+              } else {
+                SubFetchResult(emptyList(), null)
+              }
             }
           fbDeferred.await() to siteDeferred.await()
         }
 
-      val combined =
-        deduplicateAndMergeNews(fbItems = fbResult.items, siteItems = siteResult.items)
-
-      if (combined.isNotEmpty()) {
-        val combinedSource =
-          when {
-            fbResult.items.isNotEmpty() && siteResult.items.isNotEmpty() ->
-              "Facebook + ${siteResult.sourceName ?: "kuikenmektep.edu.kz"}"
-            fbResult.items.isNotEmpty() -> fbResult.sourceName ?: "Facebook Public"
-            else -> siteResult.sourceName ?: "kuikenmektep.edu.kz"
+      // 3. Run Chromium WebView extraction when OkHttp returned 0 OR only a partial subset (< 6 posts)
+      val webItems =
+        if (fbHttpResult.items.size >= 6 || skipPublicFacebook || webFallbackFetcher == null) {
+          emptyList()
+        } else {
+          var fetched = emptyList<SchoolNewsItem>()
+          for (candidateId in candidatePageIds) {
+            val candidateItems =
+              runCatching { webFallbackFetcher.invoke(candidateId, diagnostics) }.getOrDefault(emptyList())
+            if (candidateItems.isNotEmpty()) {
+              fetched = candidateItems
+              break
+            }
           }
+          fetched
+        }
+
+      val fbItemsMerged = deduplicateFacebookItems(webItems + fbHttpResult.items)
+      if (fbItemsMerged.isNotEmpty()) {
+        val fbSource =
+          if (webItems.isNotEmpty()) "Facebook Live"
+          else fbHttpResult.sourceName ?: "Facebook Public"
         return@withContext commitResult(
           NewsFetchResult(
-            items = combined,
+            items = fbItemsMerged,
             isLiveConnected = true,
             pageId = pageId,
-            sourceName = combinedSource,
+            sourceName = fbSource,
+            isFacebookLive = true,
           )
         )
       }
 
-      val summaryReason = synchronized(diagnostics) { diagnostics.lastOrNull() } ?: "All news endpoints unreachable"
-      logSink("Falling back to offline baselineNews (${baselineNews.size} items). Trace: ${diagnostics.joinToString(" | ")}")
+      // Only return site/RSS items when explicitly requested via override (unit tests / custom RSS),
+      // never mixing old kuikenmektep.edu.kz May posts into the Facebook feed.
+      if (allowSiteFallback && siteResult.items.isNotEmpty()) {
+        return@withContext commitResult(
+          NewsFetchResult(
+            items = sortNewsByPublishedTime(siteResult.items),
+            isLiveConnected = true,
+            pageId = pageId,
+            sourceName = siteResult.sourceName ?: "RSS Feed",
+            isFacebookLive = false,
+          )
+        )
+      }
+
+      val summaryReason = synchronized(diagnostics) { diagnostics.lastOrNull() } ?: "Facebook posts unavailable"
+      logSink("Facebook news unavailable (${diagnostics.joinToString(" | ")})")
       commitResult(
         NewsFetchResult(
-          items = sortNewsByPublishedTime(baselineNews),
+          items = emptyList(),
           isLiveConnected = false,
           pageId = pageId,
           errorMessage = summaryReason,
-          sourceName = "Offline Cache",
+          sourceName = "Facebook Offline",
+          isFacebookLive = false,
         )
       )
     }
 
-  private fun deduplicateAndMergeNews(
-    fbItems: List<SchoolNewsItem>,
-    siteItems: List<SchoolNewsItem>,
-  ): List<SchoolNewsItem> {
-    if (fbItems.isEmpty()) return sortNewsByPublishedTime(siteItems)
-    if (siteItems.isEmpty()) return sortNewsByPublishedTime(fbItems)
-    val seenUrls = fbItems.map { it.articleUrl.trim().lowercase() }.toMutableSet()
-    val seenTitles = fbItems.map { it.title.kk.trim().lowercase().take(48) }.toMutableSet()
-    val merged = fbItems.toMutableList()
-    siteItems.forEach { item ->
-      val urlKey = item.articleUrl.trim().lowercase()
-      val titleKey = item.title.kk.trim().lowercase().take(48)
-      if ((urlKey.isBlank() || seenUrls.add(urlKey)) && (titleKey.isBlank() || seenTitles.add(titleKey))) {
-        merged.add(item)
+  suspend fun fetchNextFacebookGraphPage(
+    nextUrl: String,
+    pageId: String = resolvedFacebookPageId(),
+  ): NewsFetchResult =
+    withContext(Dispatchers.IO) {
+      val cleanUrl = nextUrl.trim()
+      if (!cleanUrl.startsWith("http")) {
+        return@withContext NewsFetchResult(items = emptyList(), isLiveConnected = false, pageId = pageId)
       }
+      val fbPageUrl = "https://www.facebook.com/$pageId/"
+      try {
+        val req =
+          Request.Builder()
+            .url(cleanUrl)
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("Cache-Control", "no-cache, no-store, max-age=0")
+            .get()
+            .build()
+        client.newCall(req).execute().use { response ->
+          val body = response.body?.string().orEmpty()
+          if (response.isSuccessful && body.isNotBlank()) {
+            val page = parseFacebookGraphPage(body, fbPageUrl)
+            val sorted = sortNewsByPublishedTime(page.items)
+            return@withContext NewsFetchResult(
+              items = sorted,
+              isLiveConnected = sorted.isNotEmpty(),
+              pageId = pageId,
+              sourceName = "Facebook Graph API",
+              isFacebookLive = true,
+              nextPageUrl = page.nextPageUrl,
+            )
+          }
+        }
+      } catch (e: Exception) {
+        logSink("GraphAPI pagination failed: ${e.javaClass.simpleName}: ${e.message}")
+      }
+      NewsFetchResult(items = emptyList(), isLiveConnected = false, pageId = pageId, isFacebookLive = true)
     }
-    return sortNewsByPublishedTime(merged)
-  }
 
   private fun fetchPublicFacebookPosts(
     pageId: String,
@@ -1076,13 +1299,13 @@ class SchoolRepository(
     val attempts =
       listOf(
         Triple(
-          "https://www.facebook.com/plugins/page.php?href=$encodedPageUrl&tabs=timeline&width=500&height=1200&small_header=false&adapt_container_width=true&hide_cover=false&show_facepile=false",
+          "https://www.facebook.com/plugins/page.php?href=$encodedPageUrl&tabs=timeline&width=500&height=1600&small_header=false&adapt_container_width=true&hide_cover=false&show_facepile=false",
           desktopUa,
           "iframe",
         ),
         Triple(fbPageUrl, desktopUa, "document"),
         Triple("$cleanPageUrl/posts", desktopUa, "document"),
-        Triple("https://mbasic.facebook.com/$pageId?v=timeline", mobileUa, "document"),
+        Triple("https://web.facebook.com/$pageId", desktopUa, "document"),
         Triple("https://m.facebook.com/$pageId", mobileUa, "document"),
       )
 
@@ -1093,9 +1316,12 @@ class SchoolRepository(
         val request =
           Request.Builder()
             .url(targetUrl)
+            .cacheControl(CacheControl.FORCE_NETWORK)
             .header("User-Agent", ua)
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
             .header("Accept-Language", acceptLang)
+            .header("Cache-Control", "no-cache, no-store, max-age=0")
+            .header("Pragma", "no-cache")
             .header("Sec-Fetch-Dest", fetchDest)
             .header("Sec-Fetch-Mode", "navigate")
             .header("Sec-Fetch-Site", if (fetchDest == "iframe") "cross-site" else "none")
@@ -1158,9 +1384,12 @@ class SchoolRepository(
         val request =
           Request.Builder()
             .url(rssUrl)
+            .cacheControl(CacheControl.FORCE_NETWORK)
             .header("User-Agent", mobileUa)
             .header("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8")
             .header("Accept-Language", acceptLang)
+            .header("Cache-Control", "no-cache, no-store, max-age=0")
+            .header("Pragma", "no-cache")
             .build()
         client.newCall(request).execute().use { response ->
           val xml = response.body?.string().orEmpty()
@@ -1204,9 +1433,12 @@ class SchoolRepository(
         val request =
           Request.Builder()
             .url(wpUrl)
+            .cacheControl(CacheControl.FORCE_NETWORK)
             .header("User-Agent", mobileUa)
             .header("Accept", "application/json")
             .header("Accept-Language", acceptLang)
+            .header("Cache-Control", "no-cache, no-store, max-age=0")
+            .header("Pragma", "no-cache")
             .build()
         client.newCall(request).execute().use { response ->
           val body = response.body?.string().orEmpty()
@@ -1236,8 +1468,11 @@ class SchoolRepository(
         val request =
           Request.Builder()
             .url(siteUrl)
+            .cacheControl(CacheControl.FORCE_NETWORK)
             .header("User-Agent", mobileUa)
             .header("Accept-Language", acceptLang)
+            .header("Cache-Control", "no-cache, no-store, max-age=0")
+            .header("Pragma", "no-cache")
             .build()
         client.newCall(request).execute().use { response ->
           val html = response.body?.string().orEmpty()
@@ -1252,8 +1487,10 @@ class SchoolRepository(
               val feedReq =
                 Request.Builder()
                   .url(discoveredFeed)
+                  .cacheControl(CacheControl.FORCE_NETWORK)
                   .header("User-Agent", mobileUa)
                   .header("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml")
+                  .header("Cache-Control", "no-cache, no-store, max-age=0")
                   .build()
               client.newCall(feedReq).execute().use { feedResp ->
                 val feedXml = feedResp.body?.string().orEmpty()
@@ -1398,10 +1635,22 @@ class SchoolRepository(
     }
   }
 
-  internal fun parseFacebookGraphJson(jsonText: String, pageUrl: String): List<SchoolNewsItem> {
+  internal data class GraphPageParseResult(
+    val items: List<SchoolNewsItem>,
+    val nextPageUrl: String?,
+  )
+
+  internal fun parseFacebookGraphJson(jsonText: String, pageUrl: String): List<SchoolNewsItem> =
+    parseFacebookGraphPage(jsonText, pageUrl).items
+
+  internal fun parseFacebookGraphPage(jsonText: String, pageUrl: String): GraphPageParseResult {
     val results = mutableListOf<SchoolNewsItem>()
-    val root = runCatching { JsonMiniParser(jsonText).parseObject() }.getOrNull() ?: return emptyList()
-    val data = root["data"] as? List<*> ?: return emptyList()
+    val root =
+      runCatching { JsonMiniParser(jsonText).parseObject() }.getOrNull()
+        ?: return GraphPageParseResult(emptyList(), null)
+    val data = root["data"] as? List<*> ?: return GraphPageParseResult(emptyList(), null)
+    val paging = root["paging"] as? Map<*, *>
+    val nextUrl = (paging?.get("next") as? String)?.trim()?.takeIf { it.startsWith("http") }
     val urlInTextRegex = Regex("https?://[^\\s\"'<>]+")
 
     data.forEachIndexed { i, entry ->
@@ -1493,28 +1742,40 @@ class SchoolRepository(
           mediaUrls = mediaUrls.toList(),
         )
       )
-      if (results.size >= 20) return results
+      if (results.size >= 50) return@forEachIndexed
     }
-    return results
+    return GraphPageParseResult(results, nextUrl)
   }
 
-  internal fun parseFacebookHtmlPosts(html: String, pageUrl: String): List<SchoolNewsItem> {
+  internal fun parseFacebookHtmlPosts(
+    html: String,
+    pageUrl: String,
+    nowMillis: Long = System.currentTimeMillis(),
+  ): List<SchoolNewsItem> {
     val results = mutableListOf<SchoolNewsItem>()
     val seenText = mutableSetOf<String>()
 
-    // 1. Mobile / mbasic / plugins/page.php Facebook post containers
+    // 1. Mobile / desktop DOM / plugins/page.php Facebook post containers
     val articleRegex = Regex("(?is)<article[^>]*>(.*?)</article>")
-    val pluginBlockSplit = Regex("(?is)(?=<div[^>]+class=\"[^\"]*(?:userContentWrapper|_1dwg)[^\"]*\"|<div[^>]+role=\"article\")")
+    val pluginBlockSplit =
+      Regex("(?is)(?=<div[^>]+class=\"[^\"]*(?:userContentWrapper|_1dwg)[^\"]*\"|<div[^>]+role=\"article\")")
     val pRegex = Regex("(?is)<p[^>]*>(.*?)</p>")
-    val userContentRegex =
-      Regex("(?is)<div[^>]+(?:class=\"[^\"]*userContent[^\"]*\"|data-testid=\"post_message\")[^>]*>(.*?)</div>")
-    val linkRegex = Regex("(?is)<a[^>]+href=[\"']([^\"']*(?:/story\\.php|/posts/|/permalink|/videos/|/reel/)[^\"']*)[\"']")
+    val userContentOpenRegex =
+      Regex("(?is)<div[^>]+(?:class=[\"'][^\"']*userContent[^\"']*[\"']|data-testid=[\"']post_message[\"']|data-ad-preview=[\"']message[\"'])[^>]*>")
+    val dirAutoRegex = Regex("(?is)<(?:div|span)[^>]+dir=[\"']auto[\"'][^>]*>(.*?)</(?:div|span)>")
+    val linkRegex =
+      Regex("(?is)<a[^>]+href=[\"']([^\"']*(?:/story\\.php|/posts/|/permalink|/videos/|/reel/|pfbid)[^\"']*)[\"']")
     val allHrefRegex = Regex("(?is)<a[^>]+href=[\"']([^\"']+)[\"']")
+    val ariaDateRegex =
+      Regex("(?is)aria-label=[\"']([^\"']{2,48})[\"']")
     val videoSrcRegex = Regex("(?is)<(?:video|source)[^>]+src=[\"'](https?://[^\"']+)[\"']")
     val abbrRegex = Regex("(?is)<abbr[^>]*>(.*?)</abbr>")
     val utimeRegex = Regex("data-utime=[\"'](\\d{9,12})[\"']")
     val timeAttrRegex = Regex("(?is)<time[^>]+datetime=[\"']([^\"']+)[\"']")
-    val ytUrlRegex = Regex("https?://(?:www\\.|m\\.)?(?:youtube\\.com/[^\\s\"'<>]+|youtu\\.be/[^\\s\"'<>]+)")
+    val ytUrlRegex =
+      Regex("https?://(?:www\\.|m\\.)?(?:youtube\\.com/[^\\s\"'<>]+|youtu\\.be/[^\\s\"'<>]+)")
+    val uiChromeRegex =
+      Regex("(?i)^(Like|Comment|Share|Reply|See more|View more|Ұнады|Пікір|Бөлісу|Жауап беру|Нравится|Комментировать|Поделиться|Ещё)$")
 
     val pluginChunks =
       if (html.contains("userContentWrapper", ignoreCase = true) ||
@@ -1537,14 +1798,25 @@ class SchoolRepository(
           .filter { it.length >= 16 }
           .toList()
           .ifEmpty {
-            userContentRegex.findAll(block)
-              .map { cleanText(it.groupValues[1]) }
+            userContentOpenRegex.findAll(block)
+              .map { openMatch ->
+                val inner = extractBalancedTagContent(block, openMatch.range.last + 1, "div")
+                cleanText(inner)
+              }
               .filter { it.length >= 16 }
+              .toList()
+          }
+          .ifEmpty {
+            dirAutoRegex.findAll(block)
+              .map { cleanText(it.groupValues[1]) }
+              .filter { it.length >= 18 && !uiChromeRegex.matches(it) }
+              .distinct()
               .toList()
           }
       val bodyText = paragraphs.joinToString(" ").trim()
       if (bodyText.length < 20) continue
-      if (!seenText.add(bodyText.take(72))) continue
+      val normKey = bodyText.replace(Regex("\\s+"), " ").trim().lowercase().take(72)
+      if (!seenText.add(normKey)) continue
 
       val title =
         if (bodyText.length > 88) bodyText.take(85).trimEnd() + "..."
@@ -1583,22 +1855,31 @@ class SchoolRepository(
       val abbrText =
         abbrRegex.find(block)?.groupValues?.getOrNull(1)?.let { cleanText(it) }
           ?.takeIf { it.isNotBlank() }
+      val ariaTimeText =
+        ariaDateRegex.findAll(block)
+          .map { cleanText(it.groupValues[1]) }
+          .firstOrNull { label ->
+            label.isNotBlank() && parseDateLabelToMillis(label, nowMillis) > 0L
+          }
       val utimeSec = utimeRegex.find(block)?.groupValues?.getOrNull(1)?.toLongOrNull()
       val timeDatetime = timeAttrRegex.find(block)?.groupValues?.getOrNull(1)
       val publishedAtMillis =
         when {
           utimeSec != null && utimeSec > 0L -> utimeSec * 1000L
           !timeDatetime.isNullOrBlank() -> parseIsoTimestampMillis(timeDatetime)
-          abbrText != null -> parseDateLabelToMillis(abbrText)
+          abbrText != null -> parseDateLabelToMillis(abbrText, nowMillis)
+          ariaTimeText != null -> parseDateLabelToMillis(ariaTimeText, nowMillis)
           else -> 0L
         }
       val dateLabel =
         abbrText
+          ?: ariaTimeText
           ?: if (publishedAtMillis > 0L) formatNewsTimestamp(publishedAtMillis) else "Facebook"
+      val stableSuffix = (postUrl + bodyText.take(40)).hashCode().toUInt()
 
       results.add(
         SchoolNewsItem(
-          id = "fb_post_$idx",
+          id = "fb_post_${idx}_$stableSuffix",
           title = LocalizedText(kk = title, ru = title),
           dateLabel = dateLabel,
           category = LocalizedText(kk = "Facebook", ru = "Facebook"),
@@ -1611,91 +1892,18 @@ class SchoolRepository(
           mediaUrls = blockImages,
         )
       )
-      if (results.size >= 20) return results
+      if (results.size >= 40) return results
     }
 
-    // 2. Embedded Relay / JSON story message blocks used by modern Facebook web & page plugin
-    if (results.isEmpty()) {
-      val jsonMsgRegex =
-        Regex("\"(?:message|story_message)\"\\s*:\\s*\\{[^{}]{0,700}?\"text\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
-      val permalinkRegex = Regex("\"permalink_url\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
-      val imgUriRegex =
-        Regex("\"(?:uri|url|src|full_picture|image_src)\"\\s*:\\s*\"(https?(?::\\\\/\\\\/|://)(?:[^\"\\\\]|\\\\.)*?(?:fbcdn|scontent)(?:[^\"\\\\]|\\\\.)*?)\"")
-      val creationTimeRegex = Regex("\"(?:creation_time|publish_time)\"\\s*:\\s*(\\d{9,12})")
-      val nativeVideoRegex =
-        Regex(
-          "\"(?:playable_url_quality_hd|playable_url|browser_native_hd_url|browser_native_sd_url|hd_src|sd_src)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\""
-        )
-
-      val msgMatches = jsonMsgRegex.findAll(html).toList()
-      msgMatches.forEachIndexed { idx, match ->
-        if (results.size >= 20) return@forEachIndexed
-        val rawJsonStr = match.groupValues[1]
-        val decodedMsg = decodeJsonEscapes(rawJsonStr).replace(Regex("\\s+"), " ").trim()
-        if (decodedMsg.length < 20) return@forEachIndexed
-        if (!seenText.add(decodedMsg.take(72))) return@forEachIndexed
-
-        val prevMsgEnd = if (idx > 0) msgMatches[idx - 1].range.last else 0
-        val nextMsgStart = if (idx + 1 < msgMatches.size) msgMatches[idx + 1].range.first else html.length
-        val windowStart = maxOf(prevMsgEnd, (match.range.first - 1600).coerceAtLeast(0))
-        val windowEnd = minOf(nextMsgStart, (match.range.last + 3800).coerceAtMost(html.length))
-        val windowSlice = html.substring(windowStart, windowEnd)
-
-        val permalink =
-          permalinkRegex.find(windowSlice)?.groupValues?.getOrNull(1)?.let {
-            decodeJsonEscapes(it)
-          } ?: pageUrl
-        val allRelayPhotos =
-          imgUriRegex
-            .findAll(windowSlice)
-            .mapNotNull { normalizeImageUrl(decodeJsonEscapes(it.groupValues[1])) }
-            .filter {
-              !it.contains("emoji", ignoreCase = true) &&
-                !it.contains("/rsrc.php/", ignoreCase = true) &&
-                !it.contains("static.xx", ignoreCase = true)
-            }
-            .distinct()
-            .toList()
-        val relayPhotos =
-          allRelayPhotos
-            .filter { url ->
-              !Regex("(?i)(?:^|[/._-])(?:p|s)(?:32x32|40x40|48x48|50x50|60x60)(?:[/._-]|$)").containsMatchIn(url)
-            }
-            .ifEmpty { allRelayPhotos }
-        var imageUrl = relayPhotos.firstOrNull()
-        val nativeVideo =
-          nativeVideoRegex
-            .findAll(windowSlice)
-            .map { decodeJsonEscapes(it.groupValues[1]).trim() }
-            .firstOrNull { it.startsWith("http") }
-        val videoUrl = nativeVideo ?: ytUrlRegex.find(decodedMsg)?.value
-        if (imageUrl == null && videoUrl != null) {
-          imageUrl = youtubeThumbnailUrl(videoUrl)
-        }
-        val tsSec = creationTimeRegex.find(windowSlice)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
-        val publishedAtMillis = if (tsSec > 0L) tsSec * 1000L else 0L
-        val dateLabel =
-          if (publishedAtMillis > 0L) formatNewsTimestamp(publishedAtMillis) else "Facebook"
-        val title =
-          if (decodedMsg.length > 88) decodedMsg.take(85).trimEnd() + "..."
-          else decodedMsg
-
-        results.add(
-          SchoolNewsItem(
-            id = "fb_json_$idx",
-            title = LocalizedText(kk = title, ru = title),
-            dateLabel = dateLabel,
-            category = LocalizedText(kk = "Facebook", ru = "Facebook"),
-            summary = LocalizedText(kk = decodedMsg, ru = decodedMsg),
-            imageUrl = imageUrl,
-            articleUrl = permalink,
-            isLiveFromWeb = true,
-            videoUrl = videoUrl,
-            publishedAtMillis = publishedAtMillis,
-            mediaUrls = relayPhotos,
-          )
-        )
-      }
+    // 2. Embedded Relay / JSON story message blocks (handles arbitrary nested braces in ranges/entities)
+    if (results.size < 40) {
+      extractRelayJsonPosts(
+        html = html,
+        pageUrl = pageUrl,
+        ytUrlRegex = ytUrlRegex,
+        seenText = seenText,
+        results = results,
+      )
     }
 
     // 3. Fallback: OpenGraph metadata only if it carries a real post timestamp (not generic Page bio/likes)
@@ -1737,6 +1945,344 @@ class SchoolRepository(
     }
 
     return results
+  }
+
+  private fun extractBalancedTagContent(html: String, innerStart: Int, tagName: String): String {
+    if (innerStart < 0 || innerStart >= html.length) return ""
+    val tokenRegex = Regex("(?is)<(/?)" + Regex.escape(tagName) + "\\b[^>]*>")
+    var depth = 1
+    for (m in tokenRegex.findAll(html, innerStart)) {
+      val isClose = m.groupValues[1] == "/"
+      if (isClose) {
+        depth--
+        if (depth == 0) {
+          return html.substring(innerStart, m.range.first)
+        }
+      } else if (!m.value.endsWith("/>")) {
+        depth++
+      }
+    }
+    return html.substring(innerStart, (innerStart + 4000).coerceAtMost(html.length))
+  }
+
+  private fun extractBalancedJsonObject(src: String, openBraceIdx: Int): Pair<String, Int>? {
+    if (openBraceIdx < 0 || openBraceIdx >= src.length || src[openBraceIdx] != '{') return null
+    var depth = 0
+    var inString = false
+    var escaped = false
+    var i = openBraceIdx
+    while (i < src.length) {
+      val c = src[i]
+      if (escaped) {
+        escaped = false
+      } else if (c == '\\' && inString) {
+        escaped = true
+      } else if (c == '"') {
+        inString = !inString
+      } else if (!inString) {
+        if (c == '{') depth++
+        else if (c == '}') {
+          depth--
+          if (depth == 0) {
+            return src.substring(openBraceIdx, i + 1) to i
+          }
+        }
+      }
+      i++
+    }
+    return null
+  }
+
+  private fun extractRelayJsonPosts(
+    html: String,
+    pageUrl: String,
+    ytUrlRegex: Regex,
+    seenText: MutableSet<String>,
+    results: MutableList<SchoolNewsItem>,
+  ) {
+    val permalinkRegex = Regex("\"permalink_url\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+    val urlFallbackRegex =
+      Regex("\"(?:www_)?url\"\\s*:\\s*\"((?:https?(?::\\\\/\\\\/|://)[^\"\\\\]*(?:facebook\\.com|fb\\.watch)(?:/posts/|\\\\/posts\\\\/|/permalink|\\\\/permalink|/videos/|\\\\/videos\\\\/|/reel/|\\\\/reel\\\\/|story_fbid=|pfbid)[^\"\\\\]*(?:\\\\.[^\"\\\\]*)*))\"")
+    val imgUriRegex =
+      Regex("\"(?:uri|url|src|full_picture|image_src)\"\\s*:\\s*\"(https?(?::\\\\/\\\\/|://)(?:[^\"\\\\]|\\\\.)*?(?:fbcdn|scontent)(?:[^\"\\\\]|\\\\.)*?)\"")
+    val creationTimeRegex = Regex("\"(?:creation_time|publish_time)\"\\s*:\\s*(\\d{9,12})")
+    val nativeVideoRegex =
+      Regex(
+        "\"(?:playable_url_quality_hd|playable_url|browser_native_hd_url|browser_native_sd_url|hd_src|sd_src)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\""
+      )
+
+    fun filterStoryPhotos(rawUrls: List<String>): List<String> {
+      val cleaned =
+        rawUrls
+          .mapNotNull { normalizeImageUrl(it) }
+          .filter {
+            !it.contains("emoji", ignoreCase = true) &&
+              !it.contains("/rsrc.php/", ignoreCase = true) &&
+              !it.contains("static.xx", ignoreCase = true) &&
+              (it.contains("fbcdn", ignoreCase = true) || it.contains("scontent", ignoreCase = true))
+          }
+          .distinct()
+      return cleaned
+        .filter { url ->
+          !Regex("(?i)(?:^|[/._-])(?:p|s)(?:32x32|40x40|48x48|50x50|60x60)(?:[/._-]|$)").containsMatchIn(url)
+        }
+        .ifEmpty { cleaned }
+    }
+
+    // 2a. Structured tree-walk on JSON script tags (application/json or Relay payloads)
+    val scriptContentRegex = Regex("(?is)<script\\b[^>]*>(.*?)</script>")
+    for (scriptMatch in scriptContentRegex.findAll(html)) {
+      if (results.size >= 40) break
+      val rawScript = scriptMatch.groupValues[1].trim()
+      if (!rawScript.startsWith("{")) continue
+      if (!rawScript.contains("\"message\"") && !rawScript.contains("\"story_message\"")) continue
+
+      val rootMap = runCatching { JsonMiniParser(rawScript).parseObject() }.getOrNull() ?: continue
+      walkRelayMapForStories(
+        value = rootMap,
+        inheritedTsSec = 0L,
+        inheritedPermalink = null,
+        pageUrl = pageUrl,
+        ytUrlRegex = ytUrlRegex,
+        filterPhotos = ::filterStoryPhotos,
+        seenText = seenText,
+        results = results,
+      )
+    }
+
+    if (results.size >= 40) return
+
+    // 2b. Balanced-brace "message"/"story_message" object scanner across inline scripts & JS blocks
+    val msgStartRegex = Regex("\"(?:message|story_message)\"\\s*:\\s*\\{")
+    val msgStarts = msgStartRegex.findAll(html).toList()
+    val extractedStarts = ArrayList<Pair<IntRange, String>>(msgStarts.size)
+    for (m in msgStarts) {
+      val openBrace = m.range.last
+      val balanced = extractBalancedJsonObject(html, openBrace) ?: continue
+      val (msgJsonStr, closeIdx) = balanced
+      val msgObj = runCatching { JsonMiniParser(msgJsonStr).parseObject() }.getOrNull() ?: continue
+      val textVal = (msgObj["text"] as? String)?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+      if (textVal.length >= 20) {
+        extractedStarts.add((m.range.first..closeIdx) to textVal)
+      }
+    }
+
+    extractedStarts.forEachIndexed { idx, (msgRange, decodedMsg) ->
+      if (results.size >= 40) return@forEachIndexed
+      val normMsgKey = decodedMsg.replace(Regex("\\s+"), " ").trim().lowercase().take(72)
+      if (!seenText.add(normMsgKey)) return@forEachIndexed
+
+      val prevMsgEnd = if (idx > 0) extractedStarts[idx - 1].first.last else 0
+      val nextMsgStart = if (idx + 1 < extractedStarts.size) extractedStarts[idx + 1].first.first else html.length
+      val windowStart = maxOf(prevMsgEnd, (msgRange.first - 2400).coerceAtLeast(0))
+      val windowEnd = minOf(nextMsgStart, (msgRange.last + 5000).coerceAtMost(html.length))
+      val windowSlice = html.substring(windowStart, windowEnd)
+
+      val permalink =
+        permalinkRegex.find(windowSlice)?.groupValues?.getOrNull(1)?.let { decodeJsonEscapes(it) }
+          ?: urlFallbackRegex.find(windowSlice)?.groupValues?.getOrNull(1)?.let { decodeJsonEscapes(it) }
+          ?: pageUrl
+      val rawPhotoCandidates =
+        imgUriRegex.findAll(windowSlice).map { decodeJsonEscapes(it.groupValues[1]) }.toList()
+      val relayPhotos = filterStoryPhotos(rawPhotoCandidates)
+      var imageUrl = relayPhotos.firstOrNull()
+      val nativeVideo =
+        nativeVideoRegex
+          .findAll(windowSlice)
+          .map { decodeJsonEscapes(it.groupValues[1]).trim() }
+          .firstOrNull { it.startsWith("http") }
+      val videoUrl = nativeVideo ?: ytUrlRegex.find(decodedMsg)?.value
+      if (imageUrl == null && videoUrl != null) {
+        imageUrl = youtubeThumbnailUrl(videoUrl)
+      }
+      val tsSec = creationTimeRegex.find(windowSlice)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+      val publishedAtMillis = if (tsSec > 0L) tsSec * 1000L else 0L
+      val dateLabel =
+        if (publishedAtMillis > 0L) formatNewsTimestamp(publishedAtMillis) else "Facebook"
+      val title =
+        if (decodedMsg.length > 88) decodedMsg.take(85).trimEnd() + "..."
+        else decodedMsg
+      val stableSuffix = (permalink + decodedMsg.take(40)).hashCode().toUInt()
+
+      results.add(
+        SchoolNewsItem(
+          id = "fb_json_${results.size}_$stableSuffix",
+          title = LocalizedText(kk = title, ru = title),
+          dateLabel = dateLabel,
+          category = LocalizedText(kk = "Facebook", ru = "Facebook"),
+          summary = LocalizedText(kk = decodedMsg, ru = decodedMsg),
+          imageUrl = imageUrl,
+          articleUrl = permalink,
+          isLiveFromWeb = true,
+          videoUrl = videoUrl,
+          publishedAtMillis = publishedAtMillis,
+          mediaUrls = relayPhotos,
+        )
+      )
+    }
+  }
+
+  private fun walkRelayMapForStories(
+    value: Any?,
+    inheritedTsSec: Long,
+    inheritedPermalink: String?,
+    pageUrl: String,
+    ytUrlRegex: Regex,
+    filterPhotos: (List<String>) -> List<String>,
+    seenText: MutableSet<String>,
+    results: MutableList<SchoolNewsItem>,
+  ) {
+    if (results.size >= 40 || value == null) return
+    when (value) {
+      is List<*> -> {
+        value.forEach {
+          walkRelayMapForStories(
+            value = it,
+            inheritedTsSec = inheritedTsSec,
+            inheritedPermalink = inheritedPermalink,
+            pageUrl = pageUrl,
+            ytUrlRegex = ytUrlRegex,
+            filterPhotos = filterPhotos,
+            seenText = seenText,
+            results = results,
+          )
+        }
+      }
+      is Map<*, *> -> {
+        val localTs =
+          ((value["creation_time"] as? Number)?.toLong()
+            ?: (value["publish_time"] as? Number)?.toLong()
+            ?: 0L)
+            .takeIf { it in 1_000_000_000L..9_999_999_999L }
+            ?: inheritedTsSec
+        val localLink =
+          ((value["permalink_url"] as? String)
+            ?: (value["www_url"] as? String)
+            ?: (value["url"] as? String)?.takeIf {
+              it.contains("/posts/") ||
+                it.contains("/permalink") ||
+                it.contains("/videos/") ||
+                it.contains("/reel/") ||
+                it.contains("story_fbid=") ||
+                it.contains("pfbid")
+            })
+            ?.trim()
+            ?.takeIf { it.startsWith("http") }
+            ?: inheritedPermalink
+
+        // If this map looks like a story container (has attachments or creation_time or permalink alongside story/message),
+        // harvest message + media from the subtree together so each post keeps its exact photo/video/date.
+        val directMsgMap =
+          (value["message"] as? Map<*, *>)
+            ?: (value["story_message"] as? Map<*, *>)
+        val nestedStoryMap = value["story"] as? Map<*, *>
+        val nestedStoryMsgMap =
+          (nestedStoryMap?.get("message") as? Map<*, *>)
+            ?: (nestedStoryMap?.get("story_message") as? Map<*, *>)
+
+        val isStoryContainer =
+          (value.containsKey("attachments") ||
+            value.containsKey("creation_time") ||
+            value.containsKey("publish_time") ||
+            value.containsKey("permalink_url") ||
+            value.containsKey("comet_sections")) &&
+            (directMsgMap != null || nestedStoryMsgMap != null)
+
+        if (isStoryContainer) {
+          val msgText =
+            ((directMsgMap?.get("text") as? String)
+              ?: (nestedStoryMsgMap?.get("text") as? String))
+              ?.replace(Regex("\\s+"), " ")
+              ?.trim()
+              .orEmpty()
+          val normMsgKey = msgText.replace(Regex("\\s+"), " ").trim().lowercase().take(72)
+          if (msgText.length >= 20 && seenText.add(normMsgKey)) {
+            val rawPhotos = mutableListOf<String>()
+            val videos = mutableListOf<String>()
+            var bestTs = localTs
+            var bestPermalink = localLink
+
+            fun collectSubtreeMedia(node: Any?) {
+              when (node) {
+                is List<*> -> node.forEach(::collectSubtreeMedia)
+                is Map<*, *> -> {
+                  if (bestTs == 0L) {
+                    val t =
+                      (node["creation_time"] as? Number)?.toLong()
+                        ?: (node["publish_time"] as? Number)?.toLong()
+                        ?: 0L
+                    if (t in 1_000_000_000L..9_999_999_999L) bestTs = t
+                  }
+                  if (bestPermalink == null) {
+                    val p =
+                      (node["permalink_url"] as? String)
+                        ?: (node["www_url"] as? String)
+                    if (!p.isNullOrBlank() && p.startsWith("http")) bestPermalink = p
+                  }
+                  for (k in listOf("uri", "url", "src", "full_picture", "image_src")) {
+                    val s = node[k] as? String
+                    if (!s.isNullOrBlank() && s.startsWith("http")) rawPhotos.add(s)
+                  }
+                  for (vk in listOf(
+                    "playable_url_quality_hd",
+                    "playable_url",
+                    "browser_native_hd_url",
+                    "browser_native_sd_url",
+                    "hd_src",
+                    "sd_src",
+                  )) {
+                    val v = node[vk] as? String
+                    if (!v.isNullOrBlank() && v.startsWith("http")) videos.add(v)
+                  }
+                  node.values.forEach(::collectSubtreeMedia)
+                }
+              }
+            }
+            collectSubtreeMedia(value)
+
+            val relayPhotos = filterPhotos(rawPhotos)
+            val videoUrl = videos.firstOrNull() ?: ytUrlRegex.find(msgText)?.value
+            val imageUrl = relayPhotos.firstOrNull() ?: youtubeThumbnailUrl(videoUrl)
+            val postUrl = bestPermalink ?: pageUrl
+            val publishedAtMillis = if (bestTs > 0L) bestTs * 1000L else 0L
+            val dateLabel =
+              if (publishedAtMillis > 0L) formatNewsTimestamp(publishedAtMillis) else "Facebook"
+            val title = if (msgText.length > 88) msgText.take(85).trimEnd() + "..." else msgText
+            val stableSuffix = (postUrl + msgText.take(40)).hashCode().toUInt()
+
+            results.add(
+              SchoolNewsItem(
+                id = "fb_json_${results.size}_$stableSuffix",
+                title = LocalizedText(kk = title, ru = title),
+                dateLabel = dateLabel,
+                category = LocalizedText(kk = "Facebook", ru = "Facebook"),
+                summary = LocalizedText(kk = msgText, ru = msgText),
+                imageUrl = imageUrl,
+                articleUrl = postUrl,
+                isLiveFromWeb = true,
+                videoUrl = videoUrl,
+                publishedAtMillis = publishedAtMillis,
+                mediaUrls = relayPhotos,
+              )
+            )
+            return
+          }
+        }
+
+        value.values.forEach { child ->
+          walkRelayMapForStories(
+            value = child,
+            inheritedTsSec = localTs,
+            inheritedPermalink = localLink,
+            pageUrl = pageUrl,
+            ytUrlRegex = ytUrlRegex,
+            filterPhotos = filterPhotos,
+            seenText = seenText,
+            results = results,
+          )
+        }
+      }
+    }
   }
 
   internal fun extractHtmlImageUrls(
@@ -2206,8 +2752,10 @@ class SchoolRepository(
           val req =
             Request.Builder()
               .url(item.articleUrl)
+              .cacheControl(CacheControl.FORCE_NETWORK)
               .header("User-Agent", mobileUa)
               .header("Accept-Language", acceptLang)
+              .header("Cache-Control", "no-cache, no-store, max-age=0")
               .build()
           client.newCall(req).execute().use { resp ->
             val pageHtml = resp.body?.string().orEmpty()

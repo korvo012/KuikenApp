@@ -83,7 +83,7 @@ class KuikenApplication : Application(), ImageLoaderFactory {
           .maxSizePercent(0.03)
           .build()
       }
-      .crossfade(true)
+      .crossfade(120)
       .build()
   }
 }
