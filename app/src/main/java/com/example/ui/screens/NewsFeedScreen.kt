@@ -53,7 +53,6 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.ZoomIn
@@ -166,7 +165,6 @@ fun NewsFeedScreen(
   var searchQuery by rememberSaveable { mutableStateOf("") }
   var editingNews by remember { mutableStateOf<SchoolNewsItem?>(null) }
   var showNewsDialog by remember { mutableStateOf(false) }
-  var showFbConfigDialog by remember { mutableStateOf(false) }
   var selectedPost by remember { mutableStateOf<SchoolNewsItem?>(null) }
   var showSignInPromptDialog by remember { mutableStateOf(false) }
   var isGoogleSigningIn by remember { mutableStateOf(false) }
@@ -387,22 +385,6 @@ fun NewsFeedScreen(
         )
       }
 
-      item(key = "feed_social_bar") {
-        NewsSocialAuthBar(
-          currentUser = currentUser,
-          displayName = userDisplayName.ifBlank { strings.newsSocialDefaultRole },
-          roleLabel = userRoleLabel,
-          strings = strings,
-          isSigningIn = isGoogleSigningIn,
-          authError = googleSignInError ?: socialError,
-          onDismissAuthError = {
-            googleSignInError = null
-            onDismissSocialError()
-          },
-          onSignInClick = { triggerGoogleSignIn() },
-        )
-      }
-
       if (uiState.isAdmin) {
         item(key = "feed_admin_bar") {
           LazyRow(
@@ -418,17 +400,6 @@ fun NewsFeedScreen(
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(text = strings.adminAddNewsBtn, style = MaterialTheme.typography.labelMedium)
-              }
-            }
-            item {
-              OutlinedButton(
-                onClick = { showFbConfigDialog = true },
-                modifier =
-                  Modifier.minimumInteractiveComponentSize().testTag("feed_admin_fb_config_btn"),
-              ) {
-                Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(text = strings.fbConfigBtnShort, style = MaterialTheme.typography.labelMedium)
               }
             }
             if (uiState.hasCustomNews) {
@@ -695,16 +666,6 @@ fun NewsFeedScreen(
         onUpsertNews(updated, publishToFacebook)
         showNewsDialog = false
       },
-    )
-  }
-
-  if (showFbConfigDialog && uiState.isAdmin) {
-    FacebookAutoConfigDialog(
-      uiState = uiState,
-      strings = strings,
-      onSaveConfig = onSaveFacebookConfig,
-      onResetConfig = onResetFacebookConfig,
-      onDismiss = { showFbConfigDialog = false },
     )
   }
 }

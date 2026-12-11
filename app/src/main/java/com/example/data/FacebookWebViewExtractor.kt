@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.SystemClock
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -17,8 +19,11 @@ import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -26,23 +31,36 @@ import kotlin.coroutines.resume
 
 /**
  * Extracts rendered public posts from https://www.facebook.com/<pageId> using an offscreen
- * Chromium WebView, scrolling across multiple ticks to collect both recent and older posts.
+ * WebView configured for low memory & software rendering, scrolling across multiple ticks to
+ * collect recent and older posts while protecting against Chromium renderer crashes.
  */
 object FacebookWebViewExtractor {
   private const val DESKTOP_CHROME_UA =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+  private const val MOBILE_CHROME_UA =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+  private const val CRASH_COOLDOWN_MS = 600_000L
+  private const val VIEW_WIDTH = 540
+  private const val VIEW_HEIGHT = 1280
+
+  private val scrapeMutex = Mutex()
+  @Volatile private var rendererCooldownUntilElapsedMs: Long = 0L
+
+  private data class WebAttemptOutcome(
+    val items: List<SchoolNewsItem>,
+    val rendererCrashed: Boolean,
+  )
 
   private const val PREPARE_AND_SCROLL_JS = """
     (function() {
       try {
-        // Close dismissible login/cookie modal overlays if present
         var closeBtns = document.querySelectorAll(
           '[role="dialog"] [aria-label="Close"], [role="dialog"] [aria-label="Жабу"], [role="dialog"] [aria-label="Закрыть"], div[aria-label="Close"][role="button"]'
         );
         for (var i = 0; i < closeBtns.length; i++) {
           try { closeBtns[i].click(); } catch (_) {}
         }
-        // Expand truncated "See more" / "Толығырақ" buttons inside posts (non-navigation only)
         var buttons = document.querySelectorAll('div[role="article"] div[role="button"], article div[role="button"]');
         for (var b = 0; b < buttons.length; b++) {
           var btn = buttons[b];
@@ -59,17 +77,39 @@ object FacebookWebViewExtractor {
   private const val SCROLL_DOWN_JS = """
     (function() {
       try {
-        window.scrollBy(0, 1600);
-        if (document.documentElement) document.documentElement.scrollTop += 1600;
-        if (document.body) document.body.scrollTop += 1600;
+        window.scrollBy(0, 1200);
+        if (document.documentElement) document.documentElement.scrollTop += 1200;
+        if (document.body) document.body.scrollTop += 1200;
         var scrollables = document.querySelectorAll('.uiScrollableAreaWrap, [style*="overflow"]');
         for (var i = 0; i < scrollables.length; i++) {
           var s = scrollables[i];
           if (s.scrollHeight > s.clientHeight + 40) {
-            s.scrollTop += 1400;
+            s.scrollTop += 1100;
           }
         }
       } catch (_) {}
+    })();
+  """
+
+  // Collect only compact Relay JSON <script> tags containing posts (capped well below 1MB Binder IPC limit)
+  private const val EXTRACT_RELAY_SCRIPTS_JS = """
+    (function() {
+      try {
+        var scripts = document.querySelectorAll('script[type="application/json"]');
+        var out = [];
+        var total = 0;
+        for (var i = 0; i < scripts.length; i++) {
+          var txt = scripts[i].textContent || '';
+          if (txt.length < 40 || txt.length > 140000) continue;
+          if (txt.indexOf('"message"') === -1 && txt.indexOf('"story_message"') === -1) continue;
+          if (total + txt.length > 180000) break;
+          out.push('<script type="application/json">' + txt + '</script>');
+          total += txt.length;
+        }
+        return out.join('\n');
+      } catch (_) {
+        return '';
+      }
     })();
   """
 
@@ -83,11 +123,10 @@ object FacebookWebViewExtractor {
             'div[data-pagelet^="FeedUnit"], div[role="article"], article, div.userContentWrapper, div._1dwg, div[data-ft], div[data-tracking-duration-id]'
           )
         );
-        for (var i = 0; i < containers.length && results.length < 40; i++) {
+        for (var i = 0; i < containers.length && results.length < 36; i++) {
           var el = containers[i];
           if (!el) continue;
           if (el.closest && el.closest('[role="dialog"]')) continue;
-          // Skip nested comment articles inside a parent post container
           if (el.parentElement && el.parentElement.closest &&
               el.parentElement.closest('div[data-pagelet^="FeedUnit"], div[role="article"], article')) {
             continue;
@@ -218,66 +257,93 @@ object FacebookWebViewExtractor {
     targetMinPosts: Int = 10,
     maxScrollSteps: Int = 7,
   ): List<SchoolNewsItem> {
-    val cleanPageId = pageId.trim().ifBlank { SchoolRepository.DEFAULT_FACEBOOK_PAGE_ID }
-    val fbPageUrl = "https://www.facebook.com/$cleanPageId/"
-    val encodedPageUrl = URLEncoder.encode("https://www.facebook.com/$cleanPageId", "UTF-8")
-    // Full page URLs load multiple timeline posts cleanly on scroll; plugins/page.php serves as backup
-    val targetUrls =
-      listOf(
-        "https://www.facebook.com/$cleanPageId/",
-        "https://m.facebook.com/$cleanPageId",
-        "https://www.facebook.com/plugins/page.php?href=$encodedPageUrl&tabs=timeline&width=500&height=2400&small_header=false&adapt_container_width=true&hide_cover=false&show_facepile=false",
-      )
+    if (DeviceRuntimeEnv.isEmulatorEnvironment()) {
+      diagnostics.add("FB WebView skipped: emulator environment")
+      return emptyList()
+    }
+    return scrapeMutex.withLock {
+      val nowElapsed = SystemClock.elapsedRealtime()
+      if (nowElapsed < rendererCooldownUntilElapsedMs) {
+        diagnostics.add("FB WebView skipped: renderer cooldown active")
+        return@withLock emptyList()
+      }
 
-    var collected = emptyList<SchoolNewsItem>()
-    for (targetUrl in targetUrls) {
-      val items =
-        tryUrlInWebView(
-          context = context.applicationContext,
-          targetUrl = targetUrl,
-          fbPageUrl = fbPageUrl,
-          repository = repository,
-          diagnostics = diagnostics,
-          targetMinPosts = targetMinPosts,
-          maxScrollSteps = maxScrollSteps,
+      val cleanPageId = pageId.trim().ifBlank { SchoolRepository.DEFAULT_FACEBOOK_PAGE_ID }
+      val fbPageUrl = "https://www.facebook.com/$cleanPageId/"
+      val encodedPageUrl = URLEncoder.encode("https://www.facebook.com/$cleanPageId", "UTF-8")
+
+      // Use only lighter embed/mobile views to minimize Chromium renderer memory pressure
+      val targets =
+        listOf(
+          "https://www.facebook.com/plugins/page.php?href=$encodedPageUrl&tabs=timeline&width=500&height=2400&small_header=false&adapt_container_width=true&hide_cover=false&show_facepile=false" to DESKTOP_CHROME_UA,
+          "https://m.facebook.com/$cleanPageId" to MOBILE_CHROME_UA,
         )
-      if (items.isNotEmpty()) {
-        collected = SchoolRepository.deduplicateFacebookItems(collected + items)
-        if (collected.size >= targetMinPosts) {
-          return collected
+
+      var collected = emptyList<SchoolNewsItem>()
+      for ((index, targetPair) in targets.withIndex()) {
+        val (targetUrl, userAgent) = targetPair
+        val outcome =
+          tryUrlInWebView(
+            context = context.applicationContext,
+            targetUrl = targetUrl,
+            userAgent = userAgent,
+            fbPageUrl = fbPageUrl,
+            repository = repository,
+            diagnostics = diagnostics,
+            targetMinPosts = targetMinPosts,
+            maxScrollSteps = maxScrollSteps,
+          )
+        if (outcome.items.isNotEmpty()) {
+          collected = SchoolRepository.deduplicateFacebookItems(collected + outcome.items)
+          if (collected.size >= targetMinPosts) {
+            return@withLock collected
+          }
+        }
+        if (outcome.rendererCrashed) {
+          rendererCooldownUntilElapsedMs = SystemClock.elapsedRealtime() + CRASH_COOLDOWN_MS
+          break
+        }
+        if (index < targets.lastIndex) {
+          delay(250L)
         }
       }
+      collected
     }
-    return collected
   }
 
   @SuppressLint("SetJavaScriptEnabled")
   private suspend fun tryUrlInWebView(
     context: Context,
     targetUrl: String,
+    userAgent: String,
     fbPageUrl: String,
     repository: SchoolRepository,
     diagnostics: MutableList<String>,
     targetMinPosts: Int,
     maxScrollSteps: Int,
-  ): List<SchoolNewsItem> =
-    withTimeoutOrNull(14_000L) {
+  ): WebAttemptOutcome {
+    val renderFailed = AtomicBoolean(false)
+    val disposed = AtomicBoolean(false)
+    var webViewRef: WebView? = null
+    return withTimeoutOrNull(14_000L) {
       withContext(Dispatchers.Main.immediate) {
-        var webView: WebView? = null
-        val disposed = AtomicBoolean(false)
         try {
           val pageFinished = CompletableDeferred<Unit>()
-          val renderFailed = AtomicBoolean(false)
 
           CookieManager.getInstance().setAcceptCookie(true)
 
           val wv =
             WebView(context).apply {
-              layoutParams = ViewGroup.LayoutParams(1080, 2400)
-              measure(1080, 2400)
-              layout(0, 0, 1080, 2400)
+              layoutParams = ViewGroup.LayoutParams(VIEW_WIDTH, VIEW_HEIGHT)
+              measure(
+                View.MeasureSpec.makeMeasureSpec(VIEW_WIDTH, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(VIEW_HEIGHT, View.MeasureSpec.EXACTLY),
+              )
+              layout(0, 0, VIEW_WIDTH, VIEW_HEIGHT)
+              setLayerType(View.LAYER_TYPE_SOFTWARE, null)
               CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
               if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
                 settings.safeBrowsingEnabled = false
               }
               settings.apply {
@@ -286,8 +352,14 @@ object FacebookWebViewExtractor {
                 cacheMode = WebSettings.LOAD_NO_CACHE
                 loadsImagesAutomatically = false
                 blockNetworkImage = true
+                mediaPlaybackRequiresUserGesture = true
+                allowFileAccess = false
+                allowContentAccess = false
+                @Suppress("DEPRECATION")
+                setGeolocationEnabled(false)
+                setSupportMultipleWindows(false)
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                userAgentString = DESKTOP_CHROME_UA
+                userAgentString = userAgent
               }
               webViewClient =
                 object : WebViewClient() {
@@ -315,51 +387,71 @@ object FacebookWebViewExtractor {
                     detail: RenderProcessGoneDetail?,
                   ): Boolean {
                     renderFailed.set(true)
+                    if (disposed.compareAndSet(false, true)) {
+                      runCatching {
+                        view?.stopLoading()
+                        (view?.parent as? ViewGroup)?.removeView(view)
+                        view?.removeAllViews()
+                        view?.destroy()
+                      }
+                    }
+                    webViewRef = null
                     if (!pageFinished.isCompleted) pageFinished.complete(Unit)
                     return true
                   }
                 }
             }
-          webView = wv
+          webViewRef = wv
           wv.loadUrl(targetUrl, mapOf("Cache-Control" to "no-cache"))
 
-          withTimeoutOrNull(5_500L) { pageFinished.await() }
-          if (renderFailed.get()) {
+          withTimeoutOrNull(6_000L) { pageFinished.await() }
+          if (renderFailed.get() || disposed.get()) {
             diagnostics.add("FB WebView ${SchoolRepository.sanitizeUrl(targetUrl)}: renderer exited")
-            return@withContext emptyList()
+            return@withContext WebAttemptOutcome(emptyList(), rendererCrashed = true)
           }
 
           var cumulative = emptyList<SchoolNewsItem>()
           var stagnantSteps = 0
 
           for (attempt in 0 until maxScrollSteps) {
-            delay(if (attempt == 0) 700L else 950L)
-            if (renderFailed.get()) break
+            delay(if (attempt == 0) 650L else 900L)
+            if (renderFailed.get() || disposed.get()) {
+              return@withContext WebAttemptOutcome(cumulative, rendererCrashed = true)
+            }
 
             val prevCount = cumulative.size
-            evalJs(wv, PREPARE_AND_SCROLL_JS)
+            evalJsSafe(wv, PREPARE_AND_SCROLL_JS, disposed, renderFailed)
             delay(150L)
+            if (renderFailed.get() || disposed.get()) {
+              return@withContext WebAttemptOutcome(cumulative, rendererCrashed = true)
+            }
 
-            val domJsonRaw = evalJs(wv, EXTRACT_JS)
+            val domJsonRaw = evalJsSafe(wv, EXTRACT_JS, disposed, renderFailed)
+            if (renderFailed.get() || disposed.get()) {
+              return@withContext WebAttemptOutcome(cumulative, rendererCrashed = true)
+            }
             val domItems = parseWebViewDomJson(domJsonRaw, fbPageUrl)
 
-            val htmlRaw =
-              evalJs(wv, "document.documentElement ? document.documentElement.outerHTML : ''")
-            val decodedHtml = decodeJsStringResult(htmlRaw)
-            val htmlItems =
-              if (decodedHtml.length > 500) {
-                repository.parseFacebookHtmlPosts(decodedHtml, fbPageUrl)
+            val relayItems =
+              if (attempt == 0 && domItems.size < 4) {
+                val relayHtmlRaw = evalJsSafe(wv, EXTRACT_RELAY_SCRIPTS_JS, disposed, renderFailed)
+                val decodedRelay = decodeJsStringResult(relayHtmlRaw)
+                if (decodedRelay.length > 60) {
+                  repository.parseFacebookHtmlPosts(decodedRelay, fbPageUrl)
+                } else {
+                  emptyList()
+                }
               } else {
                 emptyList()
               }
 
-            cumulative = SchoolRepository.deduplicateFacebookItems(cumulative + domItems + htmlItems)
+            cumulative = SchoolRepository.deduplicateFacebookItems(cumulative + domItems + relayItems)
 
             if (cumulative.size >= targetMinPosts) {
               diagnostics.add(
                 "FB WebView ${SchoolRepository.sanitizeUrl(targetUrl)}: ${cumulative.size} posts (scroll=$attempt)"
               )
-              return@withContext cumulative
+              return@withContext WebAttemptOutcome(cumulative, rendererCrashed = false)
             }
 
             if (cumulative.size == prevCount && attempt >= 2) {
@@ -371,43 +463,59 @@ object FacebookWebViewExtractor {
               stagnantSteps = 0
             }
 
-            evalJs(wv, SCROLL_DOWN_JS)
+            evalJsSafe(wv, SCROLL_DOWN_JS, disposed, renderFailed)
           }
 
           if (cumulative.isNotEmpty()) {
             diagnostics.add(
               "FB WebView ${SchoolRepository.sanitizeUrl(targetUrl)}: ${cumulative.size} posts"
             )
-            cumulative
+            WebAttemptOutcome(cumulative, rendererCrashed = renderFailed.get())
           } else {
             diagnostics.add("FB WebView ${SchoolRepository.sanitizeUrl(targetUrl)}: 0 posts after scroll")
-            emptyList()
+            WebAttemptOutcome(emptyList(), rendererCrashed = renderFailed.get())
           }
         } catch (t: Throwable) {
           diagnostics.add(
             "FB WebView ${SchoolRepository.sanitizeUrl(targetUrl)}: ${t.javaClass.simpleName}: ${t.message}"
           )
-          emptyList()
+          WebAttemptOutcome(emptyList(), rendererCrashed = renderFailed.get())
         } finally {
           if (disposed.compareAndSet(false, true)) {
-            runCatching {
-              webView?.apply {
-                stopLoading()
-                removeAllViews()
-                destroy()
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+              runCatching {
+                webViewRef?.apply {
+                  stopLoading()
+                  (parent as? ViewGroup)?.removeView(this)
+                  removeAllViews()
+                  destroy()
+                }
               }
+              webViewRef = null
             }
           }
         }
       }
-    }.orEmpty()
+    } ?: WebAttemptOutcome(emptyList(), rendererCrashed = renderFailed.get())
+  }
 
-  private suspend fun evalJs(webView: WebView, script: String): String =
-    suspendCancellableCoroutine { cont ->
-      webView.evaluateJavascript(script) { value ->
-        if (cont.isActive) cont.resume(value ?: "")
+  private suspend fun evalJsSafe(
+    webView: WebView,
+    script: String,
+    disposed: AtomicBoolean,
+    renderFailed: AtomicBoolean,
+  ): String {
+    if (disposed.get() || renderFailed.get()) return ""
+    return suspendCancellableCoroutine { cont ->
+      try {
+        webView.evaluateJavascript(script) { value ->
+          if (cont.isActive) cont.resume(value ?: "")
+        }
+      } catch (_: Throwable) {
+        if (cont.isActive) cont.resume("")
       }
     }
+  }
 
   private fun decodeJsStringResult(raw: String): String {
     if (raw.isBlank() || raw == "null") return ""
@@ -490,7 +598,7 @@ object FacebookWebViewExtractor {
           mediaUrls = mediaUrls,
         )
       )
-      if (results.size >= 40) break
+      if (results.size >= 36) break
     }
     return results
   }

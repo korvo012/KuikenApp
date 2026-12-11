@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
@@ -38,6 +39,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -68,6 +70,7 @@ import com.example.data.PdfCacheManager
 import com.example.model.AppLanguage
 import com.example.model.OlympiadPdfResource
 import com.example.ui.AppStrings
+import com.example.ui.IntentHelpers
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -204,13 +207,33 @@ internal fun InAppPdfViewerDialog(
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Button(
-                  onClick = { retryNonce++ },
-                  modifier = Modifier.minimumInteractiveComponentSize().testTag("pdf_retry_btn"),
+                Row(
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                  Spacer(modifier = Modifier.width(6.dp))
-                  Text(strings.retry)
+                  Button(
+                    onClick = { retryNonce++ },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("pdf_retry_btn"),
+                  ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(strings.retry)
+                  }
+                  OutlinedButton(
+                    onClick = {
+                      IntentHelpers.openUrlExternal(context, resource.pdfUrl, strings.noAppError)
+                    },
+                    modifier =
+                      Modifier.minimumInteractiveComponentSize().testTag("pdf_open_browser_btn"),
+                  ) {
+                    Icon(
+                      Icons.AutoMirrored.Filled.OpenInNew,
+                      contentDescription = null,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(strings.openExternalBrowser)
+                  }
                 }
               }
             }

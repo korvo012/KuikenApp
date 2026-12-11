@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -35,6 +37,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -42,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +78,9 @@ fun ContactsScreen(
   onLogoutLocal: () -> Unit,
   onSaveFacebookConfig: (String, String) -> Unit,
   onResetFacebookConfig: () -> Unit,
+  isNonAdminSignedIn: Boolean = false,
+  isVerifiedCloudAdmin: Boolean = false,
+  onOpenUsersDatabase: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -81,6 +88,12 @@ fun ContactsScreen(
   val facts = uiState.schoolFacts
   var showAdminLoginDialog by remember { mutableStateOf(false) }
   var showMapDialog by remember { mutableStateOf(false) }
+
+  LaunchedEffect(isNonAdminSignedIn) {
+    if (isNonAdminSignedIn) {
+      showAdminLoginDialog = false
+    }
+  }
 
   val spec = LocalResponsiveUiSpec.current
 
@@ -98,8 +111,10 @@ fun ContactsScreen(
       }
 
       item {
-        ElevatedCard(
+        OutlinedCard(
           modifier = Modifier.fillMaxWidth().testTag("school_passport_card"),
+          colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.3.dp, MaterialTheme.colorScheme.outlineVariant),
           shape = MaterialTheme.shapes.large,
         ) {
           Column(
@@ -195,13 +210,11 @@ fun ContactsScreen(
             testTag = "contact_website_tile",
             onClick = { onOpenPortalUrl(facts.websiteUrl) },
           )
-          ElevatedCard(
+          OutlinedCard(
             modifier = Modifier.fillMaxWidth().testTag("project_author_card"),
             shape = MaterialTheme.shapes.medium,
-            colors =
-              CardDefaults.elevatedCardColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
-              ),
+            colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.3.dp, MaterialTheme.colorScheme.outlineVariant),
           ) {
             Column(
               modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -293,13 +306,11 @@ fun ContactsScreen(
       }
 
       item {
-        ElevatedCard(
+        OutlinedCard(
           modifier = Modifier.fillMaxWidth().testTag("appearance_settings_card"),
           shape = MaterialTheme.shapes.large,
-          colors =
-            CardDefaults.elevatedCardColors(
-              containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-            ),
+          colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.3.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
           Column(
             modifier = Modifier.fillMaxWidth().padding(18.dp),
@@ -389,85 +400,135 @@ fun ContactsScreen(
         }
       }
 
-      item {
-        ElevatedCard(
-          modifier = Modifier.fillMaxWidth().testTag("contacts_admin_card"),
-          shape = MaterialTheme.shapes.large,
-          colors =
-            CardDefaults.elevatedCardColors(
-              containerColor =
-                if (uiState.isAdmin) MaterialTheme.colorScheme.tertiaryContainer
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-            ),
-        ) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+      if (uiState.isAdmin || isVerifiedCloudAdmin) {
+        item {
+          ElevatedCard(
+            modifier = Modifier.fillMaxWidth().testTag("contacts_users_database_card"),
+            shape = MaterialTheme.shapes.large,
+            colors =
+              CardDefaults.elevatedCardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+              ),
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(18.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-              Icon(
-                imageVector = Icons.Filled.AdminPanelSettings,
-                contentDescription = null,
-                tint =
-                  if (uiState.isAdmin) MaterialTheme.colorScheme.onTertiaryContainer
-                  else MaterialTheme.colorScheme.primary,
-              )
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text =
-                    if (uiState.isAdmin) strings.adminModeActiveTitle else strings.adminLoginDialogTitle,
-                  style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                  text =
-                    if (uiState.isAdmin) strings.adminModeSubtitle else strings.adminLoginHint,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-            }
-            if (uiState.isAdmin) {
-              HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-              FacebookAutoConfigSection(
-                uiState = uiState,
-                strings = strings,
-                onSaveConfig = onSaveFacebookConfig,
-                onResetConfig = onResetFacebookConfig,
-              )
-              HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-              OutlinedButton(
-                onClick = onLogoutLocal,
-                modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
               ) {
                 Icon(
-                  imageVector = Icons.AutoMirrored.Filled.Logout,
+                  imageVector = Icons.Filled.TableChart,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = strings.usersDbTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                  )
+                  Text(
+                    text = strings.usersDbSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+              Button(
+                onClick = onOpenUsersDatabase,
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("open_contacts_users_db_btn"),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.TableChart,
                   contentDescription = null,
                   modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(text = strings.signOutBtn)
+                Text(text = strings.usersDbOpenBtn)
               }
-            } else {
-              Button(
-                onClick = {
-                  onClearLocalErrors()
-                  showAdminLoginDialog = true
-                },
-                modifier =
-                  Modifier.fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("contacts_admin_login_btn"),
+            }
+          }
+        }
+      }
+
+      if (!isNonAdminSignedIn) {
+        item {
+          ElevatedCard(
+            modifier = Modifier.fillMaxWidth().testTag("contacts_admin_card"),
+            shape = MaterialTheme.shapes.large,
+            colors =
+              CardDefaults.elevatedCardColors(
+                containerColor =
+                  if (uiState.isAdmin) MaterialTheme.colorScheme.tertiaryContainer
+                  else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+              ),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(18.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
               ) {
                 Icon(
                   imageVector = Icons.Filled.AdminPanelSettings,
                   contentDescription = null,
-                  modifier = Modifier.size(18.dp),
+                  tint =
+                    if (uiState.isAdmin) MaterialTheme.colorScheme.onTertiaryContainer
+                    else MaterialTheme.colorScheme.primary,
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(text = strings.adminLoginBtn)
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text =
+                      if (uiState.isAdmin) strings.adminModeActiveTitle else strings.adminLoginDialogTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                  )
+                  Text(
+                    text =
+                      if (uiState.isAdmin) strings.adminModeSubtitle else strings.adminLoginHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+              if (uiState.isAdmin) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                OutlinedButton(
+                  onClick = onLogoutLocal,
+                  modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
+                ) {
+                  Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Logout,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(text = strings.signOutBtn)
+                }
+              } else {
+                Button(
+                  onClick = {
+                    onClearLocalErrors()
+                    showAdminLoginDialog = true
+                  },
+                  modifier =
+                    Modifier.fillMaxWidth()
+                      .minimumInteractiveComponentSize()
+                      .testTag("contacts_admin_login_btn"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.AdminPanelSettings,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(text = strings.adminLoginBtn)
+                }
               }
             }
           }
@@ -478,7 +539,7 @@ fun ContactsScreen(
     }
   }
 
-  if (showAdminLoginDialog) {
+  if (showAdminLoginDialog && !isNonAdminSignedIn) {
     AdminLoginDialog(
       strings = strings,
       isAdmin = uiState.isAdmin,
@@ -538,7 +599,8 @@ private fun StatBadge(
 ) {
   Surface(
     modifier = modifier,
-    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     shape = MaterialTheme.shapes.medium,
   ) {
     Row(
@@ -549,19 +611,19 @@ private fun StatBadge(
       Icon(
         imageVector = icon,
         contentDescription = label,
-        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+        tint = MaterialTheme.colorScheme.primary,
         modifier = Modifier.size(22.dp),
       )
       Column {
         Text(
           text = value,
           style = MaterialTheme.typography.titleMedium,
-          color = MaterialTheme.colorScheme.onSecondaryContainer,
+          color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
           text = label,
           style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
         )
@@ -578,13 +640,15 @@ private fun ContactActionTile(
   testTag: String,
   onClick: () -> Unit,
 ) {
-  ElevatedCard(
+  OutlinedCard(
     modifier =
       Modifier.fillMaxWidth()
         .minimumInteractiveComponentSize()
         .clip(MaterialTheme.shapes.medium)
         .clickable(onClick = onClick)
         .testTag(testTag),
+    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant),
     shape = MaterialTheme.shapes.medium,
   ) {
     Row(

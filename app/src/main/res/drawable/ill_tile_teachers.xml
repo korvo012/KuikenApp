@@ -1,0 +1,42 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <!-- Background geometric circle -->
+    <path
+        android:fillColor="#DBE8FF"
+        android:pathData="M62,14 A42,42 0 1,1 61.9,14 Z" />
+    <!-- Classroom chalkboard -->
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M24,26 L98,26 Q104,26 104,32 L104,76 Q104,82 98,82 L24,82 Q18,82 18,76 L18,32 Q18,26 24,26 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.22"
+        android:pathData="M25,33 L97,33 L97,75 L25,75 Z" />
+    <!-- Board stand / tray -->
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M14,80 L108,80 L108,85 L14,85 Z" />
+    <!-- Teacher head & shoulders -->
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M48,54 A10,10 0 1,1 47.9,54 Z" />
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M28,104 C28,87 38,80 48,80 C58,80 68,87 68,104 Z" />
+    <!-- Graduation cap accent top-right -->
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M78,42 L94,48 L78,54 L62,48 Z" />
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M68,52 L68,61 C68,64 88,64 88,61 L88,52 L78,56 Z" />
+    <!-- Board math/chalk lines -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M66,68 L92,68 M30,42 L44,42 M30,49 L39,49" />
+</vector>

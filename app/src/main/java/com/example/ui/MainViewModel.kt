@@ -1,11 +1,21 @@
 package com.example.ui
 
+import android.Manifest
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.runtime.Immutable
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.ClassScheduleBundle
 import com.example.data.ClassScheduleRepository
+import com.example.data.DeviceRuntimeEnv
 import com.example.data.FacebookWebViewExtractor
 import com.example.data.LocalRegistrationRecord
 import com.example.data.ScheduleMutationHelper
@@ -24,11 +34,14 @@ import com.example.model.SchoolNewsItem
 import com.example.model.SchoolShift
 import com.example.model.TeacherLessonItem
 import com.example.model.TeacherSchedule
+import com.example.model.TestAttemptRecord
 import com.example.model.ThemePreference
 import com.example.notifications.LessonReminderScheduler
 import com.example.notifications.LockScreenScheduleNotifier
 import com.example.widget.KuikenScheduleWidget
 import com.example.widget.KuikenTeacherWidget
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.Calendar
 import java.util.Collections
 import kotlinx.coroutines.Dispatchers
@@ -86,6 +99,43 @@ data class PortalTarget(
   val requestNonce: Long = 0L,
 )
 
+enum class RecoveryStep {
+  FIND_ACCOUNT,
+  VERIFY_CODE,
+  NEW_PASSWORD,
+  SUCCESS,
+}
+
+enum class RecoveryChannel {
+  PHONE,
+  EMAIL,
+}
+
+@Immutable
+data class PasswordRecoveryUiState(
+  val step: RecoveryStep = RecoveryStep.FIND_ACCOUNT,
+  val identifierInput: String = "",
+  val channel: RecoveryChannel = RecoveryChannel.PHONE,
+  val matchedUserId: String? = null,
+  val matchedFullName: String? = null,
+  val maskedPhone: String = "",
+  val maskedEmail: String = "",
+  val hasPhone: Boolean = false,
+  val hasEmail: Boolean = false,
+  val inAppCodePreview: String? = null,
+  val expiresAtMillis: Long = 0L,
+  val remainingAttempts: Int = 5,
+  val errorMessage: String? = null,
+  val isProcessing: Boolean = false,
+)
+
+@Immutable
+data class PasswordChangeUiState(
+  val isProcessing: Boolean = false,
+  val errorMessage: String? = null,
+  val successMessage: String? = null,
+)
+
 @Immutable
 data class MainUiState(
   val language: AppLanguage = AppLanguage.KK,
@@ -123,6 +173,8 @@ data class MainUiState(
   val remindersEnabled: Boolean = false,
   val lockScreenWidgetEnabled: Boolean = false,
   val nextReminderText: String? = null,
+  val testHistory: List<TestAttemptRecord> = emptyList(),
+  val authFocusNonce: Long = 0L,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -161,6 +213,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private val _facebookEventFlow = MutableStateFlow<FacebookPublishEvent?>(null)
   val facebookEvent: StateFlow<FacebookPublishEvent?> = _facebookEventFlow.asStateFlow()
 
+  private val _recoveryStateFlow = MutableStateFlow(PasswordRecoveryUiState())
+  val recoveryState: StateFlow<PasswordRecoveryUiState> = _recoveryStateFlow.asStateFlow()
+  private val _passwordChangeStateFlow = MutableStateFlow(PasswordChangeUiState())
+  val passwordChangeState: StateFlow<PasswordChangeUiState> = _passwordChangeStateFlow.asStateFlow()
+  private var activeOtpHash: String? = null
+  private var activeOtpSalt: String? = null
+  private val otpSecureRandom = SecureRandom()
+
   private val selectedShiftFlow = MutableStateFlow(_bellClockFlow.value.activeShift)
   private val newsStateFlow = MutableStateFlow<NewsUiState>(NewsUiState.Loading)
   private val selectedCategoryFlow = MutableStateFlow(SchoolLifeCategory.ALL)
@@ -168,6 +228,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private val queryFlow = MutableStateFlow("")
   private val portalTargetFlow = MutableStateFlow(PortalTarget(SchoolRepository.PORTAL_URL, 0L))
   private val activeDestinationFlow = MutableStateFlow(AppDestination.HOME)
+  private val authFocusNonceFlow = MutableStateFlow(0L)
   private val localLoginErrorFlow = MutableStateFlow(false)
   private val localRegErrorFlow = MutableStateFlow<String?>(null)
   private val baseBundleFlow = MutableStateFlow(ClassScheduleBundle(emptyMap(), emptyList()))
@@ -338,6 +399,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         computedScheduleDataFlow,
         selectionFlow,
         facebookConfigFlow,
+        prefsRepository.testHistoryFlow,
+        authFocusNonceFlow,
       ) { values ->
         @Suppress("UNCHECKED_CAST")
         val prefClock = values[0] as Quad<AppLanguage, ThemePreference, LiveBellSummary, SchoolShift>
@@ -351,6 +414,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val selection = values[7] as Pair<String, Int>
         @Suppress("UNCHECKED_CAST")
         val fbConfig = values[8] as Pair<String, String>
+        @Suppress("UNCHECKED_CAST")
+        val testHistory = values[9] as List<TestAttemptRecord>
+        val authFocusNonce = values[10] as Long
 
         val (lang, theme, bell, shift) = prefClock
         latestFirstShift = schedData.firstShift
@@ -426,6 +492,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           remindersEnabled = schedData.remindersEnabled,
           lockScreenWidgetEnabled = schedData.lockScreenWidgetEnabled,
           nextReminderText = schedData.nextReminderText,
+          testHistory = testHistory,
+          authFocusNonce = authFocusNonce,
         )
       }
       .stateIn(
@@ -444,7 +512,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           ),
       )
 
+  val cloudNonAdminPurgeDone: StateFlow<Boolean?> =
+    prefsRepository.isCloudNonAdminPurgeDoneFlow
+      .map<Boolean, Boolean?> { it }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
   init {
+    viewModelScope.launch {
+      prefsRepository.purgeNonAdminAccountsOnUpgradeIfNeeded()
+    }
     refreshNews(AppLanguage.KK)
     syncOnlineTime()
     startBellTicker()
@@ -464,15 +540,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { classScheduleRepository.loadBundleFromAssets(getApplication()) }
           .getOrDefault(ClassScheduleBundle(emptyMap(), emptyList()))
       baseBundleFlow.value = bundle
+      val activeStudentClass =
+        prefsRepository.localRegistrationFlow.first()
+          ?.takeIf { it.isLoggedIn && !it.isAdmin }
+          ?.schoolClass
+          ?.trim()
+          ?.takeIf { it.isNotBlank() }
+      val matchedActiveClass =
+        activeStudentClass?.let { findMatchingScheduleClassName(it, bundle.classes) }
       val savedClass = prefsRepository.selectedClassNameFlow.first()
-      if (savedClass != null && bundle.classes.any { it.className == savedClass }) {
-        selectedClassNameFlow.value = savedClass
-      } else if (bundle.classes.isNotEmpty() && bundle.classes.none { it.className == selectedClassNameFlow.value }) {
-        val fallbackClass = bundle.classes.first().className
-        selectedClassNameFlow.value = fallbackClass
-        prefsRepository.setSelectedClassName(fallbackClass)
-      } else {
-        prefsRepository.setSelectedClassName(selectedClassNameFlow.value)
+      val matchedSavedClass =
+        savedClass?.let { findMatchingScheduleClassName(it, bundle.classes) }
+      when {
+        matchedActiveClass != null -> {
+          selectedClassNameFlow.value = matchedActiveClass
+          prefsRepository.setSelectedClassName(matchedActiveClass)
+        }
+        matchedSavedClass != null -> {
+          selectedClassNameFlow.value = matchedSavedClass
+          if (matchedSavedClass != savedClass) {
+            prefsRepository.setSelectedClassName(matchedSavedClass)
+          }
+        }
+        bundle.classes.isNotEmpty() &&
+          bundle.classes.none { it.className == selectedClassNameFlow.value } -> {
+          val fallbackClass = bundle.classes.first().className
+          selectedClassNameFlow.value = fallbackClass
+          prefsRepository.setSelectedClassName(fallbackClass)
+        }
+        else -> {
+          prefsRepository.setSelectedClassName(selectedClassNameFlow.value)
+        }
       }
       LessonReminderScheduler.scheduleFromPrefs(getApplication())
       LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
@@ -546,16 +644,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             language = language,
             pageIdOverride = savedPageId,
             graphTokenOverride = savedToken,
-            webFallbackFetcher = { targetPageId, diagnostics ->
-              FacebookWebViewExtractor.fetchPublicFacebookItems(
-                context = getApplication(),
-                pageId = targetPageId,
-                repository = schoolRepository,
-                diagnostics = diagnostics,
-                targetMinPosts = 12,
-                maxScrollSteps = 8,
-              )
-            },
+            webFallbackFetcher =
+              if (DeviceRuntimeEnv.isEmulatorEnvironment()) {
+                null
+              } else {
+                { targetPageId, diagnostics ->
+                  if (lastNewsSyncTimestampMs == 0L) {
+                    delay(400L)
+                  }
+                  FacebookWebViewExtractor.fetchPublicFacebookItems(
+                    context = getApplication(),
+                    pageId = targetPageId,
+                    repository = schoolRepository,
+                    diagnostics = diagnostics,
+                    targetMinPosts = 12,
+                    maxScrollSteps = 8,
+                  )
+                }
+              },
           )
         lastNewsSyncTimestampMs = System.currentTimeMillis()
         nextGraphPageUrl = result.nextPageUrl
@@ -660,22 +766,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           return@launch
         }
 
-        val diag = Collections.synchronizedList(mutableListOf<String>())
-        val desiredTotal = startState.items.size + NEWS_PAGE_STEP + 2
-        val olderWebItems =
-          runCatching {
-            FacebookWebViewExtractor.fetchPublicFacebookItems(
-              context = getApplication(),
+        val olderItems =
+          if (DeviceRuntimeEnv.isEmulatorEnvironment()) {
+            schoolRepository.fetchOlderPublicFacebookPosts(
               pageId = activePageId,
-              repository = schoolRepository,
-              diagnostics = diag,
-              targetMinPosts = desiredTotal,
-              maxScrollSteps = 12,
+              language = uiState.value.language,
             )
-          }.getOrDefault(emptyList())
+          } else {
+            val diag = Collections.synchronizedList(mutableListOf<String>())
+            val desiredTotal = startState.items.size + NEWS_PAGE_STEP + 2
+            runCatching {
+              FacebookWebViewExtractor.fetchPublicFacebookItems(
+                context = getApplication(),
+                pageId = activePageId,
+                repository = schoolRepository,
+                diagnostics = diag,
+                targetMinPosts = desiredTotal,
+                maxScrollSteps = 12,
+              )
+            }.getOrDefault(emptyList())
+          }
 
         val latestState = newsStateFlow.value as? NewsUiState.Success ?: return@launch
-        val merged = SchoolRepository.deduplicateFacebookItems(latestState.items + olderWebItems)
+        val merged = SchoolRepository.deduplicateFacebookItems(latestState.items + olderItems)
         if (merged.size <= latestState.items.size) {
           publicPaginationExhausted = true
         }
@@ -748,6 +861,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       prefsRepository.setSelectedClassName(className)
       LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
+    }
+  }
+
+  fun applyStudentClassScheduleIfPresent(rawClass: String) {
+    val clean = rawClass.trim()
+    if (clean.isBlank()) return
+    val availableClasses = uiState.value.classSchedules.ifEmpty { baseBundleFlow.value.classes }
+    val matched = findMatchingScheduleClassName(clean, availableClasses)
+    if (matched != null) {
+      selectedClassNameFlow.value = matched
+      viewModelScope.launch {
+        prefsRepository.setSelectedClassName(matched)
+        LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
+      }
+    } else if (availableClasses.isEmpty()) {
+      viewModelScope.launch {
+        prefsRepository.setSelectedClassName(clean)
+      }
     }
   }
 
@@ -834,6 +965,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     areaName: String,
     latitude: Double,
     longitude: Double,
+    birthDate: String = "",
+    gender: String = "",
+    schoolClass: String = "",
+    teachingSubject: String = "",
   ) {
     viewModelScope.launch {
       localLoginErrorFlow.value = false
@@ -849,17 +984,88 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           areaName = areaName,
           latitude = latitude,
           longitude = longitude,
+          birthDate = birthDate,
+          gender = gender,
+          schoolClass = schoolClass,
+          teachingSubject = teachingSubject,
         )
-      if (res.isFailure) {
-        localRegErrorFlow.value = stringsFor(uiState.value.language).reservedAdminLoginError
+      if (res.isSuccess) {
+        if (schoolClass.isNotBlank()) {
+          applyStudentClassScheduleIfPresent(schoolClass)
+        }
+      } else {
+        val s = stringsFor(uiState.value.language)
+        localRegErrorFlow.value =
+          when (res.exceptionOrNull()?.message) {
+            "DUPLICATE_PHONE" -> s.duplicatePhoneError
+            "DUPLICATE_EMAIL" -> s.duplicateEmailError
+            "DUPLICATE_LOGIN" -> s.duplicateLoginError
+            else -> s.reservedAdminLoginError
+          }
       }
     }
   }
 
   fun loginLocal(login: String, rawPassword: String) {
+    val cleanLogin = login.trim()
+    val hasGoogleUser =
+      try {
+        com.google.firebase.auth.FirebaseAuth.getInstance().currentUser != null
+      } catch (_: Throwable) {
+        false
+      }
+    val hasNonAdminLocal =
+      uiState.value.localRegistration?.isLoggedIn == true && !uiState.value.isAdmin
+    if (cleanLogin.equals(UserPrefsRepository.ADMIN_LOGIN, ignoreCase = true) &&
+      (hasGoogleUser || hasNonAdminLocal)
+    ) {
+      localLoginErrorFlow.value = true
+      return
+    }
     viewModelScope.launch {
       val ok = prefsRepository.loginLocal(login, rawPassword)
       localLoginErrorFlow.value = !ok
+      if (ok) {
+        val activeClass = prefsRepository.localRegistrationFlow.first()?.schoolClass.orEmpty()
+        if (activeClass.isNotBlank()) {
+          applyStudentClassScheduleIfPresent(activeClass)
+        }
+      }
+    }
+  }
+
+  fun resetPasswordChangeState() {
+    _passwordChangeStateFlow.value = PasswordChangeUiState()
+  }
+
+  fun changeLocalPassword(
+    userId: String,
+    currentPassword: String,
+    newPassword: String,
+    confirmPassword: String,
+  ) {
+    val strings = stringsFor(uiState.value.language)
+    val cleanNew = newPassword.trim()
+    if (cleanNew.length < 4 || cleanNew != confirmPassword.trim()) {
+      _passwordChangeStateFlow.value =
+        PasswordChangeUiState(errorMessage = strings.recoveryPasswordMismatchError)
+      return
+    }
+    viewModelScope.launch {
+      _passwordChangeStateFlow.value = PasswordChangeUiState(isProcessing = true)
+      val res = prefsRepository.changeLocalAccountPassword(userId, currentPassword, cleanNew)
+      _passwordChangeStateFlow.value =
+        if (res.isSuccess) {
+          PasswordChangeUiState(successMessage = strings.profilePasswordChangedSuccess)
+        } else {
+          val err =
+            if (res.exceptionOrNull()?.message == "WRONG_CURRENT_PASSWORD") {
+              strings.profileWrongCurrentPasswordError
+            } else {
+              strings.recoveryPasswordMismatchError
+            }
+          PasswordChangeUiState(errorMessage = err)
+        }
     }
   }
 
@@ -873,6 +1079,280 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       localLoginErrorFlow.value = false
       localRegErrorFlow.value = null
       prefsRepository.logoutLocal()
+    }
+  }
+
+  fun deleteAllNonAdminLocalAccounts() {
+    viewModelScope.launch {
+      localLoginErrorFlow.value = false
+      localRegErrorFlow.value = null
+      prefsRepository.deleteAllNonAdminLocalAccounts()
+    }
+  }
+
+  fun markCloudNonAdminPurgeDone() {
+    viewModelScope.launch {
+      prefsRepository.markCloudNonAdminPurgeDone()
+    }
+  }
+
+  fun navigateToHomeAuth() {
+    activeDestinationFlow.value = AppDestination.HOME
+    authFocusNonceFlow.value = System.currentTimeMillis()
+  }
+
+  fun saveTestAttempt(attempt: TestAttemptRecord) {
+    viewModelScope.launch {
+      prefsRepository.addTestAttempt(attempt)
+    }
+  }
+
+  fun clearTestHistory(userId: String) {
+    if (userId.isBlank()) return
+    viewModelScope.launch {
+      prefsRepository.clearTestHistory(userId)
+    }
+  }
+
+  fun resetPasswordRecoveryState() {
+    activeOtpHash = null
+    activeOtpSalt = null
+    _recoveryStateFlow.value = PasswordRecoveryUiState()
+  }
+
+  fun startPasswordRecovery(identifier: String, preferredChannel: RecoveryChannel) {
+    val cleanId = identifier.trim()
+    val strings = stringsFor(uiState.value.language)
+    if (cleanId.isBlank()) {
+      _recoveryStateFlow.value =
+        _recoveryStateFlow.value.copy(
+          identifierInput = identifier,
+          errorMessage = strings.recoveryAccountNotFoundError,
+        )
+      return
+    }
+    viewModelScope.launch {
+      _recoveryStateFlow.value =
+        _recoveryStateFlow.value.copy(
+          identifierInput = cleanId,
+          isProcessing = true,
+          errorMessage = null,
+        )
+      val matched = prefsRepository.findLocalAccountForRecovery(cleanId)
+      if (matched == null) {
+        _recoveryStateFlow.value =
+          _recoveryStateFlow.value.copy(
+            isProcessing = false,
+            errorMessage = strings.recoveryAccountNotFoundError,
+          )
+        return@launch
+      }
+      val hasPhone = UserPrefsRepository.normalizePhone(matched.phone).length >= 7
+      val hasEmail = matched.email.contains("@") && matched.email.contains(".")
+      val effectiveChannel =
+        when {
+          preferredChannel == RecoveryChannel.PHONE && hasPhone -> RecoveryChannel.PHONE
+          preferredChannel == RecoveryChannel.EMAIL && hasEmail -> RecoveryChannel.EMAIL
+          hasPhone -> RecoveryChannel.PHONE
+          hasEmail -> RecoveryChannel.EMAIL
+          else -> null
+        }
+      if (effectiveChannel == null) {
+        _recoveryStateFlow.value =
+          _recoveryStateFlow.value.copy(
+            isProcessing = false,
+            errorMessage = strings.recoveryChannelMissingError,
+          )
+        return@launch
+      }
+      issueOtpChallenge(
+        userId = matched.userId,
+        fullName = matched.fullName,
+        maskedPhone = UserPrefsRepository.maskPhone(matched.phone),
+        maskedEmail = UserPrefsRepository.maskEmail(matched.email),
+        hasPhone = hasPhone,
+        hasEmail = hasEmail,
+        channel = effectiveChannel,
+        identifierInput = cleanId,
+      )
+    }
+  }
+
+  fun switchRecoveryChannel(channel: RecoveryChannel) {
+    val cur = _recoveryStateFlow.value
+    val strings = stringsFor(uiState.value.language)
+    val allowed =
+      when (channel) {
+        RecoveryChannel.PHONE -> cur.hasPhone
+        RecoveryChannel.EMAIL -> cur.hasEmail
+      }
+    if (!allowed) {
+      _recoveryStateFlow.value = cur.copy(errorMessage = strings.recoveryChannelMissingError)
+      return
+    }
+    val uid = cur.matchedUserId ?: return
+    issueOtpChallenge(
+      userId = uid,
+      fullName = cur.matchedFullName.orEmpty(),
+      maskedPhone = cur.maskedPhone,
+      maskedEmail = cur.maskedEmail,
+      hasPhone = cur.hasPhone,
+      hasEmail = cur.hasEmail,
+      channel = channel,
+      identifierInput = cur.identifierInput,
+    )
+  }
+
+  fun resendRecoveryOtp() {
+    val cur = _recoveryStateFlow.value
+    val uid = cur.matchedUserId ?: return
+    issueOtpChallenge(
+      userId = uid,
+      fullName = cur.matchedFullName.orEmpty(),
+      maskedPhone = cur.maskedPhone,
+      maskedEmail = cur.maskedEmail,
+      hasPhone = cur.hasPhone,
+      hasEmail = cur.hasEmail,
+      channel = cur.channel,
+      identifierInput = cur.identifierInput,
+    )
+  }
+
+  fun verifyRecoveryOtp(codeInput: String) {
+    val cur = _recoveryStateFlow.value
+    val strings = stringsFor(uiState.value.language)
+    val cleanCode = codeInput.filter { it.isDigit() }
+    val now = System.currentTimeMillis()
+    val expectedHash = activeOtpHash
+    val salt = activeOtpSalt
+    if (expectedHash == null || salt == null || now > cur.expiresAtMillis || cur.remainingAttempts <= 0) {
+      _recoveryStateFlow.value = cur.copy(errorMessage = strings.recoveryInvalidCodeError)
+      return
+    }
+    val actualHash = hashOtp(salt, cleanCode)
+    if (cleanCode.length != 6 || actualHash != expectedHash) {
+      _recoveryStateFlow.value =
+        cur.copy(
+          remainingAttempts = (cur.remainingAttempts - 1).coerceAtLeast(0),
+          errorMessage = strings.recoveryInvalidCodeError,
+        )
+      return
+    }
+    activeOtpHash = null
+    activeOtpSalt = null
+    _recoveryStateFlow.value =
+      cur.copy(
+        step = RecoveryStep.NEW_PASSWORD,
+        inAppCodePreview = null,
+        errorMessage = null,
+      )
+  }
+
+  fun completePasswordRecovery(newPassword: String, confirmPassword: String) {
+    val cur = _recoveryStateFlow.value
+    val strings = stringsFor(uiState.value.language)
+    val cleanNew = newPassword.trim()
+    val cleanConfirm = confirmPassword.trim()
+    val uid = cur.matchedUserId
+    if (uid.isNullOrBlank() || cleanNew.length < 4 || cleanNew != cleanConfirm) {
+      _recoveryStateFlow.value = cur.copy(errorMessage = strings.recoveryPasswordMismatchError)
+      return
+    }
+    viewModelScope.launch {
+      _recoveryStateFlow.value = cur.copy(isProcessing = true, errorMessage = null)
+      val res = prefsRepository.resetLocalAccountPassword(uid, cleanNew)
+      if (res.isSuccess) {
+        localLoginErrorFlow.value = false
+        localRegErrorFlow.value = null
+        _recoveryStateFlow.value =
+          _recoveryStateFlow.value.copy(
+            step = RecoveryStep.SUCCESS,
+            isProcessing = false,
+            errorMessage = null,
+          )
+      } else {
+        _recoveryStateFlow.value =
+          _recoveryStateFlow.value.copy(
+            isProcessing = false,
+            errorMessage = strings.recoveryAccountNotFoundError,
+          )
+      }
+    }
+  }
+
+  private fun issueOtpChallenge(
+    userId: String,
+    fullName: String,
+    maskedPhone: String,
+    maskedEmail: String,
+    hasPhone: Boolean,
+    hasEmail: Boolean,
+    channel: RecoveryChannel,
+    identifierInput: String,
+  ) {
+    val code = "%06d".format(otpSecureRandom.nextInt(1_000_000))
+    val saltBytes = ByteArray(16).also { otpSecureRandom.nextBytes(it) }
+    val salt = saltBytes.joinToString("") { "%02x".format(it) }
+    activeOtpSalt = salt
+    activeOtpHash = hashOtp(salt, code)
+    val expiresAt = System.currentTimeMillis() + 5 * 60_000L
+
+    maybePostOtpNotification(code)
+
+    _recoveryStateFlow.value =
+      PasswordRecoveryUiState(
+        step = RecoveryStep.VERIFY_CODE,
+        identifierInput = identifierInput,
+        channel = channel,
+        matchedUserId = userId,
+        matchedFullName = fullName,
+        maskedPhone = maskedPhone,
+        maskedEmail = maskedEmail,
+        hasPhone = hasPhone,
+        hasEmail = hasEmail,
+        inAppCodePreview = code,
+        expiresAtMillis = expiresAt,
+        remainingAttempts = 5,
+        errorMessage = null,
+        isProcessing = false,
+      )
+  }
+
+  private fun hashOtp(salt: String, code: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest("$salt:$code".toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
+  }
+
+  private fun maybePostOtpNotification(code: String) {
+    runCatching {
+      val ctx = getApplication<Application>()
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val granted =
+          ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) return
+      }
+      val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+      val channelId = "kuiken_otp_recovery"
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val chan =
+          NotificationChannel(
+            channelId,
+            stringsFor(uiState.value.language).recoveryTitle,
+            NotificationManager.IMPORTANCE_HIGH,
+          )
+        nm.createNotificationChannel(chan)
+      }
+      val strings = stringsFor(uiState.value.language)
+      val notif =
+        NotificationCompat.Builder(ctx, channelId)
+          .setSmallIcon(R.drawable.ic_kuiken_logo)
+          .setContentTitle(strings.recoveryTitle)
+          .setContentText(strings.recoveryInAppCodeBanner(code))
+          .setAutoCancel(true)
+          .setPriority(NotificationCompat.PRIORITY_HIGH)
+          .build()
+      nm.notify(9401, notif)
     }
   }
 
@@ -1175,5 +1655,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   companion object {
     private const val INITIAL_NEWS_PAGE_SIZE = 6
     private const val NEWS_PAGE_STEP = 6
+
+    internal fun findMatchingScheduleClassName(
+      rawClass: String,
+      classes: List<ClassSchedule>,
+    ): String? {
+      val clean = rawClass.trim()
+      if (clean.isEmpty() || classes.isEmpty()) return null
+      classes.firstOrNull { it.className.equals(clean, ignoreCase = true) }?.let {
+        return it.className
+      }
+      val compactTarget = clean.replace(Regex("[«»\"'\\s]"), "").lowercase()
+      return classes.firstOrNull { cls ->
+        cls.className.replace(Regex("[«»\"'\\s]"), "").lowercase() == compactTarget
+      }?.className
+    }
   }
 }

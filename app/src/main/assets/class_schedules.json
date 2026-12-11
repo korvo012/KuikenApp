@@ -37,7 +37,7 @@
     "34": "Өмірбаева Қ",
     "35": "Назарбаева Н",
     "36": "Хожанепесова М",
-    "37": "Жиенова К",
+    "37": "Жиенов К",
     "38": "Айтбаева М",
     "39": "Түйебаев Е",
     "40": "Жолдасбаева А",
@@ -6959,7 +6959,7 @@
             "slots": [
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№24"
               }
             ]
@@ -7050,7 +7050,7 @@
             "slots": [
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№24"
               }
             ]
@@ -7141,7 +7141,7 @@
             "slots": [
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№24"
               }
             ]
@@ -7285,7 +7285,7 @@
             "slots": [
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№24"
               }
             ]
@@ -7323,7 +7323,7 @@
             "slots": [
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№24"
               }
             ]
@@ -16318,7 +16318,7 @@
               },
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№36А"
               }
             ]
@@ -16431,7 +16431,7 @@
               },
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№37"
               }
             ]
@@ -16508,7 +16508,7 @@
               },
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№20"
               }
             ]
@@ -16525,7 +16525,7 @@
               },
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№20"
               }
             ]
@@ -16602,7 +16602,7 @@
               },
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№31"
               }
             ]
@@ -16754,7 +16754,7 @@
               },
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№36А"
               }
             ]
@@ -18275,7 +18275,7 @@
               },
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№31"
               }
             ]
@@ -18386,7 +18386,7 @@
               },
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№21"
               }
             ]
@@ -18492,7 +18492,7 @@
               },
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№26А"
               }
             ]
@@ -18581,7 +18581,7 @@
               },
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№29"
               }
             ]
@@ -18670,7 +18670,7 @@
               },
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№25"
               }
             ]
@@ -18687,7 +18687,7 @@
               },
               {
                 "teacherId": 37,
-                "teacherName": "Жиенова К",
+                "teacherName": "Жиенов К",
                 "room": "№26А"
               }
             ]

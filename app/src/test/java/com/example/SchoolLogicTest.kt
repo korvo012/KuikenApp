@@ -1,15 +1,20 @@
 package com.example
 
 import com.example.data.ClassScheduleRepository
+import com.example.data.LocalRegistrationRecord
+import com.example.data.PdfCacheManager
 import com.example.data.SchoolRepository
+import com.example.data.UserPrefsRepository
 import com.example.model.AppLanguage
 import com.example.model.BellStatus
 import com.example.model.SchoolShift
 import com.example.notifications.LessonReminderScheduler
+import com.example.ui.screens.formatDurationMmSs
 import com.example.ui.stringsFor
 import com.sun.net.httpserver.HttpServer
 import java.io.File
 import java.net.InetSocketAddress
+import java.nio.file.Files
 import java.util.Calendar
 import java.util.Collections
 import kotlinx.coroutines.runBlocking
@@ -17,6 +22,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -268,6 +274,8 @@ class SchoolLogicTest {
     assertEquals("Ахметова Н", akhmetova?.teacherName)
     assertEquals("№34", akhmetova?.defaultRoom)
     assertTrue((akhmetova?.days?.get(0)?.size ?: 0) >= 2)
+    assertEquals("Жиенов К", bundle.teachers[37])
+    assertTrue(bundle.teachers.values.none { it.contains("Жиенова") })
 
     // Test 10-minute before lesson reminder on Monday 07:35 -> expects 07:50 for 08:00 lesson
     val mondayMorning =
@@ -1190,5 +1198,194 @@ class SchoolLogicTest {
     } finally {
       pageServer.stop(0)
     }
+
+    // 9. mbasic data-ft divs and BigPipe escaped __html blocks parse cleanly without Chromium
+    val mbasicAndBigPipeHtml =
+      """
+      <html><body>
+        <div data-ft="{&quot;top_level_post_id&quot;:&quot;5511&quot;}">
+          <div><div><p>Күйкен мектебінде республикалық пән олимпиадасының жеңімпаздары марапатталды.</p></div></div>
+          <abbr data-utime="1796200000">2 желтоқсан</abbr>
+          <a href="/story.php?story_fbid=5511&id=100">Толығырақ</a>
+        </div>
+        <script>
+          bigPipe.onPageletArrive({"content":{"pagelet":{"__html":"\u003Cdiv role=\"article\">\u003Cdiv data-testid=\"post_message\">\u003Cp>Ата-аналар жиналысы мен ашық есік күні сәтті ұйымдастырылды.\u003C\/p>\u003C\/div>\u003C\/div>"}}});
+        </script>
+      </body></html>
+      """.trimIndent()
+    val mbasicParsed =
+      repo.parseFacebookHtmlPosts(mbasicAndBigPipeHtml, "https://www.facebook.com/kuikenom/", fixedNow)
+    assertEquals(2, mbasicParsed.size)
+    assertTrue(mbasicParsed.any { it.summary.kk.contains("пән олимпиадасының") })
+    assertTrue(mbasicParsed.any { it.summary.kk.contains("ашық есік күні") })
+  }
+
+  @Test
+  fun accountLookupAndMasking_supportsLoginEmailPhoneAndExcludesAdmin() {
+    assertEquals("77011234567", UserPrefsRepository.normalizePhone("8 (701) 123-45-67"))
+    assertEquals("77011234567", UserPrefsRepository.normalizePhone("+7 701 123 45 67"))
+    assertEquals("ab***@mail.ru", UserPrefsRepository.maskEmail("abylai@mail.ru"))
+    assertEquals("+7 *** ** 4567", UserPrefsRepository.maskPhone("+7 (701) 123-45-67"))
+
+    val accounts =
+      listOf(
+        LocalRegistrationRecord(
+          userId = "local_admin",
+          fullName = "Admin",
+          phone = "+7 (729) 325-07-34",
+          login = "admin",
+          passwordHash = "hash",
+          email = "kuiken2010@mail.ru",
+          roleLabel = "Әкімшілік",
+          areaName = "Орталық",
+          latitude = 0.0,
+          longitude = 0.0,
+          isLoggedIn = false,
+          isAdmin = true,
+        ),
+        LocalRegistrationRecord(
+          userId = "local_student1",
+          fullName = "Айдана Ерлан",
+          phone = "+7 701 555 88 99",
+          login = "aidana_09",
+          passwordHash = "hash1",
+          email = "aidana@kuiken.kz",
+          roleLabel = "Оқушы",
+          areaName = "Шағырлы",
+          latitude = 0.0,
+          longitude = 0.0,
+          isLoggedIn = false,
+          isAdmin = false,
+        ),
+      )
+
+    assertNull(UserPrefsRepository.findAccountByIdentifier(accounts, "admin"))
+    assertNull(UserPrefsRepository.findAccountByIdentifier(accounts, "kuiken2010@mail.ru"))
+    assertEquals(
+      "local_student1",
+      UserPrefsRepository.findAccountByIdentifier(accounts, "AIDANA_09")?.userId,
+    )
+    assertEquals(
+      "local_student1",
+      UserPrefsRepository.findAccountByIdentifier(accounts, "aidana@kuiken.kz")?.userId,
+    )
+    assertEquals(
+      "local_student1",
+      UserPrefsRepository.findAccountByIdentifier(accounts, "87015558899")?.userId,
+    )
+    assertEquals(
+      "local_student1",
+      UserPrefsRepository.findAccountByIdentifier(accounts, "+7 (701) 555-88-99")?.userId,
+    )
+    assertEquals("02:05", formatDurationMmSs(125))
+    assertEquals("00:00", formatDurationMmSs(-3))
+  }
+
+  @Test
+  fun pdfCacheManager_extractsDriveUrlsAndHandlesCookiesAndBomPrefix() = runBlocking {
+    val driveId = "1AbCDefGhIjKlMnOpQrStUvWxYz123456"
+    assertEquals(
+      driveId,
+      PdfCacheManager.extractDriveFileId("https://drive.google.com/file/d/$driveId/view?usp=sharing"),
+    )
+    val candidates =
+      PdfCacheManager.buildCandidateUrls("https://drive.google.com/uc?export=download&id=$driveId")
+    assertTrue(candidates.first().startsWith("https://drive.usercontent.google.com/download?id=$driveId"))
+
+    val formHtml =
+      """
+      <html><body>
+        <form id="download-form" action="https://drive.usercontent.google.com/download" method="get">
+          <input type="hidden" name="id" value="$driveId" />
+          <input type="hidden" name="export" value="download" />
+          <input type="hidden" name="confirm" value="t" />
+          <input type="hidden" name="uuid" value="xyz-987" />
+        </form>
+      </body></html>
+      """.trimIndent()
+    val followUp = PdfCacheManager.extractFollowUpUrl(formHtml, "https://drive.google.com/uc?id=$driveId")
+    assertNotNull(followUp)
+    assertTrue(followUp!!.contains("confirm=t"))
+    assertTrue(followUp.contains("uuid=xyz-987"))
+
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    val tempDir = Files.createTempDirectory("pdf_cache_test").toFile()
+    try {
+      val baseUrl = "http://127.0.0.1:${server.address.port}"
+      server.createContext("/start") { exchange ->
+        val html =
+          """
+          <html><body>
+            <form id="download-form" action="$baseUrl/final" method="get">
+              <input type="hidden" name="confirm" value="t" />
+              <input type="hidden" name="uuid" value="tok42" />
+            </form>
+          </body></html>
+          """.trimIndent().toByteArray(Charsets.UTF_8)
+        exchange.responseHeaders.add("Set-Cookie", "drive_confirm=ok42; Path=/")
+        exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+        exchange.sendResponseHeaders(200, html.size.toLong())
+        exchange.responseBody.use { it.write(html) }
+      }
+      server.createContext("/final") { exchange ->
+        val cookieHeader = exchange.requestHeaders.getFirst("Cookie").orEmpty()
+        val query = exchange.requestURI.rawQuery.orEmpty()
+        if (!cookieHeader.contains("drive_confirm=ok42") || !query.contains("uuid=tok42")) {
+          val err = "missing cookie or uuid".toByteArray()
+          exchange.sendResponseHeaders(403, err.size.toLong())
+          exchange.responseBody.use { it.write(err) }
+          return@createContext
+        }
+        val bomAndPdf =
+          ("\uFEFF%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n")
+            .toByteArray(Charsets.UTF_8)
+        exchange.responseHeaders.add("Content-Type", "application/pdf")
+        exchange.sendResponseHeaders(200, bomAndPdf.size.toLong())
+        exchange.responseBody.use { it.write(bomAndPdf) }
+      }
+      server.start()
+
+      val target = File(tempDir, "olymp_sample.pdf")
+      val result =
+        PdfCacheManager.downloadToTargetFile(
+          dest = target,
+          pdfUrl = "$baseUrl/start",
+          httpClient = PdfCacheManager.createDefaultClient(),
+        )
+      assertTrue(result.isSuccess)
+      assertTrue(target.exists())
+      val header = target.readBytes().take(5).toByteArray().toString(Charsets.US_ASCII)
+      assertEquals("%PDF-", header)
+    } finally {
+      server.stop(0)
+      tempDir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun schoolLifeSections_includeAchievementsAndExpectedCategories() {
+    val repo = SchoolRepository()
+    val categories = repo.schoolLifeSections.map { it.category }
+    assertEquals(
+      listOf(
+        com.example.model.SchoolLifeCategory.CLUBS,
+        com.example.model.SchoolLifeCategory.CANTEEN,
+        com.example.model.SchoolLifeCategory.LIBRARY,
+        com.example.model.SchoolLifeCategory.ACHIEVEMENTS,
+        com.example.model.SchoolLifeCategory.ADMINISTRATION,
+        com.example.model.SchoolLifeCategory.SAFETY,
+        com.example.model.SchoolLifeCategory.DOCUMENTS,
+      ),
+      categories,
+    )
+    val achievements =
+      repo.schoolLifeSections.first {
+        it.category == com.example.model.SchoolLifeCategory.ACHIEVEMENTS
+      }
+    assertEquals("Мектеп жетістіктері", achievements.title.kk)
+    assertEquals("Достижения школы", achievements.title.ru)
+    assertTrue(achievements.highlights.size >= 3)
+    assertTrue(stringsFor(AppLanguage.KK).filterAchievements.isNotBlank())
+    assertTrue(stringsFor(AppLanguage.RU).filterAchievements.isNotBlank())
   }
 }

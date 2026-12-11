@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -59,6 +60,7 @@ import com.example.data.ClubsDataRepository
 import com.example.model.AppLanguage
 import com.example.model.ClubsModuleType
 import com.example.model.PisaOjsbTask
+import com.example.model.TestAttemptRecord
 import com.example.ui.AppStrings
 
 private data class ClubsModuleCardSpec(
@@ -74,6 +76,8 @@ internal fun ClubsFourModulesGrid(
   strings: AppStrings,
   onSelectModule: (ClubsModuleType) -> Unit,
   modifier: Modifier = Modifier,
+  isRegistered: Boolean = true,
+  onRequireRegistration: () -> Unit = {},
 ) {
   val modules =
     remember(strings) {
@@ -109,62 +113,106 @@ internal fun ClubsFourModulesGrid(
       )
     }
 
+  var showLockDialog by remember { mutableStateOf(false) }
+
+  if (showLockDialog) {
+    RegistrationRequiredDialog(
+      strings = strings,
+      onGoToAuth = {
+        showLockDialog = false
+        onRequireRegistration()
+      },
+      onDismiss = { showLockDialog = false },
+    )
+  }
+
   Column(
     modifier = modifier.fillMaxWidth().padding(top = 4.dp).testTag("clubs_modules_grid"),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     modules.forEach { mod ->
+      val requiresAuth =
+        mod.type == ClubsModuleType.ENT_TESTS || mod.type == ClubsModuleType.OLYMPIAD
+      val isLocked = requiresAuth && !isRegistered
+
       Surface(
-        onClick = { onSelectModule(mod.type) },
+        onClick = {
+          if (isLocked) {
+            showLockDialog = true
+          } else {
+            onSelectModule(mod.type)
+          }
+        },
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+        color =
+          if (isLocked) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+          else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         modifier =
           Modifier.fillMaxWidth()
             .minimumInteractiveComponentSize()
             .testTag(mod.testTag),
       ) {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.size(40.dp),
+        Box(modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            Box(contentAlignment = Alignment.Center) {
+            Surface(
+              color = MaterialTheme.colorScheme.primaryContainer,
+              shape = MaterialTheme.shapes.small,
+              modifier = Modifier.size(40.dp),
+            ) {
+              Box(contentAlignment = Alignment.Center) {
+                Icon(
+                  imageVector = mod.icon,
+                  contentDescription = mod.title,
+                  tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                  modifier = Modifier.size(22.dp),
+                )
+              }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = mod.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = mod.subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            if (isLocked) {
+              Surface(
+                color = MaterialTheme.colorScheme.primary,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.size(30.dp).testTag("clubs_lock_badge_${mod.type.name.lowercase()}"),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = strings.lockedRegistrationTitle,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(16.dp),
+                  )
+                }
+              }
+            } else {
               Icon(
-                imageVector = mod.icon,
-                contentDescription = mod.title,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(22.dp),
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
               )
             }
           }
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = mod.title,
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-              text = mod.subtitle,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 2,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-          Icon(
-            imageVector = Icons.Filled.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-          )
         }
       }
     }
@@ -176,6 +224,12 @@ internal fun ClubsModuleDialog(
   moduleType: ClubsModuleType,
   language: AppLanguage,
   strings: AppStrings,
+  isRegistered: Boolean = true,
+  activeUserId: String = "",
+  testHistory: List<TestAttemptRecord> = emptyList(),
+  onSaveTestAttempt: (TestAttemptRecord) -> Unit = {},
+  onClearTestHistory: (String) -> Unit = {},
+  onRequireRegistration: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   BackHandler(onBack = onDismiss)
@@ -249,9 +303,47 @@ internal fun ClubsModuleDialog(
         Box(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
           when (moduleType) {
             ClubsModuleType.ENT_TESTS ->
-              EntPrepSectionsContent(language = language, strings = strings)
+              if (!isRegistered) {
+                Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                  RegistrationRequiredLockBanner(
+                    strings = strings,
+                    onGoToAuth = {
+                      onDismiss()
+                      onRequireRegistration()
+                    },
+                  )
+                }
+              } else {
+                EntPrepSectionsContent(
+                  language = language,
+                  strings = strings,
+                  isRegistered = isRegistered,
+                  activeUserId = activeUserId,
+                  testHistory = testHistory,
+                  onSaveTestAttempt = onSaveTestAttempt,
+                  onClearTestHistory = onClearTestHistory,
+                  onRequireRegistration = onRequireRegistration,
+                )
+              }
             ClubsModuleType.OLYMPIAD ->
-              OlympiadPdfBooksContent(language = language, strings = strings)
+              if (!isRegistered) {
+                Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                  RegistrationRequiredLockBanner(
+                    strings = strings,
+                    onGoToAuth = {
+                      onDismiss()
+                      onRequireRegistration()
+                    },
+                  )
+                }
+              } else {
+                OlympiadPdfBooksContent(
+                  language = language,
+                  strings = strings,
+                  isRegistered = isRegistered,
+                  onRequireRegistration = onRequireRegistration,
+                )
+              }
             ClubsModuleType.CLUBS_SCHEDULE ->
               ClubsScheduleContent(language = language, strings = strings)
             ClubsModuleType.OJSB_PISA ->

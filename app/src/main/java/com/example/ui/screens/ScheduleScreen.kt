@@ -53,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.core.content.ContextCompat
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -132,6 +133,16 @@ fun ScheduleScreen(
       if (selectedGradeFilter == null) uiState.classSchedules
       else uiState.classSchedules.filter { it.gradeNumber == selectedGradeFilter }
     }
+
+  LaunchedEffect(uiState.selectedClassName, uiState.classSchedules) {
+    val targetGrade =
+      uiState.classSchedules
+        .firstOrNull { it.className == uiState.selectedClassName }
+        ?.gradeNumber
+    if (selectedGradeFilter != null && targetGrade != null && selectedGradeFilter != targetGrade) {
+      selectedGradeFilter = targetGrade
+    }
+  }
 
   val spec = LocalResponsiveUiSpec.current
 

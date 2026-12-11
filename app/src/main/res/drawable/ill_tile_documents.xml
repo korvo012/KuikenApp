@@ -1,0 +1,35 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <!-- Backdrop -->
+    <path
+        android:fillColor="#DBE8FF"
+        android:pathData="M60,18 A42,42 0 1,1 59.9,18 Z" />
+    <!-- Back document sheet -->
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M34,20 L84,20 Q88,20 88,24 L88,88 Q88,92 84,92 L34,92 Q30,92 30,88 L30,24 Q30,20 34,20 Z" />
+    <!-- Front blue document sheet -->
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M24,28 L66,28 L80,42 L80,96 Q80,100 76,100 L24,100 Q20,100 20,96 L20,32 Q20,28 24,28 Z" />
+    <!-- Folded corner -->
+    <path
+        android:fillColor="#DBE8FF"
+        android:pathData="M66,28 L80,42 L66,42 Z" />
+    <!-- Ruled lines -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:pathData="M31,48 L59,48 M31,59 L67,59 M31,70 L56,70" />
+    <!-- Official amber seal -->
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M78,76 A13,13 0 1,1 77.9,76 Z" />
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M71,86 L71,104 L78,99 L85,104 L85,86 Z" />
+</vector>

@@ -1,0 +1,36 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <!-- Backdrop -->
+    <path
+        android:fillColor="#DBE8FF"
+        android:pathData="M60,18 A42,42 0 1,1 59.9,18 Z" />
+    <!-- Classical pediment roof -->
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M60,22 L102,44 L18,44 Z" />
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M60,30 A4.5,4.5 0 1,1 59.9,30 Z" />
+    <!-- Architrave beam -->
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M22,44 L98,44 L98,50 L22,50 Z" />
+    <!-- Columns -->
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M28,52 L37,52 L37,84 L28,84 Z M47,52 L56,52 L56,84 L47,84 Z M64,52 L73,52 L73,84 L64,84 Z M83,52 L92,52 L92,84 L83,84 Z" />
+    <!-- Stepped foundation -->
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M18,84 L102,84 L102,91 L18,91 Z M14,91 L106,91 L106,98 L14,98 Z" />
+    <!-- Amber seal/badge accent -->
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M88,64 A12,12 0 1,1 87.9,64 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M88,70 L93,74 L91,80 L85,80 L83,74 Z" />
+</vector>

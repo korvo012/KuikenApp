@@ -86,6 +86,7 @@ enum class SchoolLifeCategory {
   CLUBS,
   CANTEEN,
   LIBRARY,
+  ACHIEVEMENTS,
   SAFETY,
   ADMINISTRATION,
   DOCUMENTS,

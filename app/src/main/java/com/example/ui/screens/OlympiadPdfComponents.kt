@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -59,14 +60,28 @@ import com.example.ui.AppStrings
 internal fun OlympiadPdfBooksContent(
   language: AppLanguage,
   strings: AppStrings,
+  isRegistered: Boolean = true,
+  onRequireRegistration: () -> Unit = {},
 ) {
   var selectedSubjectId by rememberSaveable { mutableStateOf<String?>(null) }
   var selectedGradeKey by rememberSaveable { mutableStateOf("ALL") }
   var viewingPdf by remember { mutableStateOf<OlympiadPdfResource?>(null) }
   var cacheRefreshNonce by remember { mutableIntStateOf(0) }
+  var showLockedDialog by remember { mutableStateOf(false) }
 
   val activeSubject = remember(selectedSubjectId) {
     OlympiadBooksCatalog.subjects.firstOrNull { it.id == selectedSubjectId }
+  }
+
+  if (showLockedDialog) {
+    RegistrationRequiredDialog(
+      strings = strings,
+      onGoToAuth = {
+        showLockedDialog = false
+        onRequireRegistration()
+      },
+      onDismiss = { showLockedDialog = false },
+    )
   }
 
   if (viewingPdf != null) {
@@ -88,22 +103,32 @@ internal fun OlympiadPdfBooksContent(
       subject = activeSubject,
       selectedGradeKey = selectedGradeKey,
       cacheRefreshNonce = cacheRefreshNonce,
+      isRegistered = isRegistered,
       language = language,
       strings = strings,
       onSelectGradeKey = { selectedGradeKey = it },
+      onRequireRegistration = onRequireRegistration,
       onBack = {
         selectedSubjectId = null
         selectedGradeKey = "ALL"
       },
-      onOpenPdf = { book -> viewingPdf = book },
+      onOpenPdf = { book ->
+        if (!isRegistered) showLockedDialog = true else viewingPdf = book
+      },
     )
   } else {
     OlympiadSubjectSectionsView(
+      isRegistered = isRegistered,
       language = language,
       strings = strings,
+      onRequireRegistration = onRequireRegistration,
       onSelectSubject = { sid ->
-        selectedSubjectId = sid
-        selectedGradeKey = "ALL"
+        if (!isRegistered) {
+          showLockedDialog = true
+        } else {
+          selectedSubjectId = sid
+          selectedGradeKey = "ALL"
+        }
       },
     )
   }
@@ -111,14 +136,24 @@ internal fun OlympiadPdfBooksContent(
 
 @Composable
 private fun OlympiadSubjectSectionsView(
+  isRegistered: Boolean,
   language: AppLanguage,
   strings: AppStrings,
+  onRequireRegistration: () -> Unit,
   onSelectSubject: (String) -> Unit,
 ) {
   LazyColumn(
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
+    if (!isRegistered) {
+      item {
+        RegistrationRequiredLockBanner(
+          strings = strings,
+          onGoToAuth = onRequireRegistration,
+        )
+      }
+    }
     items(OlympiadBooksCatalog.subjects, key = { it.id }, contentType = { "olympiad_subject" }) { subject ->
       val gradeSummary = remember(subject, language) {
         val availableGrades =
@@ -181,8 +216,8 @@ private fun OlympiadSubjectSectionsView(
           }
 
           Icon(
-            imageVector = Icons.Filled.ChevronRight,
-            contentDescription = null,
+            imageVector = if (!isRegistered) Icons.Filled.Lock else Icons.Filled.ChevronRight,
+            contentDescription = if (!isRegistered) strings.lockedRegistrationTitle else null,
             tint = MaterialTheme.colorScheme.primary,
           )
         }
@@ -196,9 +231,11 @@ private fun OlympiadSubjectGradesPdfView(
   subject: OlympiadSubjectCatalog,
   selectedGradeKey: String,
   cacheRefreshNonce: Int,
+  isRegistered: Boolean,
   language: AppLanguage,
   strings: AppStrings,
   onSelectGradeKey: (String) -> Unit,
+  onRequireRegistration: () -> Unit,
   onBack: () -> Unit,
   onOpenPdf: (OlympiadPdfResource) -> Unit,
 ) {
@@ -243,6 +280,15 @@ private fun OlympiadSubjectGradesPdfView(
             overflow = TextOverflow.Ellipsis,
           )
         }
+      }
+    }
+
+    if (!isRegistered) {
+      item {
+        RegistrationRequiredLockBanner(
+          strings = strings,
+          onGoToAuth = onRequireRegistration,
+        )
       }
     }
 
@@ -293,6 +339,7 @@ private fun OlympiadSubjectGradesPdfView(
         OlympiadPdfBookCard(
           book = book,
           isCached = isCached,
+          isLocked = !isRegistered,
           language = language,
           strings = strings,
           onOpenPdf = { onOpenPdf(book) },
@@ -307,6 +354,7 @@ private fun OlympiadSubjectGradesPdfView(
 private fun OlympiadPdfBookCard(
   book: OlympiadPdfResource,
   isCached: Boolean,
+  isLocked: Boolean,
   language: AppLanguage,
   strings: AppStrings,
   onOpenPdf: () -> Unit,
@@ -409,12 +457,12 @@ private fun OlympiadPdfBookCard(
             .testTag("open_pdf_btn_${book.id}"),
       ) {
         Icon(
-          imageVector = Icons.Filled.PictureAsPdf,
+          imageVector = if (isLocked) Icons.Filled.Lock else Icons.Filled.PictureAsPdf,
           contentDescription = null,
           modifier = Modifier.size(18.dp),
         )
         Spacer(modifier = Modifier.width(6.dp))
-        Text(text = strings.olympiadOpenPdfBtn)
+        Text(text = if (isLocked) strings.lockedGoToAuthBtn else strings.olympiadOpenPdfBtn)
       }
     }
   }

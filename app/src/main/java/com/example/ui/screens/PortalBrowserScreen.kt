@@ -44,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -68,6 +69,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.DeviceRuntimeEnv
 import com.example.data.SchoolRepository
 import com.example.ui.AppStrings
 import com.example.ui.IntentHelpers
@@ -75,19 +77,6 @@ import com.example.ui.MainUiState
 
 private const val DESKTOP_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-
-private fun isEmulatorDevice(): Boolean =
-  Build.FINGERPRINT.startsWith("generic") ||
-    Build.FINGERPRINT.startsWith("unknown") ||
-    Build.FINGERPRINT.contains("emulator", ignoreCase = true) ||
-    Build.MODEL.contains("google_sdk") ||
-    Build.MODEL.contains("Emulator") ||
-    Build.MODEL.contains("Android SDK built for") ||
-    Build.MANUFACTURER.contains("Genymotion") ||
-    Build.HARDWARE.contains("goldfish") ||
-    Build.HARDWARE.contains("ranchu") ||
-    Build.PRODUCT.contains("sdk") ||
-    Build.PRODUCT.contains("emulator")
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -102,7 +91,7 @@ fun PortalBrowserScreen(
 
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
   var webViewKey by remember { mutableIntStateOf(0) }
-  var useSoftwareLayer by rememberSaveable { mutableStateOf(isEmulatorDevice()) }
+  var useSoftwareLayer by rememberSaveable { mutableStateOf(DeviceRuntimeEnv.isEmulatorEnvironment()) }
   var defaultMobileUa by remember { mutableStateOf<String?>(null) }
   var isDesktopMode by rememberSaveable { mutableStateOf(false) }
   var currentUrl by remember { mutableStateOf(uiState.portalTarget.url) }
@@ -325,7 +314,7 @@ fun PortalBrowserScreen(
                 )
               defaultMobileUa = settings.userAgentString
               if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
+                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
                 settings.safeBrowsingEnabled = false
               }
               if (useSoftwareLayer) {
@@ -388,7 +377,9 @@ fun PortalBrowserScreen(
                     view: WebView?,
                     detail: RenderProcessGoneDetail?,
                   ): Boolean {
+                    view?.stopLoading()
                     (view?.parent as? ViewGroup)?.removeView(view)
+                    view?.removeAllViews()
                     view?.destroy()
                     if (webViewRef === view) {
                       webViewRef = null
@@ -486,6 +477,21 @@ fun PortalBrowserScreen(
               Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(modifier = Modifier.size(8.dp))
               Text(text = strings.retry)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+              onClick = {
+                IntentHelpers.openUrlExternal(context, currentUrl, strings.noAppError)
+              },
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("portal_open_external_fallback_btn"),
+            ) {
+              Icon(
+                Icons.AutoMirrored.Filled.OpenInNew,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.size(8.dp))
+              Text(text = strings.openExternalBrowser)
             }
           }
         }

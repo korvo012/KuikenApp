@@ -106,3 +106,30 @@ data class PisaOjsbTask(
   val correctIndex: Int,
   val explanation: LocalizedText,
 )
+
+@Immutable
+data class TestWrongQuestionRecord(
+  val questionNumber: Int,
+  val questionText: String,
+  val selectedOptionIndex: Int,
+  val selectedOptionText: String,
+  val correctOptionIndex: Int,
+  val correctOptionText: String,
+)
+
+@Immutable
+data class TestAttemptRecord(
+  val id: String,
+  val userId: String,
+  val sectionId: String,
+  val sectionTitleKk: String,
+  val sectionTitleRu: String,
+  val variantNumber: Int,
+  val totalQuestions: Int,
+  val answeredCount: Int,
+  val correctCount: Int,
+  val wrongQuestions: List<TestWrongQuestionRecord>,
+  val durationSeconds: Int,
+  val submittedAtMillis: Long,
+)
+

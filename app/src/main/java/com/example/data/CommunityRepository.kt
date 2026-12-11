@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.model.KuikenGeoDefaults
 import com.example.model.MapPin
+import com.example.model.UserDirectoryEntry
 import com.example.model.UserRegistration
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -101,6 +102,39 @@ class CommunityRepository(
     )
   }
 
+  fun observeUserDirectory(): Flow<List<UserDirectoryEntry>> = flow {
+    val user = auth.currentUser ?: throw IllegalStateException("Authentication required.")
+    if (!user.isEmailVerified || !user.email.equals(KuikenGeoDefaults.ADMIN_EMAIL, ignoreCase = true)) {
+      emit(emptyList())
+      return@flow
+    }
+    val uid = user.uid
+    val path = "user_directory"
+    emitAll(
+      db.collection(path)
+        .whereEqualTo("schoolCode", KuikenGeoDefaults.SCHOOL_CODE)
+        .snapshots()
+        .map { snapshot ->
+          snapshot.toObjects(
+            UserDirectoryEntry::class.java,
+            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+          )
+        }
+        .catch { error ->
+          val firestoreError =
+            generateSequence(error) { it.cause }
+              .filterIsInstance<FirebaseFirestoreException>()
+              .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+          }
+          throw error
+        }
+    )
+  }
+
   suspend fun saveRegistration(
     userId: String,
     fullName: String,
@@ -114,6 +148,10 @@ class CommunityRepository(
     baseLatitude: Double,
     baseLongitude: Double,
     visibleOnMap: Boolean = true,
+    birthDate: String = "",
+    gender: String = "",
+    schoolClass: String = "",
+    teachingSubject: String = "",
   ): Result<Unit> {
     var currentPath = "users/$userId"
     return try {
@@ -126,6 +164,10 @@ class CommunityRepository(
       val cleanEmail = email.trim()
       val cleanRole = roleLabel.trim()
       val cleanArea = areaName.trim()
+      val cleanBirthDate = birthDate.trim()
+      val cleanGender = gender.trim()
+      val cleanClass = schoolClass.trim()
+      val cleanSubject = teachingSubject.trim()
 
       require(cleanName.length in 2..80) { "Full name must be 2..80 chars" }
       require(cleanLogin.length in 3..40) { "Login must be 3..40 chars" }
@@ -133,6 +175,42 @@ class CommunityRepository(
       require(cleanEmail.length in 5..100 && cleanEmail.contains("@")) { "Invalid email" }
       require(cleanRole.length in 1..40) { "Invalid role" }
       require(cleanArea.length in 1..80) { "Invalid area" }
+      require(cleanBirthDate.length <= 20) { "Invalid birthDate" }
+      require(cleanGender.length <= 20) { "Invalid gender" }
+      require(cleanClass.length <= 20) { "Invalid schoolClass" }
+      require(cleanSubject.length <= 60) { "Invalid teachingSubject" }
+
+      // Prevent another user from claiming an already-registered login handle, phone, or email
+      val existingPins =
+        db.collection("map_pins")
+          .whereEqualTo("schoolCode", KuikenGeoDefaults.SCHOOL_CODE)
+          .whereEqualTo("visibleOnMap", true)
+          .get()
+          .await()
+          .toObjects(MapPin::class.java)
+      if (existingPins.any { it.userId != uid && it.login.equals(cleanLogin, ignoreCase = true) }) {
+        return Result.failure(IllegalStateException("DUPLICATE_LOGIN"))
+      }
+
+      val normalizedPhone = UserPrefsRepository.normalizePhone(cleanPhone)
+      val normalizedEmail = cleanEmail.lowercase()
+      val phoneClaimId = claimDocId("phone", normalizedPhone)
+      val emailClaimId = claimDocId("email", normalizedEmail)
+
+      val phoneClaimRef = db.collection("registration_claims").document(phoneClaimId)
+      val emailClaimRef = db.collection("registration_claims").document(emailClaimId)
+
+      currentPath = phoneClaimRef.path
+      val existingPhoneClaim = phoneClaimRef.get().await()
+      if (existingPhoneClaim.exists() && existingPhoneClaim.getString("userId") != uid) {
+        return Result.failure(IllegalStateException("DUPLICATE_PHONE"))
+      }
+
+      currentPath = emailClaimRef.path
+      val existingEmailClaim = emailClaimRef.get().await()
+      if (existingEmailClaim.exists() && existingEmailClaim.getString("userId") != uid) {
+        return Result.failure(IllegalStateException("DUPLICATE_EMAIL"))
+      }
 
       val finalHash =
         if (rawPassword.isNotBlank()) {
@@ -152,11 +230,73 @@ class CommunityRepository(
 
       val userRef = db.collection("users").document(uid)
       val pinRef = db.collection("map_pins").document(uid)
+      val dirRef = db.collection("user_directory").document(uid)
 
       val userSnap = userRef.get().await()
       val pinSnap = pinRef.get().await()
+      val dirSnap = dirRef.get().await()
 
       val batch = db.batch()
+
+      // Release previous claim docs if the signed-in user changed their own phone or email
+      if (userSnap.exists()) {
+        val oldNormPhone = UserPrefsRepository.normalizePhone(userSnap.getString("phone").orEmpty())
+        if (oldNormPhone.isNotBlank() && oldNormPhone != normalizedPhone) {
+          val oldPhoneRef = db.collection("registration_claims").document(claimDocId("phone", oldNormPhone))
+          val oldPhoneSnap = oldPhoneRef.get().await()
+          if (oldPhoneSnap.exists() && oldPhoneSnap.getString("userId") == uid) {
+            batch.delete(oldPhoneRef)
+          }
+        }
+        val oldNormEmail = userSnap.getString("email").orEmpty().trim().lowercase()
+        if (oldNormEmail.isNotBlank() && oldNormEmail != normalizedEmail) {
+          val oldEmailRef = db.collection("registration_claims").document(claimDocId("email", oldNormEmail))
+          val oldEmailSnap = oldEmailRef.get().await()
+          if (oldEmailSnap.exists() && oldEmailSnap.getString("userId") == uid) {
+            batch.delete(oldEmailRef)
+          }
+        }
+      }
+
+      if (!existingPhoneClaim.exists()) {
+        currentPath = phoneClaimRef.path
+        batch.set(
+          phoneClaimRef,
+          mapOf(
+            "userId" to uid,
+            "claimType" to "phone",
+            "schoolCode" to KuikenGeoDefaults.SCHOOL_CODE,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      } else {
+        currentPath = phoneClaimRef.path
+        batch.update(
+          phoneClaimRef,
+          mapOf("updatedAt" to FieldValue.serverTimestamp()),
+        )
+      }
+
+      if (!existingEmailClaim.exists()) {
+        currentPath = emailClaimRef.path
+        batch.set(
+          emailClaimRef,
+          mapOf(
+            "userId" to uid,
+            "claimType" to "email",
+            "schoolCode" to KuikenGeoDefaults.SCHOOL_CODE,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      } else {
+        currentPath = emailClaimRef.path
+        batch.update(
+          emailClaimRef,
+          mapOf("updatedAt" to FieldValue.serverTimestamp()),
+        )
+      }
 
       if (!userSnap.exists()) {
         currentPath = userRef.path
@@ -173,6 +313,10 @@ class CommunityRepository(
             "areaName" to cleanArea,
             "latitude" to finalLat,
             "longitude" to finalLng,
+            "birthDate" to cleanBirthDate,
+            "gender" to cleanGender,
+            "schoolClass" to cleanClass,
+            "teachingSubject" to cleanSubject,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
           ),
@@ -191,6 +335,10 @@ class CommunityRepository(
             "areaName" to cleanArea,
             "latitude" to finalLat,
             "longitude" to finalLng,
+            "birthDate" to cleanBirthDate,
+            "gender" to cleanGender,
+            "schoolClass" to cleanClass,
+            "teachingSubject" to cleanSubject,
             "updatedAt" to FieldValue.serverTimestamp(),
           ),
         )
@@ -231,6 +379,49 @@ class CommunityRepository(
         )
       }
 
+      if (!dirSnap.exists()) {
+        currentPath = dirRef.path
+        batch.set(
+          dirRef,
+          mapOf(
+            "userId" to uid,
+            "fullName" to cleanName,
+            "login" to cleanLogin,
+            "phone" to cleanPhone,
+            "email" to cleanEmail,
+            "roleLabel" to cleanRole,
+            "areaName" to cleanArea,
+            "schoolCode" to KuikenGeoDefaults.SCHOOL_CODE,
+            "authMethod" to "google",
+            "birthDate" to cleanBirthDate,
+            "gender" to cleanGender,
+            "schoolClass" to cleanClass,
+            "teachingSubject" to cleanSubject,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      } else {
+        currentPath = dirRef.path
+        batch.update(
+          dirRef,
+          mapOf(
+            "fullName" to cleanName,
+            "login" to cleanLogin,
+            "phone" to cleanPhone,
+            "email" to cleanEmail,
+            "roleLabel" to cleanRole,
+            "areaName" to cleanArea,
+            "authMethod" to "google",
+            "birthDate" to cleanBirthDate,
+            "gender" to cleanGender,
+            "schoolClass" to cleanClass,
+            "teachingSubject" to cleanSubject,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+      }
+
       batch.commit().await()
       Result.success(Unit)
     } catch (e: CancellationException) {
@@ -240,6 +431,82 @@ class CommunityRepository(
       Result.failure(e)
     }
   }
+
+  suspend fun deleteAllNonAdminCloudUsers(): Result<Int> {
+    var currentPath = "user_directory"
+    return try {
+      val user = auth.currentUser ?: throw IllegalStateException("Authentication required.")
+      check(user.isEmailVerified && user.email.equals(KuikenGeoDefaults.ADMIN_EMAIL, ignoreCase = true)) {
+        "Only verified school admin can delete registered cloud users."
+      }
+      val adminUid = user.uid
+
+      currentPath = "user_directory"
+      val dirDocs =
+        db.collection("user_directory")
+          .whereEqualTo("schoolCode", KuikenGeoDefaults.SCHOOL_CODE)
+          .get()
+          .await()
+          .documents
+
+      currentPath = "map_pins"
+      val pinDocs =
+        db.collection("map_pins")
+          .whereEqualTo("schoolCode", KuikenGeoDefaults.SCHOOL_CODE)
+          .whereEqualTo("visibleOnMap", true)
+          .get()
+          .await()
+          .documents
+
+      currentPath = "registration_claims"
+      val claimDocs =
+        db.collection("registration_claims")
+          .whereEqualTo("schoolCode", KuikenGeoDefaults.SCHOOL_CODE)
+          .get()
+          .await()
+          .documents
+
+      val targetUserIds =
+        (dirDocs.map { it.id } + pinDocs.map { it.id })
+          .filter { it.isNotBlank() && it != adminUid }
+          .distinct()
+
+      // Commit user doc deletions in batches (3 collections per user -> <= 120 users per 360-op batch)
+      targetUserIds.chunked(120).forEach { chunk ->
+        val batch = db.batch()
+        chunk.forEach { targetUid ->
+          batch.delete(db.collection("user_directory").document(targetUid))
+          batch.delete(db.collection("map_pins").document(targetUid))
+          batch.delete(db.collection("users").document(targetUid))
+        }
+        batch.commit().await()
+      }
+
+      val targetClaimRefs =
+        claimDocs
+          .filter { doc ->
+            val ownerUid = doc.getString("userId")
+            ownerUid.isNullOrBlank() || ownerUid != adminUid
+          }
+          .map { it.reference }
+
+      targetClaimRefs.chunked(300).forEach { chunk ->
+        val batch = db.batch()
+        chunk.forEach { ref -> batch.delete(ref) }
+        batch.commit().await()
+      }
+
+      Result.success(targetUserIds.size)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.DELETE, currentPath)
+      Result.failure(e)
+    }
+  }
+
+  private fun claimDocId(claimType: String, normalizedValue: String): String =
+    "${claimType}_${sha256Hex("${KuikenGeoDefaults.SCHOOL_CODE}:claim:$claimType:$normalizedValue")}"
 
   private fun sha256Hex(input: String): String {
     val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CommunityRepository
 import com.example.model.MapPin
+import com.example.model.UserDirectoryEntry
 import com.example.model.UserRegistration
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -38,6 +39,7 @@ sealed interface RegistrationActionState {
 class CommunityViewModel(
   private val repository: CommunityRepository,
   private val currentUserId: String,
+  private val isVerifiedCloudAdmin: Boolean = false,
 ) : ViewModel() {
 
   val currentUserProfile: StateFlow<FirestoreStreamState<UserRegistration?>> =
@@ -82,6 +84,34 @@ class CommunityViewModel(
         initialValue = FirestoreStreamState.Loading,
       )
 
+  val userDirectory: StateFlow<FirestoreStreamState<List<UserDirectoryEntry>>> =
+    if (!isVerifiedCloudAdmin) {
+      MutableStateFlow<FirestoreStreamState<List<UserDirectoryEntry>>>(
+        FirestoreStreamState.Success(emptyList())
+      ).asStateFlow()
+    } else {
+      repository
+        .observeUserDirectory()
+        .map<List<UserDirectoryEntry>, FirestoreStreamState<List<UserDirectoryEntry>>> {
+          FirestoreStreamState.Success(it)
+        }
+        .catch { error ->
+          val firestoreError =
+            generateSequence(error) { it.cause }
+              .filterIsInstance<FirebaseFirestoreException>()
+              .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val rootError = firestoreError ?: error
+          Log.w(TAG, "Error observing user directory", rootError)
+          emit(FirestoreStreamState.Error(rootError.localizedMessage ?: "Failed to load user directory"))
+        }
+        .stateIn(
+          scope = viewModelScope,
+          started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+          initialValue = FirestoreStreamState.Loading,
+        )
+    }
+
   private val _actionState = MutableStateFlow<RegistrationActionState>(RegistrationActionState.Idle)
   val actionState: StateFlow<RegistrationActionState> = _actionState.asStateFlow()
 
@@ -96,6 +126,10 @@ class CommunityViewModel(
     areaName: String,
     baseLatitude: Double,
     baseLongitude: Double,
+    birthDate: String = "",
+    gender: String = "",
+    schoolClass: String = "",
+    teachingSubject: String = "",
   ) {
     viewModelScope.launch {
       _actionState.value = RegistrationActionState.Saving
@@ -112,6 +146,10 @@ class CommunityViewModel(
           areaName = areaName,
           baseLatitude = baseLatitude,
           baseLongitude = baseLongitude,
+          birthDate = birthDate,
+          gender = gender,
+          schoolClass = schoolClass,
+          teachingSubject = teachingSubject,
         )
       _actionState.value =
         if (result.isSuccess) {
@@ -126,6 +164,17 @@ class CommunityViewModel(
 
   fun resetActionState() {
     _actionState.value = RegistrationActionState.Idle
+  }
+
+  fun deleteAllNonAdminCloudUsers(onComplete: (Result<Int>) -> Unit = {}) {
+    if (!isVerifiedCloudAdmin) {
+      onComplete(Result.success(0))
+      return
+    }
+    viewModelScope.launch {
+      val res = repository.deleteAllNonAdminCloudUsers()
+      onComplete(res)
+    }
   }
 
   private companion object {

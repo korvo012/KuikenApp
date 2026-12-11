@@ -2,56 +2,65 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Light Sky-Blue & Pure White Kazakh Aesthetic Palette
-val CobaltPrimaryLight = Color(0xFF0284C7)
+// Editorial Education Graphic Palette (White Canvas + Electric Royal Blue + Warm Amber + Charcoal Ink)
+val CobaltPrimaryLight = Color(0xFF1366F1)
 val OnCobaltLight = Color(0xFFFFFFFF)
-val CobaltContainerLight = Color(0xFFDDF2FF)
-val OnCobaltContainerLight = Color(0xFF00273F)
+val CobaltContainerLight = Color(0xFFE7F0FF)
+val OnCobaltContainerLight = Color(0xFF0A2B66)
 
-val GoldSecondaryLight = Color(0xFF0369A1)
+val GoldSecondaryLight = Color(0xFF1E242E)
 val OnGoldLight = Color(0xFFFFFFFF)
-val GoldContainerLight = Color(0xFFE6F4FE)
-val OnGoldContainerLight = Color(0xFF0A3352)
+val GoldContainerLight = Color(0xFFF1F5FA)
+val OnGoldContainerLight = Color(0xFF1E242E)
 
-val TealTertiaryLight = Color(0xFF0E7490)
+val TealTertiaryLight = Color(0xFFD98A00)
 val OnTealLight = Color(0xFFFFFFFF)
-val TealContainerLight = Color(0xFFCFFAFE)
-val OnTealContainerLight = Color(0xFF002530)
+val TealContainerLight = Color(0xFFFFF3D1)
+val OnTealContainerLight = Color(0xFF472A00)
 
-val SurfaceLight = Color(0xFFF6FBFF)
+val SurfaceLight = Color(0xFFFFFFFF)
 val CardSurfaceLight = Color(0xFFFFFFFF)
-val OnSurfaceLight = Color(0xFF102030)
-val SurfaceVariantLight = Color(0xFFE4F1FA)
-val OnSurfaceVariantLight = Color(0xFF42596E)
-val OutlineLight = Color(0xFF9EC5DF)
-val OutlineVariantLight = Color(0xFFCDE3F4)
+val OnSurfaceLight = Color(0xFF1B222C)
+val SurfaceVariantLight = Color(0xFFF3F6FB)
+val OnSurfaceVariantLight = Color(0xFF4B5668)
+val OutlineLight = Color(0xFF94A3B8)
+val OutlineVariantLight = Color(0xFFDCE3EE)
 
-// Dark Theme Palette (optional via Settings)
-val CobaltPrimaryDark = Color(0xFF7DD3FC)
-val OnCobaltDark = Color(0xFF00344F)
-val CobaltContainerDark = Color(0xFF004B70)
-val OnCobaltContainerDark = Color(0xFFDDF2FF)
+// Dark Theme Palette adapting the same graphic contrast
+val CobaltPrimaryDark = Color(0xFF4D90FE)
+val OnCobaltDark = Color(0xFF002359)
+val CobaltContainerDark = Color(0xFF15366E)
+val OnCobaltContainerDark = Color(0xFFDBE8FF)
 
-val GoldSecondaryDark = Color(0xFF38BDF8)
-val OnGoldDark = Color(0xFF003048)
-val GoldContainerDark = Color(0xFF074766)
-val OnGoldContainerDark = Color(0xFFCBEFFF)
+val GoldSecondaryDark = Color(0xFFE2E8F0)
+val OnGoldDark = Color(0xFF141A24)
+val GoldContainerDark = Color(0xFF222A38)
+val OnGoldContainerDark = Color(0xFFE6ECF5)
 
-val TealTertiaryDark = Color(0xFF67E8F9)
-val OnTealDark = Color(0xFF00363D)
-val TealContainerDark = Color(0xFF004F58)
-val OnTealContainerDark = Color(0xFFCFFAFE)
+val TealTertiaryDark = Color(0xFFFBBF24)
+val OnTealDark = Color(0xFF3E2700)
+val TealContainerDark = Color(0xFF4A3408)
+val OnTealContainerDark = Color(0xFFFFECC2)
 
-val SurfaceDark = Color(0xFF0F1722)
-val OnSurfaceDark = Color(0xFFE4ECF5)
-val SurfaceVariantDark = Color(0xFF1E2938)
-val OnSurfaceVariantDark = Color(0xFFB7C7D8)
-val OutlineDark = Color(0xFF5D7289)
+val SurfaceDark = Color(0xFF121721)
+val OnSurfaceDark = Color(0xFFF1F5F9)
+val SurfaceVariantDark = Color(0xFF1D2432)
+val OnSurfaceVariantDark = Color(0xFFB3C0D1)
+val OutlineDark = Color(0xFF4A566B)
 
-// Sky-blue Kazakh ornament accents & semantic bell status colors
-val SkyOrnamentLight = Color(0xFF38BDF8)
-val SkyOrnamentSoftLight = Color(0xFF7DD3FC)
-val SkyOrnamentDark = Color(0xFF38BDF8)
+// Graphic poster accents (shared tokens for theme & custom Canvas drawings)
+val EditorialBlueAccent = Color(0xFF1366F1)
+val EditorialBlueDarkAccent = Color(0xFF3B82F6)
+val EditorialAmberAccent = Color(0xFFF7B500)
+val EditorialAmberDarkAccent = Color(0xFFFBBF24)
+val EditorialInkCharcoal = Color(0xFF1E242E)
+val EditorialPaperWhite = Color(0xFFFFFFFF)
+val EditorialPaperTint = Color(0xFFF6F9FF)
 
-val LiveBellGreen = Color(0xFF1F7A4C)
-val BreakAmber = Color(0xFFC77700)
+// Kept for source compatibility
+val SkyOrnamentLight = EditorialBlueAccent
+val SkyOrnamentSoftLight = EditorialAmberAccent
+val SkyOrnamentDark = EditorialBlueDarkAccent
+
+val LiveBellGreen = Color(0xFF16804A)
+val BreakAmber = Color(0xFFD98A00)

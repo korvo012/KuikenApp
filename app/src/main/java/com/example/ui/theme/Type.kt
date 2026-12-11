@@ -14,14 +14,15 @@ val MontserratFontFamily =
     Font(R.font.montserrat, FontWeight.Medium),
     Font(R.font.montserrat, FontWeight.SemiBold),
     Font(R.font.montserrat, FontWeight.Bold),
+    Font(R.font.montserrat, FontWeight.ExtraBold),
   )
 
-val InterFontFamily =
+val PoppinsFontFamily =
   FontFamily(
-    Font(R.font.inter, FontWeight.Normal),
-    Font(R.font.inter, FontWeight.Medium),
-    Font(R.font.inter, FontWeight.SemiBold),
-    Font(R.font.inter, FontWeight.Bold),
+    Font(R.font.poppins, FontWeight.Normal),
+    Font(R.font.poppins, FontWeight.Medium),
+    Font(R.font.poppins, FontWeight.SemiBold),
+    Font(R.font.poppins, FontWeight.Bold),
   )
 
 fun kuikenTypography(scale: Float = 1f): Typography {
@@ -31,78 +32,80 @@ fun kuikenTypography(scale: Float = 1f): Typography {
     displayLarge =
       TextStyle(
         fontFamily = MontserratFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = scaled(32f),
-        lineHeight = scaled(39f),
-        letterSpacing = (-0.25).sp,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = scaled(33f),
+        lineHeight = scaled(38f),
+        letterSpacing = (-0.5).sp,
       ),
     displayMedium =
       TextStyle(
         fontFamily = MontserratFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = scaled(26f),
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = scaled(27f),
         lineHeight = scaled(32f),
-        letterSpacing = (-0.2).sp,
+        letterSpacing = (-0.4).sp,
       ),
     displaySmall =
       TextStyle(
         fontFamily = MontserratFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = scaled(22f),
+        fontWeight = FontWeight.Bold,
+        fontSize = scaled(23f),
         lineHeight = scaled(28f),
-        letterSpacing = (-0.15).sp,
+        letterSpacing = (-0.3).sp,
       ),
     headlineLarge =
       TextStyle(
         fontFamily = MontserratFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = scaled(20.5f),
+        fontWeight = FontWeight.Bold,
+        fontSize = scaled(21f),
         lineHeight = scaled(26f),
-        letterSpacing = (-0.1).sp,
+        letterSpacing = (-0.25).sp,
       ),
     headlineMedium =
       TextStyle(
         fontFamily = MontserratFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = scaled(18.5f),
+        fontWeight = FontWeight.Bold,
+        fontSize = scaled(19f),
         lineHeight = scaled(24f),
-        letterSpacing = (-0.05).sp,
+        letterSpacing = (-0.2).sp,
       ),
     headlineSmall =
       TextStyle(
         fontFamily = MontserratFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = scaled(16.5f),
+        fontWeight = FontWeight.Bold,
+        fontSize = scaled(17f),
         lineHeight = scaled(22f),
+        letterSpacing = (-0.15).sp,
       ),
     titleLarge =
       TextStyle(
         fontFamily = MontserratFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = scaled(15.5f),
-        lineHeight = scaled(21f),
+        fontWeight = FontWeight.Bold,
+        fontSize = scaled(16f),
+        lineHeight = scaled(21.5f),
+        letterSpacing = (-0.1).sp,
       ),
     titleMedium =
       TextStyle(
         fontFamily = MontserratFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = scaled(14.2f),
-        lineHeight = scaled(19.5f),
+        fontWeight = FontWeight.SemiBold,
+        fontSize = scaled(14.5f),
+        lineHeight = scaled(20f),
         letterSpacing = 0.05.sp,
         fontFeatureSettings = "tnum",
       ),
     titleSmall =
       TextStyle(
-        fontFamily = InterFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = scaled(13.2f),
-        lineHeight = scaled(18f),
-        letterSpacing = 0.05.sp,
+        fontFamily = PoppinsFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = scaled(13.4f),
+        lineHeight = scaled(18.5f),
+        letterSpacing = 0.1.sp,
         fontFeatureSettings = "tnum",
       ),
     bodyLarge =
       TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = PoppinsFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = scaled(14f),
         lineHeight = scaled(20.5f),
@@ -110,7 +113,7 @@ fun kuikenTypography(scale: Float = 1f): Typography {
       ),
     bodyMedium =
       TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = PoppinsFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = scaled(12.8f),
         lineHeight = scaled(18.5f),
@@ -118,37 +121,37 @@ fun kuikenTypography(scale: Float = 1f): Typography {
       ),
     bodySmall =
       TextStyle(
-        fontFamily = InterFontFamily,
+        fontFamily = PoppinsFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = scaled(11.5f),
-        lineHeight = scaled(16f),
+        lineHeight = scaled(16.5f),
         letterSpacing = 0.15.sp,
       ),
     labelLarge =
       TextStyle(
-        fontFamily = InterFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = scaled(12.4f),
+        fontFamily = PoppinsFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = scaled(12.5f),
         lineHeight = scaled(17f),
-        letterSpacing = 0.08.sp,
+        letterSpacing = 0.3.sp,
         fontFeatureSettings = "tnum",
       ),
     labelMedium =
       TextStyle(
-        fontFamily = InterFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = scaled(11f),
+        fontFamily = PoppinsFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = scaled(11.2f),
         lineHeight = scaled(15f),
-        letterSpacing = 0.2.sp,
+        letterSpacing = 0.35.sp,
         fontFeatureSettings = "tnum",
       ),
     labelSmall =
       TextStyle(
-        fontFamily = InterFontFamily,
-        fontWeight = FontWeight.Medium,
+        fontFamily = PoppinsFontFamily,
+        fontWeight = FontWeight.SemiBold,
         fontSize = scaled(10f),
         lineHeight = scaled(13.5f),
-        letterSpacing = 0.2.sp,
+        letterSpacing = 0.35.sp,
         fontFeatureSettings = "tnum",
       ),
   )

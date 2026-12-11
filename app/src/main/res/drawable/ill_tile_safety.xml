@@ -1,0 +1,30 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <!-- Backdrop -->
+    <path
+        android:fillColor="#DBE8FF"
+        android:pathData="M60,18 A42,42 0 1,1 59.9,18 Z" />
+    <!-- Outer protective shield -->
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M60,18 L96,30 L96,56 C96,79 79,95 60,102 C41,95 24,79 24,56 L24,30 Z" />
+    <!-- Inner shield layer -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.20"
+        android:pathData="M60,26 L88,36 L88,56 C88,74 75,87 60,93 C45,87 32,74 32,56 L32,36 Z" />
+    <!-- Bold check mark -->
+    <path
+        android:strokeColor="#F7B500"
+        android:strokeWidth="8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M43,59 L55,71 L79,45" />
+    <!-- Corner safety dot -->
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M93,82 A8,8 0 1,1 92.9,82 Z" />
+</vector>

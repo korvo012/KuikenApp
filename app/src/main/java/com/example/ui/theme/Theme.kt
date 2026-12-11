@@ -50,11 +50,17 @@ private val DarkColorScheme =
     onTertiaryContainer = OnTealContainerDark,
     background = SurfaceDark,
     onBackground = OnSurfaceDark,
-    surface = SurfaceDark,
+    surface = Color(0xFF171D29),
     onSurface = OnSurfaceDark,
     surfaceVariant = SurfaceVariantDark,
     onSurfaceVariant = OnSurfaceVariantDark,
+    surfaceContainerLowest = Color(0xFF121721),
+    surfaceContainerLow = Color(0xFF171D29),
+    surfaceContainer = Color(0xFF1C2331),
+    surfaceContainerHigh = Color(0xFF232B3C),
+    surfaceContainerHighest = Color(0xFF2B3548),
     outline = OutlineDark,
+    outlineVariant = Color(0xFF2A3447),
   )
 
 private val LightColorScheme =
@@ -78,20 +84,20 @@ private val LightColorScheme =
     surfaceVariant = SurfaceVariantLight,
     onSurfaceVariant = OnSurfaceVariantLight,
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF7FBFF),
-    surfaceContainer = Color(0xFFF0F8FF),
-    surfaceContainerHigh = Color(0xFFE7F3FD),
-    surfaceContainerHighest = Color(0xFFDCF0FC),
+    surfaceContainerLow = Color(0xFFFAFBFD),
+    surfaceContainer = Color(0xFFF4F7FC),
+    surfaceContainerHigh = Color(0xFFEDF2FA),
+    surfaceContainerHighest = Color(0xFFE4ECF7),
     outline = OutlineLight,
     outlineVariant = OutlineVariantLight,
   )
 
 val KuikenShapes =
   Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(20.dp),
   )
 
 @Composable

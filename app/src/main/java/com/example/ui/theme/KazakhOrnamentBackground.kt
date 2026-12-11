@@ -7,219 +7,249 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.ImageShader
-import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.PaintingStyle
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 
 /**
- * Hardware-friendly backdrop displaying an airy light gradient layered with a pre-rasterized
- * seamless sky-blue Kazakh national ornament ("қошқар мүйіз" medallion + geometric lattice).
- *
- * The tile bitmap and ShaderBrush are allocated once via `remember`, so scrolling or animating
- * foreground content incurs zero Path allocations per frame.
+ * Clean editorial-education graphic backdrop inspired by geometric academic posters:
+ * crisp pure-white canvas (or deep ink slate in dark mode) layered with bold electric-blue
+ * geometric circles, subtle warm-amber botanical leaves, rotated open diamonds, and minimalist
+ * analog-clock wire art.
  */
 @Composable
-fun KazakhOrnamentBackground(
+fun EditorialEduBackground(
   isDark: Boolean,
   modifier: Modifier = Modifier,
   content: @Composable () -> Unit,
 ) {
-  val density = LocalDensity.current
-  val tileSizePx = remember(density) { with(density) { 172.dp.toPx() }.roundToInt().coerceIn(220, 480) }
-
-  val ornamentBrush =
-    remember(tileSizePx, isDark) {
-      val bitmap = buildKazakhOrnamentTile(sizePx = tileSizePx, isDark = isDark)
-      ShaderBrush(ImageShader(bitmap, TileMode.Repeated, TileMode.Repeated))
-    }
-
   val baseGradient =
     remember(isDark) {
       if (isDark) {
         Brush.verticalGradient(
-          colors = listOf(Color(0xFF0E1724), Color(0xFF112032), Color(0xFF0D1724))
+          colors = listOf(Color(0xFF121721), Color(0xFF151C29), Color(0xFF111620))
         )
       } else {
         Brush.verticalGradient(
-          colors = listOf(Color(0xFFFFFFFF), Color(0xFFF3FAFF), Color(0xFFEAF6FF))
+          colors = listOf(EditorialPaperWhite, Color(0xFFFCFDFF), EditorialPaperTint)
         )
       }
     }
+
+  val blueAccent = if (isDark) EditorialBlueDarkAccent else EditorialBlueAccent
+  val amberAccent = if (isDark) EditorialAmberDarkAccent else EditorialAmberAccent
+  val inkAccent = if (isDark) Color(0xFFCBD5E1) else EditorialInkCharcoal
 
   Box(
     modifier =
       modifier.drawBehind {
         drawRect(brush = baseGradient)
-        drawRect(brush = ornamentBrush)
+
+        val w = size.width
+        val h = size.height
+        val unit = minOf(w, h)
+        val strokeThin = (unit * 0.0038f).coerceIn(1.5f, 3.2f)
+
+        // Top-left signature electric royal-blue geometric circle
+        drawCircle(
+          color = blueAccent.copy(alpha = if (isDark) 0.14f else 0.10f),
+          radius = unit * 0.34f,
+          center = Offset(x = w * 0.04f, y = h * 0.14f),
+        )
+        drawCircle(
+          color = blueAccent.copy(alpha = if (isDark) 0.18f else 0.14f),
+          radius = unit * 0.15f,
+          center = Offset(x = w * 0.09f, y = h * 0.11f),
+        )
+
+        // Mid-right soft electric-blue circle accent
+        drawCircle(
+          color = blueAccent.copy(alpha = if (isDark) 0.09f else 0.065f),
+          radius = unit * 0.22f,
+          center = Offset(x = w * 0.96f, y = h * 0.56f),
+        )
+
+        // Bottom-left warm golden-amber circle glow
+        drawCircle(
+          color = amberAccent.copy(alpha = if (isDark) 0.11f else 0.12f),
+          radius = unit * 0.20f,
+          center = Offset(x = w * 0.03f, y = h * 0.84f),
+        )
+
+        // Upper-right minimalist analog clock outline (signature template motif)
+        drawMinimalClock(
+          center = Offset(x = w * 0.86f, y = h * 0.17f),
+          radius = unit * 0.068f,
+          color = inkAccent.copy(alpha = if (isDark) 0.14f else 0.13f),
+          strokeWidth = strokeThin,
+        )
+
+        // Lower-left subtle wireframe clock
+        drawMinimalClock(
+          center = Offset(x = w * 0.14f, y = h * 0.72f),
+          radius = unit * 0.05f,
+          color = inkAccent.copy(alpha = if (isDark) 0.10f else 0.09f),
+          strokeWidth = strokeThin * 0.9f,
+        )
+
+        // Scattered hollow rotated diamonds ("◇") from the story templates
+        val diamondColor = inkAccent.copy(alpha = if (isDark) 0.16f else 0.15f)
+        drawOpenDiamond(Offset(w * 0.28f, h * 0.23f), unit * 0.022f, diamondColor, strokeThin)
+        drawOpenDiamond(Offset(w * 0.34f, h * 0.26f), unit * 0.015f, diamondColor, strokeThin)
+        drawOpenDiamond(Offset(w * 0.78f, h * 0.39f), unit * 0.020f, diamondColor, strokeThin)
+        drawOpenDiamond(Offset(w * 0.22f, h * 0.52f), unit * 0.018f, diamondColor, strokeThin)
+        drawOpenDiamond(Offset(w * 0.72f, h * 0.79f), unit * 0.024f, diamondColor, strokeThin)
+        drawOpenDiamond(Offset(w * 0.65f, h * 0.83f), unit * 0.016f, diamondColor, strokeThin)
+
+        // Golden amber botanical leaf sprigs in lower-right & mid-left margins
+        drawBotanicalSprig(
+          anchor = Offset(w * 0.92f, h * 0.86f),
+          scale = unit * 0.11f,
+          color = amberAccent.copy(alpha = if (isDark) 0.20f else 0.24f),
+          flipX = true,
+        )
+        drawBotanicalSprig(
+          anchor = Offset(w * 0.06f, h * 0.44f),
+          scale = unit * 0.075f,
+          color = amberAccent.copy(alpha = if (isDark) 0.16f else 0.20f),
+          flipX = false,
+        )
+
+        // Crisp subtle horizontal editorial hairline rules
+        val lineColor = inkAccent.copy(alpha = if (isDark) 0.07f else 0.06f)
+        drawLine(
+          color = lineColor,
+          start = Offset(w * 0.06f, h * 0.35f),
+          end = Offset(w * 0.28f, h * 0.35f),
+          strokeWidth = strokeThin,
+        )
+        drawLine(
+          color = lineColor,
+          start = Offset(w * 0.74f, h * 0.67f),
+          end = Offset(w * 0.94f, h * 0.67f),
+          strokeWidth = strokeThin,
+        )
       }
   ) {
     content()
   }
 }
 
-private fun buildKazakhOrnamentTile(sizePx: Int, isDark: Boolean): ImageBitmap {
-  val bitmap = ImageBitmap(sizePx, sizePx)
-  val canvas = Canvas(bitmap)
-  val s = sizePx.toFloat()
-  val half = s * 0.5f
-
-  val primaryTint = if (isDark) SkyOrnamentDark else SkyOrnamentLight
-  val softTint = if (isDark) SkyOrnamentDark else SkyOrnamentSoftLight
-
-  val strokePaint =
-    Paint().apply {
-      isAntiAlias = true
-      style = PaintingStyle.Stroke
-      strokeWidth = (s * 0.017f).coerceIn(2.4f, 6.2f)
-      strokeCap = StrokeCap.Round
-      strokeJoin = StrokeJoin.Round
-      color = primaryTint.copy(alpha = if (isDark) 0.095f else 0.135f)
-    }
-
-  val fillPaint =
-    Paint().apply {
-      isAntiAlias = true
-      style = PaintingStyle.Fill
-      color = softTint.copy(alpha = if (isDark) 0.035f else 0.055f)
-    }
-
-  val latticePaint =
-    Paint().apply {
-      isAntiAlias = true
-      style = PaintingStyle.Stroke
-      strokeWidth = (s * 0.008f).coerceIn(1.2f, 3f)
-      strokeCap = StrokeCap.Round
-      color = primaryTint.copy(alpha = if (isDark) 0.055f else 0.08f)
-    }
-
-  // Subtle diagonal diamond lattice framing the ornament tile
-  val latticePath =
-    Path().apply {
-      moveTo(half, 0f)
-      lineTo(s, half)
-      lineTo(half, s)
-      lineTo(0f, half)
-      close()
-    }
-  canvas.drawPath(latticePath, latticePaint)
-
-  // Central symmetrical "қошқар мүйіз" (four-petal curled horn medallion)
-  drawKochkarMedallion(
-    canvas = canvas,
-    cx = half,
-    cy = half,
-    radius = s * 0.36f,
-    strokePaint = strokePaint,
-    fillPaint = fillPaint,
-  )
-
-  // Seamless corner medallions (split across the 4 corners so TileMode.Repeated tiles flawlessly)
-  val cornerScale = s * 0.28f
-  drawKochkarMedallion(canvas, 0f, 0f, cornerScale, strokePaint, fillPaint)
-  drawKochkarMedallion(canvas, s, 0f, cornerScale, strokePaint, fillPaint)
-  drawKochkarMedallion(canvas, 0f, s, cornerScale, strokePaint, fillPaint)
-  drawKochkarMedallion(canvas, s, s, cornerScale, strokePaint, fillPaint)
-
-  return bitmap
+/** Compatibility alias used by KuikenApp. */
+@Composable
+fun KazakhOrnamentBackground(
+  isDark: Boolean,
+  modifier: Modifier = Modifier,
+  content: @Composable () -> Unit,
+) {
+  EditorialEduBackground(isDark = isDark, modifier = modifier, content = content)
 }
 
-private fun drawKochkarMedallion(
-  canvas: Canvas,
-  cx: Float,
-  cy: Float,
+private fun DrawScope.drawMinimalClock(
+  center: Offset,
   radius: Float,
-  strokePaint: Paint,
-  fillPaint: Paint,
+  color: Color,
+  strokeWidth: Float,
 ) {
-  // Inner diamond rosette core
-  val coreR = radius * 0.24f
-  val corePath =
+  drawCircle(
+    color = color,
+    radius = radius,
+    center = center,
+    style = Stroke(width = strokeWidth),
+  )
+  drawCircle(
+    color = color.copy(alpha = color.alpha * 0.65f),
+    radius = radius * 0.82f,
+    center = center,
+    style = Stroke(width = strokeWidth * 0.7f),
+  )
+  // Clock hands (12:15 style matching the poster)
+  drawLine(
+    color = color,
+    start = center,
+    end = Offset(center.x, center.y - radius * 0.56f),
+    strokeWidth = strokeWidth,
+    cap = StrokeCap.Round,
+  )
+  drawLine(
+    color = color,
+    start = center,
+    end = Offset(center.x + radius * 0.42f, center.y + radius * 0.12f),
+    strokeWidth = strokeWidth,
+    cap = StrokeCap.Round,
+  )
+}
+
+private fun DrawScope.drawOpenDiamond(
+  center: Offset,
+  radius: Float,
+  color: Color,
+  strokeWidth: Float,
+) {
+  val path =
     Path().apply {
-      moveTo(cx, cy - coreR)
-      lineTo(cx + coreR, cy)
-      lineTo(cx, cy + coreR)
-      lineTo(cx - coreR, cy)
+      moveTo(center.x, center.y - radius)
+      lineTo(center.x + radius, center.y)
+      lineTo(center.x, center.y + radius)
+      lineTo(center.x - radius, center.y)
       close()
     }
-  canvas.drawPath(corePath, fillPaint)
-  canvas.drawPath(corePath, strokePaint)
+  drawPath(
+    path = path,
+    color = color,
+    style = Stroke(width = strokeWidth, join = StrokeJoin.Round),
+  )
+}
 
-  // 4-way symmetrical curled ram horns around (cx, cy)
-  val dirs = arrayOf(
-    0f to -1f, // Up
-    1f to 0f, // Right
-    0f to 1f, // Down
-    -1f to 0f, // Left
+private fun DrawScope.drawBotanicalSprig(
+  anchor: Offset,
+  scale: Float,
+  color: Color,
+  flipX: Boolean,
+) {
+  val dir = if (flipX) -1f else 1f
+  val stem =
+    Path().apply {
+      moveTo(anchor.x, anchor.y)
+      quadraticTo(
+        anchor.x + dir * scale * 0.25f,
+        anchor.y - scale * 0.55f,
+        anchor.x + dir * scale * 0.52f,
+        anchor.y - scale * 0.95f,
+      )
+    }
+  drawPath(
+    path = stem,
+    color = color,
+    style = Stroke(width = (scale * 0.045f).coerceIn(1.5f, 3.5f), cap = StrokeCap.Round),
   )
 
-  for ((dx, dy) in dirs) {
-    // Orthogonal vector for symmetrical left/right horn curls
-    val px = -dy
-    val py = dx
-
-    fun p(forward: Float, side: Float): Offset =
-      Offset(
-        cx + (dx * forward + px * side) * radius,
-        cy + (dy * forward + py * side) * radius,
-      )
-
-    // Stem + pair of symmetrical outward-curling spirals ("қошқар мүйіз")
-    val hornPath =
+  val leafOffsets = listOf(0.28f, 0.54f, 0.78f)
+  for ((idx, t) in leafOffsets.withIndex()) {
+    val bx = anchor.x + dir * scale * (t * 0.5f)
+    val by = anchor.y - scale * (t * 0.92f)
+    val leafLen = scale * (0.30f - idx * 0.04f)
+    val sideSign = if (idx % 2 == 0) 1f else -0.7f
+    val leaf =
       Path().apply {
-        val base = p(0.24f, 0f)
-        val neck = p(0.56f, 0f)
-        moveTo(base.x, base.y)
-        lineTo(neck.x, neck.y)
-
-        // Left spiral curl
-        val lCtrl1 = p(0.78f, -0.14f)
-        val lCtrl2 = p(0.92f, -0.44f)
-        val lPeak = p(0.72f, -0.58f)
-        cubicTo(lCtrl1.x, lCtrl1.y, lCtrl2.x, lCtrl2.y, lPeak.x, lPeak.y)
-
-        val lInCtrl1 = p(0.52f, -0.66f)
-        val lInCtrl2 = p(0.42f, -0.46f)
-        val lTip = p(0.55f, -0.34f)
-        cubicTo(lInCtrl1.x, lInCtrl1.y, lInCtrl2.x, lInCtrl2.y, lTip.x, lTip.y)
-
-        // Right spiral curl from neck
-        moveTo(neck.x, neck.y)
-        val rCtrl1 = p(0.78f, 0.14f)
-        val rCtrl2 = p(0.92f, 0.44f)
-        val rPeak = p(0.72f, 0.58f)
-        cubicTo(rCtrl1.x, rCtrl1.y, rCtrl2.x, rCtrl2.y, rPeak.x, rPeak.y)
-
-        val rInCtrl1 = p(0.52f, 0.66f)
-        val rInCtrl2 = p(0.42f, 0.46f)
-        val rTip = p(0.55f, 0.34f)
-        cubicTo(rInCtrl1.x, rInCtrl1.y, rInCtrl2.x, rInCtrl2.y, rTip.x, rTip.y)
-      }
-
-    // Soft leaf petal accent inside each arm
-    val petal =
-      Path().apply {
-        val b = p(0.26f, 0f)
-        val tip = p(0.60f, 0f)
-        val c1 = p(0.42f, -0.16f)
-        val c2 = p(0.42f, 0.16f)
-        moveTo(b.x, b.y)
-        quadraticTo(c1.x, c1.y, tip.x, tip.y)
-        quadraticTo(c2.x, c2.y, b.x, b.y)
+        moveTo(bx, by)
+        quadraticTo(
+          bx + dir * sideSign * leafLen * 0.65f,
+          by - leafLen * 0.55f,
+          bx + dir * sideSign * leafLen,
+          by - leafLen * 0.15f,
+        )
+        quadraticTo(
+          bx + dir * sideSign * leafLen * 0.45f,
+          by + leafLen * 0.22f,
+          bx,
+          by,
+        )
         close()
       }
-
-    canvas.drawPath(petal, fillPaint)
-    canvas.drawPath(hornPath, strokePaint)
+    drawPath(path = leaf, color = color)
   }
 }

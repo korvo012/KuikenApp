@@ -112,16 +112,32 @@ fun LazyListScope.teachersDirectoryItems(
     return
   }
 
-  // Full Teachers Directory list
-  item(key = "teacher_search_bar") {
-    OutlinedTextField(
-      value = teacherQuery,
-      onValueChange = onQueryChange,
-      modifier = Modifier.fillMaxWidth().testTag("teacher_search_input"),
-      placeholder = { Text(strings.teacherSearchHint) },
-      leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-      trailingIcon = {
-        if (teacherQuery.isNotEmpty()) {
+  if (teacherQuery.isNotBlank()) {
+    item(key = "teacher_active_query_pill") {
+      Surface(
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().testTag("teacher_active_query_pill"),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Search,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+          )
+          Text(
+            text = teacherQuery,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
           IconButton(
             onClick = { onQueryChange("") },
             modifier = Modifier.minimumInteractiveComponentSize(),
@@ -129,10 +145,8 @@ fun LazyListScope.teachersDirectoryItems(
             Icon(Icons.Filled.Close, contentDescription = strings.cancelAction)
           }
         }
-      },
-      singleLine = true,
-      shape = MaterialTheme.shapes.medium,
-    )
+      }
+    }
   }
 
   if (uiState.isAdmin) {

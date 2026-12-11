@@ -1,0 +1,44 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <!-- Backdrop circle -->
+    <path
+        android:fillColor="#DBE8FF"
+        android:pathData="M60,18 A42,42 0 1,1 59.9,18 Z" />
+    <!-- Painter palette body -->
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M60,26 C38,26 22,42 22,62 C22,82 38,94 56,94 C64,94 69,89 69,83 C69,79 66,76 66,72 C66,68 70,66 75,66 L85,66 C94,66 100,59 100,50 C100,36 82,26 60,26 Z" />
+    <!-- Paint swatches on palette -->
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M42,42 A6.5,6.5 0 1,1 41.9,42 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M60,37 A6,6 0 1,1 59.9,37 Z" />
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M79,43 A6,6 0 1,1 78.9,43 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37,62 A6,6 0 1,1 36.9,62 Z" />
+    <!-- Thumb hole -->
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M49,77 A6.5,6.5 0 1,1 48.9,77 Z" />
+    <!-- Diagonal paintbrush -->
+    <path
+        android:strokeColor="#1E242E"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M76,88 L104,34" />
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M99,31 L109,22 L106,37 Z" />
+    <!-- Musical note badge -->
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M86,78 L86,98 A6,6 0 1,1 80,92 L80,74 L98,70 L98,92 A6,6 0 1,1 92,86 L92,76 Z" />
+</vector>

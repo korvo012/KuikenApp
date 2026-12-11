@@ -19,6 +19,8 @@ import com.example.model.SchoolNewsItem
 import com.example.model.SchoolShift
 import com.example.model.TeacherLessonItem
 import com.example.model.TeacherSchedule
+import com.example.model.TestAttemptRecord
+import com.example.model.TestWrongQuestionRecord
 import com.example.model.ThemePreference
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +46,13 @@ data class LocalRegistrationRecord(
   val longitude: Double,
   val isLoggedIn: Boolean,
   val isAdmin: Boolean = false,
+  val createdAtMillis: Long = 0L,
+  val updatedAtMillis: Long = 0L,
+  val passwordUpdatedAtMillis: Long = 0L,
+  val birthDate: String = "",
+  val gender: String = "",
+  val schoolClass: String = "",
+  val teachingSubject: String = "",
 )
 
 class UserPrefsRepository(private val context: Context) {
@@ -68,6 +77,141 @@ class UserPrefsRepository(private val context: Context) {
         isLoggedIn = isLoggedIn,
         isAdmin = true,
       )
+
+    fun normalizePhone(raw: String): String {
+      val digits = raw.filter { it.isDigit() }
+      return when {
+        digits.length == 11 && digits.startsWith("8") -> "7" + digits.drop(1)
+        digits.length == 10 -> "7$digits"
+        else -> digits
+      }
+    }
+
+    fun maskEmail(email: String): String {
+      val trimmed = email.trim()
+      val atIdx = trimmed.indexOf('@')
+      if (atIdx <= 0) return ""
+      val local = trimmed.substring(0, atIdx)
+      val domain = trimmed.substring(atIdx)
+      val prefix = local.take(2)
+      return "$prefix***$domain"
+    }
+
+    fun maskPhone(phone: String): String {
+      val digits = phone.filter { it.isDigit() }
+      if (digits.length < 4) return ""
+      val tail = digits.takeLast(4)
+      val lead = if (digits.length >= 10) "+${digits.first()} ***" else "***"
+      return "$lead ** $tail"
+    }
+
+    fun findAccountByIdentifier(
+      accounts: List<LocalRegistrationRecord>,
+      identifier: String,
+    ): LocalRegistrationRecord? {
+      val clean = identifier.trim()
+      if (clean.isBlank() || clean.equals(ADMIN_LOGIN, ignoreCase = true)) return null
+      val normPhone = normalizePhone(clean)
+      return accounts.firstOrNull { acc ->
+        if (acc.userId == ADMIN_USER_ID || acc.isAdmin || acc.login.equals(ADMIN_LOGIN, ignoreCase = true)) {
+          return@firstOrNull false
+        }
+        acc.login.equals(clean, ignoreCase = true) ||
+          (acc.email.isNotBlank() && acc.email.equals(clean, ignoreCase = true)) ||
+          (normPhone.length >= 7 && normalizePhone(acc.phone) == normPhone)
+      }
+    }
+
+    fun serializeTestHistory(list: List<TestAttemptRecord>): String =
+      JSONArray()
+        .apply {
+          list.forEach { r ->
+            put(
+              JSONObject().apply {
+                put("id", r.id)
+                put("userId", r.userId)
+                put("sectionId", r.sectionId)
+                put("sectionTitleKk", r.sectionTitleKk)
+                put("sectionTitleRu", r.sectionTitleRu)
+                put("variantNumber", r.variantNumber)
+                put("totalQuestions", r.totalQuestions)
+                put("answeredCount", r.answeredCount)
+                put("correctCount", r.correctCount)
+                put("durationSeconds", r.durationSeconds)
+                put("submittedAtMillis", r.submittedAtMillis)
+                put(
+                  "wrongQuestions",
+                  JSONArray().apply {
+                    r.wrongQuestions.forEach { w ->
+                      put(
+                        JSONObject().apply {
+                          put("questionNumber", w.questionNumber)
+                          put("questionText", w.questionText)
+                          put("selectedOptionIndex", w.selectedOptionIndex)
+                          put("selectedOptionText", w.selectedOptionText)
+                          put("correctOptionIndex", w.correctOptionIndex)
+                          put("correctOptionText", w.correctOptionText)
+                        }
+                      )
+                    }
+                  },
+                )
+              }
+            )
+          }
+        }
+        .toString()
+
+    fun parseTestHistory(raw: String?): List<TestAttemptRecord> {
+      if (raw.isNullOrBlank()) return emptyList()
+      return try {
+        val arr = JSONArray(raw)
+        buildList {
+          for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val wrongArr = o.optJSONArray("wrongQuestions")
+            val wrongList =
+              if (wrongArr != null) {
+                buildList {
+                  for (j in 0 until wrongArr.length()) {
+                    val wo = wrongArr.getJSONObject(j)
+                    add(
+                      TestWrongQuestionRecord(
+                        questionNumber = wo.optInt("questionNumber", j + 1),
+                        questionText = wo.optString("questionText", ""),
+                        selectedOptionIndex = wo.optInt("selectedOptionIndex", -1),
+                        selectedOptionText = wo.optString("selectedOptionText", ""),
+                        correctOptionIndex = wo.optInt("correctOptionIndex", 0),
+                        correctOptionText = wo.optString("correctOptionText", ""),
+                      )
+                    )
+                  }
+                }
+              } else {
+                emptyList()
+              }
+            add(
+              TestAttemptRecord(
+                id = o.getString("id"),
+                userId = o.optString("userId", ""),
+                sectionId = o.optString("sectionId", ""),
+                sectionTitleKk = o.optString("sectionTitleKk", ""),
+                sectionTitleRu = o.optString("sectionTitleRu", ""),
+                variantNumber = o.optInt("variantNumber", 1),
+                totalQuestions = o.optInt("totalQuestions", 0),
+                answeredCount = o.optInt("answeredCount", 0),
+                correctCount = o.optInt("correctCount", 0),
+                wrongQuestions = wrongList,
+                durationSeconds = o.optInt("durationSeconds", 0),
+                submittedAtMillis = o.optLong("submittedAtMillis", 0L),
+              )
+            )
+          }
+        }
+      } catch (_: Exception) {
+        emptyList()
+      }
+    }
   }
 
   private object Keys {
@@ -87,6 +231,9 @@ class UserPrefsRepository(private val context: Context) {
     val SELECTED_CLASS_NAME = stringPreferencesKey("selected_class_name")
     val CUSTOM_FACEBOOK_PAGE_ID = stringPreferencesKey("custom_facebook_page_id")
     val CUSTOM_FACEBOOK_TOKEN = stringPreferencesKey("custom_facebook_token")
+    val TEST_HISTORY_JSON = stringPreferencesKey("test_history_json")
+    val NON_ADMIN_PURGE_V1 = booleanPreferencesKey("non_admin_purge_v1_done")
+    val CLOUD_NON_ADMIN_PURGE_V1 = booleanPreferencesKey("cloud_non_admin_purge_v1_done")
   }
 
   val languageFlow: Flow<AppLanguage> =
@@ -107,17 +254,28 @@ class UserPrefsRepository(private val context: Context) {
     }
 
   val allLocalAccountsFlow: Flow<List<LocalRegistrationRecord>> =
-    context.dataStore.data.map { prefs -> readAllAccountsFromPrefs(prefs) }.flowOn(Dispatchers.Default)
+    context.dataStore.data
+      .map { prefs ->
+        if (prefs[Keys.NON_ADMIN_PURGE_V1] != true) {
+          emptyList()
+        } else {
+          readAllAccountsFromPrefs(prefs)
+        }
+      }
+      .flowOn(Dispatchers.Default)
 
   val localRegistrationFlow: Flow<LocalRegistrationRecord?> =
     context.dataStore.data
       .map { prefs ->
         val activeUid = prefs[Keys.ACTIVE_LOCAL_UID]
+        if (activeUid == ADMIN_USER_ID) {
+          return@map builtInAdminRecord(isLoggedIn = true)
+        }
+        if (prefs[Keys.NON_ADMIN_PURGE_V1] != true) {
+          return@map null
+        }
         val accounts = readAllAccountsFromPrefs(prefs)
         if (!activeUid.isNullOrBlank()) {
-          if (activeUid == ADMIN_USER_ID) {
-            return@map builtInAdminRecord(isLoggedIn = true)
-          }
           return@map accounts.firstOrNull { it.userId == activeUid }?.copy(isLoggedIn = true)
         }
         val legacy = prefs[Keys.LOCAL_REG]?.let { parseRecord(it) }
@@ -127,6 +285,9 @@ class UserPrefsRepository(private val context: Context) {
 
   val isAdminFlow: Flow<Boolean> =
     context.dataStore.data.map { prefs -> prefs[Keys.ACTIVE_LOCAL_UID] == ADMIN_USER_ID }
+
+  val isCloudNonAdminPurgeDoneFlow: Flow<Boolean> =
+    context.dataStore.data.map { prefs -> prefs[Keys.CLOUD_NON_ADMIN_PURGE_V1] == true }
 
   val customFirstShiftFlow: Flow<List<BellPeriod>?> =
     context.dataStore.data
@@ -173,6 +334,11 @@ class UserPrefsRepository(private val context: Context) {
 
   val customFacebookTokenFlow: Flow<String> =
     context.dataStore.data.map { prefs -> prefs[Keys.CUSTOM_FACEBOOK_TOKEN].orEmpty() }
+
+  val testHistoryFlow: Flow<List<TestAttemptRecord>> =
+    context.dataStore.data
+      .map { prefs -> parseTestHistory(prefs[Keys.TEST_HISTORY_JSON]) }
+      .flowOn(Dispatchers.Default)
 
   suspend fun setLanguage(language: AppLanguage) {
     context.dataStore.edit { prefs -> prefs[Keys.LANGUAGE] = language.code }
@@ -233,17 +399,35 @@ class UserPrefsRepository(private val context: Context) {
     areaName: String,
     latitude: Double,
     longitude: Double,
+    birthDate: String = "",
+    gender: String = "",
+    schoolClass: String = "",
+    teachingSubject: String = "",
   ): Result<LocalRegistrationRecord> {
     val cleanLogin = login.trim()
+    val cleanEmail = email.trim()
+    val normPhone = normalizePhone(phone)
     if (cleanLogin.equals(ADMIN_LOGIN, ignoreCase = true)) {
-      return Result.failure(IllegalArgumentException("Reserved admin login"))
+      return Result.failure(IllegalArgumentException("RESERVED_ADMIN_LOGIN"))
     }
     val existingList = allLocalAccountsFlow.first().toMutableList()
+    if (existingList.any { it.login.equals(cleanLogin, ignoreCase = true) }) {
+      return Result.failure(IllegalStateException("DUPLICATE_LOGIN"))
+    }
+    if (normPhone.length >= 7 && existingList.any { normalizePhone(it.phone) == normPhone }) {
+      return Result.failure(IllegalStateException("DUPLICATE_PHONE"))
+    }
+    if (
+      cleanEmail.isNotBlank() &&
+        (cleanEmail.equals(KuikenGeoDefaults.ADMIN_EMAIL, ignoreCase = true) ||
+          cleanEmail.equals("kuiken2010@mail.ru", ignoreCase = true) ||
+          existingList.any { it.email.trim().equals(cleanEmail, ignoreCase = true) })
+    ) {
+      return Result.failure(IllegalStateException("DUPLICATE_EMAIL"))
+    }
     val targetId = "local_${cleanLogin.lowercase()}"
-    val existing = existingList.firstOrNull { it.userId == targetId }
-    val passHash =
-      if (rawPassword.isNotBlank()) hashPassword(cleanLogin, rawPassword.trim())
-      else existing?.passwordHash ?: hashPassword(cleanLogin, "0000")
+    val passHash = hashPassword(cleanLogin, rawPassword.trim())
+    val now = System.currentTimeMillis()
     val record =
       LocalRegistrationRecord(
         userId = targetId,
@@ -251,18 +435,25 @@ class UserPrefsRepository(private val context: Context) {
         phone = phone.trim(),
         login = cleanLogin,
         passwordHash = passHash,
-        email = email.trim(),
+        email = cleanEmail,
         roleLabel = roleLabel.trim(),
         areaName = areaName.trim(),
         latitude = latitude,
         longitude = longitude,
         isLoggedIn = true,
         isAdmin = false,
+        createdAtMillis = now,
+        updatedAtMillis = now,
+        passwordUpdatedAtMillis = 0L,
+        birthDate = birthDate.trim(),
+        gender = gender.trim(),
+        schoolClass = schoolClass.trim(),
+        teachingSubject = teachingSubject.trim(),
       )
-    existingList.removeAll { it.userId == targetId }
     existingList.add(record)
 
     context.dataStore.edit { prefs ->
+      prefs[Keys.NON_ADMIN_PURGE_V1] = true
       prefs[Keys.LOCAL_ACCOUNTS] = serializeAccounts(existingList)
       prefs[Keys.LOCAL_REG] = serializeRecord(record)
       prefs[Keys.ACTIVE_LOCAL_UID] = record.userId
@@ -270,22 +461,63 @@ class UserPrefsRepository(private val context: Context) {
     return Result.success(record)
   }
 
+  suspend fun purgeNonAdminAccountsOnUpgradeIfNeeded() {
+    context.dataStore.edit { prefs ->
+      if (prefs[Keys.NON_ADMIN_PURGE_V1] == true) return@edit
+      clearNonAdminPrefsInPlace(prefs)
+      prefs[Keys.NON_ADMIN_PURGE_V1] = true
+    }
+  }
+
+  suspend fun deleteAllNonAdminLocalAccounts() {
+    context.dataStore.edit { prefs ->
+      clearNonAdminPrefsInPlace(prefs)
+      prefs[Keys.NON_ADMIN_PURGE_V1] = true
+    }
+  }
+
+  suspend fun markCloudNonAdminPurgeDone() {
+    context.dataStore.edit { prefs ->
+      prefs[Keys.CLOUD_NON_ADMIN_PURGE_V1] = true
+    }
+  }
+
+  private fun clearNonAdminPrefsInPlace(prefs: androidx.datastore.preferences.core.MutablePreferences) {
+    prefs.remove(Keys.LOCAL_ACCOUNTS)
+    val legacy = prefs[Keys.LOCAL_REG]?.let { parseRecord(it) }
+    if (legacy == null || !legacy.isAdmin) {
+      prefs.remove(Keys.LOCAL_REG)
+    }
+    val activeUid = prefs[Keys.ACTIVE_LOCAL_UID]
+    if (!activeUid.isNullOrBlank() && activeUid != ADMIN_USER_ID) {
+      prefs.remove(Keys.ACTIVE_LOCAL_UID)
+    }
+  }
+
   suspend fun loginLocal(login: String, rawPassword: String): Boolean {
     val cleanLogin = login.trim()
     val cleanPass = rawPassword.trim()
-    if (
-      cleanLogin.equals(ADMIN_LOGIN, ignoreCase = true) &&
-        hashPassword(ADMIN_LOGIN, cleanPass) == ADMIN_PASSWORD_SHA256
-    ) {
-      context.dataStore.edit { prefs -> prefs[Keys.ACTIVE_LOCAL_UID] = ADMIN_USER_ID }
-      return true
+    if (cleanLogin.equals(ADMIN_LOGIN, ignoreCase = true)) {
+      val prefsSnapshot = context.dataStore.data.first()
+      val purged = prefsSnapshot[Keys.NON_ADMIN_PURGE_V1] == true
+      val activeUid = prefsSnapshot[Keys.ACTIVE_LOCAL_UID]
+      val legacyActive =
+        purged &&
+          prefsSnapshot[Keys.LOCAL_REG]?.let { parseRecord(it) }?.let { it.isLoggedIn && !it.isAdmin } == true
+      if ((!activeUid.isNullOrBlank() && activeUid != ADMIN_USER_ID) || legacyActive) {
+        return false
+      }
+      if (hashPassword(ADMIN_LOGIN, cleanPass) == ADMIN_PASSWORD_SHA256) {
+        context.dataStore.edit { prefs -> prefs[Keys.ACTIVE_LOCAL_UID] = ADMIN_USER_ID }
+        return true
+      }
+      return false
     }
 
     val accounts = allLocalAccountsFlow.first()
     val matched =
-      accounts.firstOrNull { acc ->
-        acc.login.equals(cleanLogin, ignoreCase = true) &&
-          acc.passwordHash == hashPassword(acc.login, cleanPass)
+      findAccountByIdentifier(accounts, cleanLogin)?.takeIf { acc ->
+        acc.passwordHash == hashPassword(acc.login, cleanPass)
       } ?: return false
 
     context.dataStore.edit { prefs ->
@@ -293,6 +525,101 @@ class UserPrefsRepository(private val context: Context) {
       prefs[Keys.LOCAL_REG] = serializeRecord(matched.copy(isLoggedIn = true))
     }
     return true
+  }
+
+  suspend fun findLocalAccountForRecovery(identifier: String): LocalRegistrationRecord? {
+    val accounts = allLocalAccountsFlow.first()
+    return findAccountByIdentifier(accounts, identifier)
+  }
+
+  suspend fun resetLocalAccountPassword(
+    userId: String,
+    newRawPassword: String,
+  ): Result<LocalRegistrationRecord> {
+    val cleanPass = newRawPassword.trim()
+    if (userId == ADMIN_USER_ID || cleanPass.length < 4) {
+      return Result.failure(IllegalArgumentException("Cannot reset password"))
+    }
+    val existingList = allLocalAccountsFlow.first().toMutableList()
+    val targetIdx = existingList.indexOfFirst { it.userId == userId }
+    if (targetIdx < 0) {
+      return Result.failure(IllegalArgumentException("Account not found"))
+    }
+    val existing = existingList[targetIdx]
+    if (existing.isAdmin || existing.login.equals(ADMIN_LOGIN, ignoreCase = true)) {
+      return Result.failure(IllegalArgumentException("Admin password reset disallowed"))
+    }
+    val now = System.currentTimeMillis()
+    val updated =
+      existing.copy(
+        passwordHash = hashPassword(existing.login, cleanPass),
+        isLoggedIn = true,
+        updatedAtMillis = now,
+        passwordUpdatedAtMillis = now,
+      )
+    existingList[targetIdx] = updated
+    context.dataStore.edit { prefs ->
+      prefs[Keys.LOCAL_ACCOUNTS] = serializeAccounts(existingList)
+      prefs[Keys.LOCAL_REG] = serializeRecord(updated)
+      prefs[Keys.ACTIVE_LOCAL_UID] = updated.userId
+    }
+    return Result.success(updated)
+  }
+
+  suspend fun changeLocalAccountPassword(
+    userId: String,
+    currentRawPassword: String,
+    newRawPassword: String,
+  ): Result<LocalRegistrationRecord> {
+    val cleanCurrent = currentRawPassword.trim()
+    val cleanNew = newRawPassword.trim()
+    if (userId == ADMIN_USER_ID || cleanNew.length < 4) {
+      return Result.failure(IllegalArgumentException("INVALID_NEW_PASSWORD"))
+    }
+    val existingList = allLocalAccountsFlow.first().toMutableList()
+    val targetIdx = existingList.indexOfFirst { it.userId == userId }
+    if (targetIdx < 0) {
+      return Result.failure(IllegalArgumentException("ACCOUNT_NOT_FOUND"))
+    }
+    val existing = existingList[targetIdx]
+    if (existing.isAdmin || existing.login.equals(ADMIN_LOGIN, ignoreCase = true)) {
+      return Result.failure(IllegalArgumentException("ADMIN_DISALLOWED"))
+    }
+    if (existing.passwordHash != hashPassword(existing.login, cleanCurrent)) {
+      return Result.failure(IllegalStateException("WRONG_CURRENT_PASSWORD"))
+    }
+    val now = System.currentTimeMillis()
+    val updated =
+      existing.copy(
+        passwordHash = hashPassword(existing.login, cleanNew),
+        isLoggedIn = true,
+        updatedAtMillis = now,
+        passwordUpdatedAtMillis = now,
+      )
+    existingList[targetIdx] = updated
+    context.dataStore.edit { prefs ->
+      prefs[Keys.LOCAL_ACCOUNTS] = serializeAccounts(existingList)
+      prefs[Keys.LOCAL_REG] = serializeRecord(updated)
+      prefs[Keys.ACTIVE_LOCAL_UID] = updated.userId
+    }
+    return Result.success(updated)
+  }
+
+  suspend fun addTestAttempt(attempt: TestAttemptRecord) {
+    context.dataStore.edit { prefs ->
+      val current = parseTestHistory(prefs[Keys.TEST_HISTORY_JSON]).toMutableList()
+      current.removeAll { it.id == attempt.id }
+      current.add(0, attempt)
+      val capped = if (current.size > 200) current.take(200) else current
+      prefs[Keys.TEST_HISTORY_JSON] = serializeTestHistory(capped)
+    }
+  }
+
+  suspend fun clearTestHistory(userId: String) {
+    context.dataStore.edit { prefs ->
+      val remaining = parseTestHistory(prefs[Keys.TEST_HISTORY_JSON]).filterNot { it.userId == userId }
+      prefs[Keys.TEST_HISTORY_JSON] = serializeTestHistory(remaining)
+    }
   }
 
   suspend fun logoutLocal() {
@@ -389,6 +716,13 @@ class UserPrefsRepository(private val context: Context) {
         put("latitude", record.latitude)
         put("longitude", record.longitude)
         put("isLoggedIn", record.isLoggedIn)
+        put("createdAtMillis", record.createdAtMillis)
+        put("updatedAtMillis", record.updatedAtMillis)
+        put("passwordUpdatedAtMillis", record.passwordUpdatedAtMillis)
+        put("birthDate", record.birthDate)
+        put("gender", record.gender)
+        put("schoolClass", record.schoolClass)
+        put("teachingSubject", record.teachingSubject)
       }
       .toString()
 
@@ -408,6 +742,13 @@ class UserPrefsRepository(private val context: Context) {
         longitude = json.getDouble("longitude"),
         isLoggedIn = json.optBoolean("isLoggedIn", true),
         isAdmin = false,
+        createdAtMillis = json.optLong("createdAtMillis", 0L),
+        updatedAtMillis = json.optLong("updatedAtMillis", 0L),
+        passwordUpdatedAtMillis = json.optLong("passwordUpdatedAtMillis", 0L),
+        birthDate = json.optString("birthDate", ""),
+        gender = json.optString("gender", ""),
+        schoolClass = json.optString("schoolClass", ""),
+        teachingSubject = json.optString("teachingSubject", ""),
       )
     } catch (_: Exception) {
       null

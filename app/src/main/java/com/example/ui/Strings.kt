@@ -46,6 +46,7 @@ data class AppStrings(
   val filterClubs: String,
   val filterCanteen: String,
   val filterLibrary: String,
+  val filterAchievements: String,
   val filterSafety: String,
   val filterAdmin: String,
   val filterDocs: String,
@@ -313,6 +314,106 @@ data class AppStrings(
   val olympiadPdfPageLabel: (Int, Int) -> String get() = extended.olympiadPdfPageLabel
   val loadOlderNewsBtn: String get() = extended.loadOlderNewsBtn
   val loadingOlderNews: String get() = extended.loadingOlderNews
+  val loginIdentifierLabel: String get() = extended.loginIdentifierLabel
+  val forgotPasswordBtn: String get() = extended.forgotPasswordBtn
+  val recoveryTitle: String get() = extended.recoveryTitle
+  val recoveryStep1Hint: String get() = extended.recoveryStep1Hint
+  val recoveryIdentifierInputLabel: String get() = extended.recoveryIdentifierInputLabel
+  val recoveryChooseChannelLabel: String get() = extended.recoveryChooseChannelLabel
+  val recoveryChannelPhone: String get() = extended.recoveryChannelPhone
+  val recoveryChannelEmail: String get() = extended.recoveryChannelEmail
+  val recoverySendCodeBtn: String get() = extended.recoverySendCodeBtn
+  val recoveryCodeLabel: String get() = extended.recoveryCodeLabel
+  val recoveryInAppCodeBanner: (String) -> String get() = extended.recoveryInAppCodeBanner
+  val recoveryVerifyCodeBtn: String get() = extended.recoveryVerifyCodeBtn
+  val recoveryNewPasswordLabel: String get() = extended.recoveryNewPasswordLabel
+  val recoveryConfirmPasswordLabel: String get() = extended.recoveryConfirmPasswordLabel
+  val recoveryResetSubmitBtn: String get() = extended.recoveryResetSubmitBtn
+  val recoveryAccountNotFoundError: String get() = extended.recoveryAccountNotFoundError
+  val recoveryInvalidCodeError: String get() = extended.recoveryInvalidCodeError
+  val recoveryPasswordMismatchError: String get() = extended.recoveryPasswordMismatchError
+  val recoverySuccessMsg: String get() = extended.recoverySuccessMsg
+  val recoveryChannelMissingError: String get() = extended.recoveryChannelMissingError
+  val recoveryResendCodeBtn: String get() = extended.recoveryResendCodeBtn
+  val lockedRegistrationTitle: String get() = extended.lockedRegistrationTitle
+  val lockedRegistrationMsg: String get() = extended.lockedRegistrationMsg
+  val lockedGoToAuthBtn: String get() = extended.lockedGoToAuthBtn
+  val entTestsTabLabel: String get() = extended.entTestsTabLabel
+  val entHistoryTabLabel: (Int) -> String get() = extended.entHistoryTabLabel
+  val entAnswerSheetTitle: String get() = extended.entAnswerSheetTitle
+  val entAnswerSheetProgress: (Int, Int) -> String get() = extended.entAnswerSheetProgress
+  val entSaveAttemptBtn: String get() = extended.entSaveAttemptBtn
+  val entAttemptSavedBadge: String get() = extended.entAttemptSavedBadge
+  val entTimerLabel: (String) -> String get() = extended.entTimerLabel
+  val entHistoryEmptyTitle: String get() = extended.entHistoryEmptyTitle
+  val entHistoryEmptyTip: String get() = extended.entHistoryEmptyTip
+  val entHistorySummaryTitle: (Int, Int) -> String get() = extended.entHistorySummaryTitle
+  val entHistoryTimeSpent: (String) -> String get() = extended.entHistoryTimeSpent
+  val entHistoryWrongCount: (Int) -> String get() = extended.entHistoryWrongCount
+  val entHistoryAllCorrect: String get() = extended.entHistoryAllCorrect
+  val entHistoryYourAnswer: (String) -> String get() = extended.entHistoryYourAnswer
+  val entHistoryCorrectAnswer: (String) -> String get() = extended.entHistoryCorrectAnswer
+  val entHistoryNotAnswered: String get() = extended.entHistoryNotAnswered
+  val entHistoryClearBtn: String get() = extended.entHistoryClearBtn
+  val profileTitle: String get() = extended.profileTitle
+  val profileTabInfo: String get() = extended.profileTabInfo
+  val profileTabResults: (Int) -> String get() = extended.profileTabResults
+  val profileDataSectionTitle: String get() = extended.profileDataSectionTitle
+  val profileAuthMethodLabel: String get() = extended.profileAuthMethodLabel
+  val profileAuthMethodLocal: String get() = extended.profileAuthMethodLocal
+  val profileAuthMethodGoogle: String get() = extended.profileAuthMethodGoogle
+  val profileAuthMethodAdmin: String get() = extended.profileAuthMethodAdmin
+  val profileChangePasswordTitle: String get() = extended.profileChangePasswordTitle
+  val profileCurrentPasswordLabel: String get() = extended.profileCurrentPasswordLabel
+  val profileNewPasswordLabel: String get() = extended.profileNewPasswordLabel
+  val profileConfirmPasswordLabel: String get() = extended.profileConfirmPasswordLabel
+  val profileChangePasswordBtn: String get() = extended.profileChangePasswordBtn
+  val profileWrongCurrentPasswordError: String get() = extended.profileWrongCurrentPasswordError
+  val profilePasswordChangedSuccess: String get() = extended.profilePasswordChangedSuccess
+  val profileGooglePasswordNote: String get() = extended.profileGooglePasswordNote
+  val profileAdminPasswordNote: String get() = extended.profileAdminPasswordNote
+  val profileNotSpecified: String get() = extended.profileNotSpecified
+  val usersDbTitle: String get() = extended.usersDbTitle
+  val usersDbSubtitle: String get() = extended.usersDbSubtitle
+  val usersDbOpenBtn: String get() = extended.usersDbOpenBtn
+  val usersDbSearchHint: String get() = extended.usersDbSearchHint
+  val usersDbExportDriveBtn: String get() = extended.usersDbExportDriveBtn
+  val usersDbShareSheetBtn: String get() = extended.usersDbShareSheetBtn
+  val usersDbExportSuccessMsg: String get() = extended.usersDbExportSuccessMsg
+  val usersDbExportErrorMsg: String get() = extended.usersDbExportErrorMsg
+  val usersDbRegisteredAtLabel: String get() = extended.usersDbRegisteredAtLabel
+  val usersDbPasswordChangedAtLabel: String get() = extended.usersDbPasswordChangedAtLabel
+  val usersDbTotalCount: (Int) -> String get() = extended.usersDbTotalCount
+  val usersDbCloudMethod: String get() = extended.usersDbCloudMethod
+  val usersDbLocalMethod: String get() = extended.usersDbLocalMethod
+  val emailOptionalLabel: String get() = extended.emailOptionalLabel
+  val regNameError: String get() = extended.regNameError
+  val regPhoneError: String get() = extended.regPhoneError
+  val regLoginError: String get() = extended.regLoginError
+  val regPasswordError: String get() = extended.regPasswordError
+  val regEmailError: String get() = extended.regEmailError
+  val duplicatePhoneError: String get() = extended.duplicatePhoneError
+  val duplicateEmailError: String get() = extended.duplicateEmailError
+  val duplicateLoginError: String get() = extended.duplicateLoginError
+  val birthDateLabel: String get() = extended.birthDateLabel
+  val birthDayLabel: String get() = extended.birthDayLabel
+  val birthMonthLabel: String get() = extended.birthMonthLabel
+  val birthYearLabel: String get() = extended.birthYearLabel
+  val regBirthDateError: String get() = extended.regBirthDateError
+  val genderLabel: String get() = extended.genderLabel
+  val regGenderError: String get() = extended.regGenderError
+  val studentClassLabel: String get() = extended.studentClassLabel
+  val gradeNumberLabel: String get() = extended.gradeNumberLabel
+  val classLetterLabel: String get() = extended.classLetterLabel
+  val regClassError: String get() = extended.regClassError
+  val teacherSubjectLabel: String get() = extended.teacherSubjectLabel
+  val selectSubjectHint: String get() = extended.selectSubjectHint
+  val regSubjectError: String get() = extended.regSubjectError
+  val usersDbDeleteAllBtn: String get() = extended.usersDbDeleteAllBtn
+  val usersDbDeleteConfirmTitle: String get() = extended.usersDbDeleteConfirmTitle
+  val usersDbDeleteConfirmMsg: String get() = extended.usersDbDeleteConfirmMsg
+  val usersDbDeleteConfirmAction: String get() = extended.usersDbDeleteConfirmAction
+  val usersDbDeletedAllMsg: String get() = extended.usersDbDeletedAllMsg
 }
 
 data class AppExtendedStrings(
@@ -422,6 +523,106 @@ data class AppExtendedStrings(
   val olympiadPdfPageLabel: (Int, Int) -> String,
   val loadOlderNewsBtn: String,
   val loadingOlderNews: String,
+  val loginIdentifierLabel: String,
+  val forgotPasswordBtn: String,
+  val recoveryTitle: String,
+  val recoveryStep1Hint: String,
+  val recoveryIdentifierInputLabel: String,
+  val recoveryChooseChannelLabel: String,
+  val recoveryChannelPhone: String,
+  val recoveryChannelEmail: String,
+  val recoverySendCodeBtn: String,
+  val recoveryCodeLabel: String,
+  val recoveryInAppCodeBanner: (String) -> String,
+  val recoveryVerifyCodeBtn: String,
+  val recoveryNewPasswordLabel: String,
+  val recoveryConfirmPasswordLabel: String,
+  val recoveryResetSubmitBtn: String,
+  val recoveryAccountNotFoundError: String,
+  val recoveryInvalidCodeError: String,
+  val recoveryPasswordMismatchError: String,
+  val recoverySuccessMsg: String,
+  val recoveryChannelMissingError: String,
+  val recoveryResendCodeBtn: String,
+  val lockedRegistrationTitle: String,
+  val lockedRegistrationMsg: String,
+  val lockedGoToAuthBtn: String,
+  val entTestsTabLabel: String,
+  val entHistoryTabLabel: (Int) -> String,
+  val entAnswerSheetTitle: String,
+  val entAnswerSheetProgress: (Int, Int) -> String,
+  val entSaveAttemptBtn: String,
+  val entAttemptSavedBadge: String,
+  val entTimerLabel: (String) -> String,
+  val entHistoryEmptyTitle: String,
+  val entHistoryEmptyTip: String,
+  val entHistorySummaryTitle: (Int, Int) -> String,
+  val entHistoryTimeSpent: (String) -> String,
+  val entHistoryWrongCount: (Int) -> String,
+  val entHistoryAllCorrect: String,
+  val entHistoryYourAnswer: (String) -> String,
+  val entHistoryCorrectAnswer: (String) -> String,
+  val entHistoryNotAnswered: String,
+  val entHistoryClearBtn: String,
+  val profileTitle: String,
+  val profileTabInfo: String,
+  val profileTabResults: (Int) -> String,
+  val profileDataSectionTitle: String,
+  val profileAuthMethodLabel: String,
+  val profileAuthMethodLocal: String,
+  val profileAuthMethodGoogle: String,
+  val profileAuthMethodAdmin: String,
+  val profileChangePasswordTitle: String,
+  val profileCurrentPasswordLabel: String,
+  val profileNewPasswordLabel: String,
+  val profileConfirmPasswordLabel: String,
+  val profileChangePasswordBtn: String,
+  val profileWrongCurrentPasswordError: String,
+  val profilePasswordChangedSuccess: String,
+  val profileGooglePasswordNote: String,
+  val profileAdminPasswordNote: String,
+  val profileNotSpecified: String,
+  val usersDbTitle: String,
+  val usersDbSubtitle: String,
+  val usersDbOpenBtn: String,
+  val usersDbSearchHint: String,
+  val usersDbExportDriveBtn: String,
+  val usersDbShareSheetBtn: String,
+  val usersDbExportSuccessMsg: String,
+  val usersDbExportErrorMsg: String,
+  val usersDbRegisteredAtLabel: String,
+  val usersDbPasswordChangedAtLabel: String,
+  val usersDbTotalCount: (Int) -> String,
+  val usersDbCloudMethod: String,
+  val usersDbLocalMethod: String,
+  val emailOptionalLabel: String,
+  val regNameError: String,
+  val regPhoneError: String,
+  val regLoginError: String,
+  val regPasswordError: String,
+  val regEmailError: String,
+  val duplicatePhoneError: String,
+  val duplicateEmailError: String,
+  val duplicateLoginError: String,
+  val birthDateLabel: String,
+  val birthDayLabel: String,
+  val birthMonthLabel: String,
+  val birthYearLabel: String,
+  val regBirthDateError: String,
+  val genderLabel: String,
+  val regGenderError: String,
+  val studentClassLabel: String,
+  val gradeNumberLabel: String,
+  val classLetterLabel: String,
+  val regClassError: String,
+  val teacherSubjectLabel: String,
+  val selectSubjectHint: String,
+  val regSubjectError: String,
+  val usersDbDeleteAllBtn: String,
+  val usersDbDeleteConfirmTitle: String,
+  val usersDbDeleteConfirmMsg: String,
+  val usersDbDeleteConfirmAction: String,
+  val usersDbDeletedAllMsg: String,
 )
 
 fun stringsFor(language: AppLanguage): AppStrings =
@@ -471,6 +672,7 @@ fun stringsFor(language: AppLanguage): AppStrings =
         filterClubs = "Үйірмелер",
         filterCanteen = "Асхана",
         filterLibrary = "Кітапхана",
+        filterAchievements = "Мектеп жетістіктері",
         filterSafety = "Қауіпсіздік",
         filterAdmin = "Әкімшілік",
         filterDocs = "Құжаттар",
@@ -738,6 +940,106 @@ fun stringsFor(language: AppLanguage): AppStrings =
             olympiadPdfPageLabel = { page, total -> "$page / $total бет" },
             loadOlderNewsBtn = "Бұрынғыларын көру",
             loadingOlderNews = "Бұрынғы жазбалар жүктелуде...",
+            loginIdentifierLabel = "Логин, телефон немесе почта",
+            forgotPasswordBtn = "Құпиясөзді ұмыттыңыз ба?",
+            recoveryTitle = "Құпиясөзді қалпына келтіру",
+            recoveryStep1Hint = "Тіркелген почта, телефон нөмірі немесе логиніңізді енгізіңіз — қосымша ішінде бір реттік код жасалады.",
+            recoveryIdentifierInputLabel = "Пошта (Email), телефон немесе логин",
+            recoveryChooseChannelLabel = "Бір реттік код алу тәсілі:",
+            recoveryChannelPhone = "Телефонға код",
+            recoveryChannelEmail = "Поштаға код",
+            recoverySendCodeBtn = "Бір реттік код алу",
+            recoveryCodeLabel = "Бір реттік код (6 цифр)",
+            recoveryInAppCodeBanner = { code -> "Қосымша ішіндегі бір реттік код: $code (5 мин жарамды)" },
+            recoveryVerifyCodeBtn = "Кодты растау",
+            recoveryNewPasswordLabel = "Жаңа құпиясөз (кемі 4 таңба)",
+            recoveryConfirmPasswordLabel = "Құпиясөзді қайталаңыз",
+            recoveryResetSubmitBtn = "Құпиясөзді жаңарту және кіру",
+            recoveryAccountNotFoundError = "Бұл телефон, почта немесе логин бойынша тіркелген аккаунт табылмады.",
+            recoveryInvalidCodeError = "Бір реттік код қате немесе мерзімі өтіп кетті.",
+            recoveryPasswordMismatchError = "Құпиясөз кемі 4 таңба болуы және екі өрісте сәйкес келуі керек.",
+            recoverySuccessMsg = "Құпиясөз сәтті жаңартылды!",
+            recoveryChannelMissingError = "Таңдалған арна (телефон немесе почта) аккаунтта көрсетілмеген.",
+            recoveryResendCodeBtn = "Кодты жаңарту",
+            lockedRegistrationTitle = "Тіркелу қажет",
+            lockedRegistrationMsg = "ҰБТ тесттері мен олимпиада материалдары тек аккаунтқа кіргеннен кейін ғана ашылады.",
+            lockedGoToAuthBtn = "Тіркелу / Кіру",
+            entTestsTabLabel = "Тесттер",
+            entHistoryTabLabel = { n -> "Тест тарихы ($n)" },
+            entAnswerSheetTitle = "Жауап парақшасы",
+            entAnswerSheetProgress = { a, t -> "Белгіленді: $a / $t" },
+            entSaveAttemptBtn = "Тапсыру және тарихқа сақтау",
+            entAttemptSavedBadge = "Тарихқа сақталды ✓",
+            entTimerLabel = { t -> "Уақыт: $t" },
+            entHistoryEmptyTitle = "Тест тарихы әзірге бос",
+            entHistoryEmptyTip = "ҰБТ нұсқаларының бірін тапсырсаңыз, жинаған ұпай, күні-уақыты, жұмсалған уақыт және қате сұрақтар осында сақталады.",
+            entHistorySummaryTitle = { count, avg -> "Тапсырылған тест: $count • Орташа: $avg%" },
+            entHistoryTimeSpent = { dur -> "Жұмсалған уақыт: $dur" },
+            entHistoryWrongCount = { w -> "Қате сұрақтар: $w" },
+            entHistoryAllCorrect = "Барлық жауап дұрыс! ✓",
+            entHistoryYourAnswer = { ans -> "Сіздің жауабыңыз: $ans" },
+            entHistoryCorrectAnswer = { ans -> "Дұрыс жауап: $ans" },
+            entHistoryNotAnswered = "Белгіленбеген",
+            entHistoryClearBtn = "Тарихты тазалау",
+            profileTitle = "Менің профилім",
+            profileTabInfo = "Профиль",
+            profileTabResults = { n -> "Тест нәтижелері ($n)" },
+            profileDataSectionTitle = "Барлық деректер",
+            profileAuthMethodLabel = "Кіру тәсілі",
+            profileAuthMethodLocal = "Қарапайым логин",
+            profileAuthMethodGoogle = "Google аккаунт",
+            profileAuthMethodAdmin = "Әкімші (admin)",
+            profileChangePasswordTitle = "Құпиясөзді ауыстыру",
+            profileCurrentPasswordLabel = "Қазіргі құпиясөз",
+            profileNewPasswordLabel = "Жаңа құпиясөз (кемі 4 таңба)",
+            profileConfirmPasswordLabel = "Жаңа құпиясөзді қайталаңыз",
+            profileChangePasswordBtn = "Құпиясөзді жаңарту",
+            profileWrongCurrentPasswordError = "Қазіргі құпиясөз қате енгізілді.",
+            profilePasswordChangedSuccess = "Құпиясөз сәтті ауыстырылды!",
+            profileGooglePasswordNote = "Google аккаунт құпиясөзі Google есептік жазбасының баптаулары арқылы басқарылады.",
+            profileAdminPasswordNote = "Әкімші құпиясөзі қосымша ішінен өзгертілмейді.",
+            profileNotSpecified = "Көрсетілмеген",
+            usersDbTitle = "Тіркелген қолданушылар базасы",
+            usersDbSubtitle = "Құпиясөздер қауіпсіздік үшін шифрланады және кестеге шығарылмайды — тек профиль деректері мен жаңарту уақыты сақталады.",
+            usersDbOpenBtn = "Базаны ашу және кестеге жүктеу",
+            usersDbSearchHint = "Аты-жөні, логин, телефон немесе почта...",
+            usersDbExportDriveBtn = "Google Drive / Файлға сақтау (.csv)",
+            usersDbShareSheetBtn = "Google Sheets-ке жіберу",
+            usersDbExportSuccessMsg = "Кесте (.csv) сәтті сақталды!",
+            usersDbExportErrorMsg = "Кестені сақтау мүмкін болмады.",
+            usersDbRegisteredAtLabel = "Тіркелді",
+            usersDbPasswordChangedAtLabel = "Құпиясөз жаңартылды",
+            usersDbTotalCount = { n -> "Базада: $n адам" },
+            usersDbCloudMethod = "Google бұлт",
+            usersDbLocalMethod = "Қосымша ішінде",
+            emailOptionalLabel = "Пошта (Email, міндетті емес)",
+            regNameError = "Аты-жөніңізді жазыңыз (кемі 2 әріп)",
+            regPhoneError = "Телефон нөмірін толық енгізіңіз (+7 XXX XXX XX XX)",
+            regLoginError = "Логин кемі 3 таңба болуы керек",
+            regPasswordError = "Құпиясөз кемі 4 таңба болуы керек",
+            regEmailError = "Электрондық пошта міндетті (мыс: name@mail.ru)",
+            duplicatePhoneError = "Бұл телефон нөмірі бұрын тіркелген. Қайта тіркелуге болмайды — «Кіру» арқылы кіріңіз.",
+            duplicateEmailError = "Бұл электрондық пошта бұрын тіркелген. Қайта тіркелуге болмайды — «Кіру» арқылы кіріңіз.",
+            duplicateLoginError = "Бұл логин / аккаунт бұрын тіркелген. Басқа логин таңдаңыз немесе «Кіру» арқылы кіріңіз.",
+            birthDateLabel = "Туған күні, айы, жылы (таңдаңыз)",
+            birthDayLabel = "Күні",
+            birthMonthLabel = "Айы",
+            birthYearLabel = "Жылы",
+            regBirthDateError = "Туған күні, айы және жылын таңдаңыз",
+            genderLabel = "Жынысы",
+            regGenderError = "Жынысыңызды таңдаңыз",
+            studentClassLabel = "Оқитын сыныбы (таңдаңыз)",
+            gradeNumberLabel = "Сынып",
+            classLetterLabel = "Литері",
+            regClassError = "Оқитын сыныбыңызды таңдаңыз",
+            teacherSubjectLabel = "Сабақ беретін пәні (таңдаңыз)",
+            selectSubjectHint = "Пәнді таңдау...",
+            regSubjectError = "Сабақ беретін пәніңізді таңдаңыз",
+            usersDbDeleteAllBtn = "Барлық логиндерді жою (тек админ қалады)",
+            usersDbDeleteConfirmTitle = "Барлық тіркелген логиндерді жою керек пе?",
+            usersDbDeleteConfirmMsg = "Бұрын тіркелген барлық қолданушы аккаунттары жойылады. Тек әкімші (admin) логині сақталады.",
+            usersDbDeleteConfirmAction = "Барлығын жою",
+            usersDbDeletedAllMsg = "Барлық қолданушы логиндері жойылды — тек әкімші қалды.",
           ),
       )
     AppLanguage.RU ->
@@ -785,6 +1087,7 @@ fun stringsFor(language: AppLanguage): AppStrings =
         filterClubs = "Кружки",
         filterCanteen = "Столовая",
         filterLibrary = "Библиотека",
+        filterAchievements = "Достижения школы",
         filterSafety = "Безопасность",
         filterAdmin = "Администрация",
         filterDocs = "Документы",
@@ -1052,6 +1355,106 @@ fun stringsFor(language: AppLanguage): AppStrings =
             olympiadPdfPageLabel = { page, total -> "Стр. $page / $total" },
             loadOlderNewsBtn = "Показать более ранние",
             loadingOlderNews = "Загружаем более ранние посты...",
+            loginIdentifierLabel = "Логин, телефон или почта",
+            forgotPasswordBtn = "Забыли пароль?",
+            recoveryTitle = "Восстановление пароля",
+            recoveryStep1Hint = "Введите зарегистрированную почту, номер телефона или логин — внутри приложения будет создан одноразовый код.",
+            recoveryIdentifierInputLabel = "Почта (Email), телефон или логин",
+            recoveryChooseChannelLabel = "Способ получения кода:",
+            recoveryChannelPhone = "Код на телефон",
+            recoveryChannelEmail = "Код на почту",
+            recoverySendCodeBtn = "Получить одноразовый код",
+            recoveryCodeLabel = "Одноразовый код (6 цифр)",
+            recoveryInAppCodeBanner = { code -> "Одноразовый код в приложении: $code (действует 5 мин)" },
+            recoveryVerifyCodeBtn = "Подтвердить код",
+            recoveryNewPasswordLabel = "Новый пароль (от 4 символов)",
+            recoveryConfirmPasswordLabel = "Повторите пароль",
+            recoveryResetSubmitBtn = "Обновить пароль и войти",
+            recoveryAccountNotFoundError = "Аккаунт с указанным телефоном, почтой или логином не найден.",
+            recoveryInvalidCodeError = "Неверный или просроченный одноразовый код.",
+            recoveryPasswordMismatchError = "Пароль должен содержать от 4 символов и совпадать в обоих полях.",
+            recoverySuccessMsg = "Пароль успешно обновлён!",
+            recoveryChannelMissingError = "Выбранный контакт (телефон или почта) не указан в аккаунте.",
+            recoveryResendCodeBtn = "Новый код",
+            lockedRegistrationTitle = "Требуется регистрация",
+            lockedRegistrationMsg = "Тесты ЕНТ и материалы олимпиады открываются только после входа в аккаунт.",
+            lockedGoToAuthBtn = "Регистрация / Вход",
+            entTestsTabLabel = "Тесты",
+            entHistoryTabLabel = { n -> "История ($n)" },
+            entAnswerSheetTitle = "Лист ответов",
+            entAnswerSheetProgress = { a, t -> "Отмечено: $a / $t" },
+            entSaveAttemptBtn = "Завершить и сохранить",
+            entAttemptSavedBadge = "Сохранено в истории ✓",
+            entTimerLabel = { t -> "Время: $t" },
+            entHistoryEmptyTitle = "История тестов пока пуста",
+            entHistoryEmptyTip = "После прохождения любого варианта ЕНТ здесь сохранятся баллы, дата и время, затраченное время и ошибочные вопросы.",
+            entHistorySummaryTitle = { count, avg -> "Пройдено тестов: $count • Средний: $avg%" },
+            entHistoryTimeSpent = { dur -> "Затрачено времени: $dur" },
+            entHistoryWrongCount = { w -> "Ошибок: $w" },
+            entHistoryAllCorrect = "Все ответы верны! ✓",
+            entHistoryYourAnswer = { ans -> "Ваш ответ: $ans" },
+            entHistoryCorrectAnswer = { ans -> "Правильный ответ: $ans" },
+            entHistoryNotAnswered = "Не отмечено",
+            entHistoryClearBtn = "Очистить историю",
+            profileTitle = "Мой профиль",
+            profileTabInfo = "Профиль",
+            profileTabResults = { n -> "Результаты ($n)" },
+            profileDataSectionTitle = "Личные данные",
+            profileAuthMethodLabel = "Способ входа",
+            profileAuthMethodLocal = "Обычный логин",
+            profileAuthMethodGoogle = "Google аккаунт",
+            profileAuthMethodAdmin = "Администратор",
+            profileChangePasswordTitle = "Смена пароля",
+            profileCurrentPasswordLabel = "Текущий пароль",
+            profileNewPasswordLabel = "Новый пароль (от 4 символов)",
+            profileConfirmPasswordLabel = "Повторите новый пароль",
+            profileChangePasswordBtn = "Обновить пароль",
+            profileWrongCurrentPasswordError = "Текущий пароль введён неверно.",
+            profilePasswordChangedSuccess = "Пароль успешно изменён!",
+            profileGooglePasswordNote = "Пароль Google-аккаунта управляется через настройки аккаунта Google.",
+            profileAdminPasswordNote = "Пароль администратора не изменяется в приложении.",
+            profileNotSpecified = "Не указано",
+            usersDbTitle = "База зарегистрированных пользователей",
+            usersDbSubtitle = "Пароли хранятся в зашифрованном виде и не экспортируются — сохраняются только данные профиля и время обновления.",
+            usersDbOpenBtn = "Открыть базу и экспорт в таблицу",
+            usersDbSearchHint = "Поиск по ФИО, логину, телефону или почте...",
+            usersDbExportDriveBtn = "Сохранить в Google Drive / файл (.csv)",
+            usersDbShareSheetBtn = "Отправить в Google Sheets",
+            usersDbExportSuccessMsg = "Таблица (.csv) успешно сохранена!",
+            usersDbExportErrorMsg = "Не удалось сохранить таблицу.",
+            usersDbRegisteredAtLabel = "Регистрация",
+            usersDbPasswordChangedAtLabel = "Пароль обновлён",
+            usersDbTotalCount = { n -> "В базе: $n чел." },
+            usersDbCloudMethod = "Google облако",
+            usersDbLocalMethod = "В приложении",
+            emailOptionalLabel = "Почта (Email, необязательно)",
+            regNameError = "Введите ФИО (минимум 2 символа)",
+            regPhoneError = "Введите полный номер (+7 XXX XXX XX XX)",
+            regLoginError = "Логин должен быть от 3 символов",
+            regPasswordError = "Пароль должен быть от 4 символов",
+            regEmailError = "Почта обязательна — укажите корректный email (напр.: name@mail.ru)",
+            duplicatePhoneError = "Этот номер телефона уже зарегистрирован. Повторная регистрация запрещена — войдите через «Вход».",
+            duplicateEmailError = "Эта электронная почта уже зарегистрирована. Повторная регистрация запрещена — войдите через «Вход».",
+            duplicateLoginError = "Этот логин / аккаунт уже зарегистрирован. Выберите другой логин или войдите.",
+            birthDateLabel = "Дата рождения (выберите день, месяц, год)",
+            birthDayLabel = "День",
+            birthMonthLabel = "Месяц",
+            birthYearLabel = "Год",
+            regBirthDateError = "Выберите день, месяц и год рождения",
+            genderLabel = "Пол",
+            regGenderError = "Выберите пол",
+            studentClassLabel = "Класс обучения (выберите)",
+            gradeNumberLabel = "Класс",
+            classLetterLabel = "Буква",
+            regClassError = "Выберите ваш класс обучения",
+            teacherSubjectLabel = "Преподаваемый предмет (выберите)",
+            selectSubjectHint = "Выбрать предмет...",
+            regSubjectError = "Выберите преподаваемый предмет",
+            usersDbDeleteAllBtn = "Удалить все логины (оставить админа)",
+            usersDbDeleteConfirmTitle = "Удалить все зарегистрированные логины?",
+            usersDbDeleteConfirmMsg = "Все ранее зарегистрированные аккаунты пользователей будут удалены. Останется только вход администратора.",
+            usersDbDeleteConfirmAction = "Удалить все",
+            usersDbDeletedAllMsg = "Все пользовательские логины удалены — остался только администратор.",
           ),
       )
   }

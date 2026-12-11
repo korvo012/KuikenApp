@@ -1,0 +1,35 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <!-- Backdrop -->
+    <path
+        android:fillColor="#FFF3D1"
+        android:pathData="M60,18 A42,42 0 1,1 59.9,18 Z" />
+    <!-- Trophy handles -->
+    <path
+        android:strokeColor="#F7B500"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M36,34 L22,34 C19,34 19,54 34,58 M84,34 L98,34 C101,34 101,54 86,58" />
+    <!-- Trophy cup body -->
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M34,26 L86,26 L82,56 C80,69 71,76 60,76 C49,76 40,69 38,56 Z" />
+    <!-- Cup neck & base -->
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M54,75 L66,75 L66,87 L54,87 Z" />
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M38,87 L82,87 Q86,87 86,91 L86,98 L34,98 L34,91 Q34,87 38,87 Z" />
+    <!-- Center star inside cup -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M60,36 L63.5,44.5 L72.5,45 L65.5,51 L68,60 L60,55 L52,60 L54.5,51 L47.5,45 L56.5,44.5 Z" />
+    <!-- Accent sparkles -->
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M24,78 L27,84 L33,87 L27,90 L24,96 L21,90 L15,87 L21,84 Z" />
+</vector>

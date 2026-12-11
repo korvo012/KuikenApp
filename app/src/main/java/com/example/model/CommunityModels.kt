@@ -20,8 +20,49 @@ data class UserRegistration(
   val areaName: String = "",
   val latitude: Double = KuikenGeoDefaults.SCHOOL_LAT,
   val longitude: Double = KuikenGeoDefaults.SCHOOL_LNG,
+  val birthDate: String = "",
+  val gender: String = "",
+  val schoolClass: String = "",
+  val teachingSubject: String = "",
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UserDirectoryEntry(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val fullName: String = "",
+  val login: String = "",
+  val phone: String = "",
+  val email: String = "",
+  val roleLabel: String = "",
+  val areaName: String = "",
+  val schoolCode: String = KuikenGeoDefaults.SCHOOL_CODE,
+  val authMethod: String = "google",
+  val birthDate: String = "",
+  val gender: String = "",
+  val schoolClass: String = "",
+  val teachingSubject: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+data class RegistrationFormInput(
+  val fullName: String,
+  val login: String,
+  val phone: String,
+  val email: String,
+  val rawPassword: String,
+  val roleLabel: String,
+  val areaName: String,
+  val latitude: Double,
+  val longitude: Double,
+  val birthDate: String = "",
+  val gender: String = "",
+  val schoolClass: String = "",
+  val teachingSubject: String = "",
 )
 
 @Keep
@@ -84,6 +125,7 @@ object KuikenGeoDefaults {
   const val SCHOOL_LAT = 45.305234
   const val SCHOOL_LNG = 55.169442
   const val SCHOOL_CODE = "kuiken_2010"
+  const val ADMIN_EMAIL = "zhulaeva.arukhan@mangystauedu.kz"
 
   val beyneuAreas =
     listOf(
@@ -125,5 +167,70 @@ object KuikenGeoDefaults {
       LocalizedText(kk = "Ата-ана", ru = "Родитель"),
       LocalizedText(kk = "Мұғалім", ru = "Учитель"),
       LocalizedText(kk = "Қонақ", ru = "Гость"),
+    )
+
+  val genderPresets =
+    listOf(
+      LocalizedText(kk = "Ер", ru = "Мужской"),
+      LocalizedText(kk = "Әйел", ru = "Женский"),
+    )
+
+  val gradeNumbers = (1..11).toList()
+
+  val classLetters = listOf("А", "Ә", "Б", "В", "Г", "Д", "Е", "Ж")
+
+  val teacherSubjectPresets =
+    listOf(
+      LocalizedText(kk = "Бастауыш сынып", ru = "Начальные классы"),
+      LocalizedText(kk = "Қазақ тілі мен әдебиеті", ru = "Казахский язык и литература"),
+      LocalizedText(kk = "Орыс тілі мен әдебиеті", ru = "Русский язык и литература"),
+      LocalizedText(kk = "Ағылшын тілі", ru = "Английский язык"),
+      LocalizedText(kk = "Математика", ru = "Математика"),
+      LocalizedText(kk = "Алгебра және геометрия", ru = "Алгебра и геометрия"),
+      LocalizedText(kk = "Физика", ru = "Физика"),
+      LocalizedText(kk = "Информатика", ru = "Информатика"),
+      LocalizedText(kk = "Химия", ru = "Химия"),
+      LocalizedText(kk = "Биология", ru = "Биология"),
+      LocalizedText(kk = "География", ru = "География"),
+      LocalizedText(kk = "Қазақстан тарихы", ru = "История Казахстана"),
+      LocalizedText(kk = "Дүниежүзі тарихы", ru = "Всемирная история"),
+      LocalizedText(kk = "Құқық негіздері", ru = "Основы права"),
+      LocalizedText(kk = "Жаратылыстану", ru = "Естествознание"),
+      LocalizedText(kk = "Дене шынықтыру", ru = "Физическая культура"),
+      LocalizedText(kk = "Музыка", ru = "Музыка"),
+      LocalizedText(kk = "Көркем еңбек", ru = "Художественный труд"),
+      LocalizedText(kk = "БӘД", ru = "НВТП"),
+    )
+
+  val monthNamesKk =
+    listOf(
+      "Қаңтар",
+      "Ақпан",
+      "Наурыз",
+      "Сәуір",
+      "Мамыр",
+      "Маусым",
+      "Шілде",
+      "Тамыз",
+      "Қыркүйек",
+      "Қазан",
+      "Қараша",
+      "Желтоқсан",
+    )
+
+  val monthNamesRu =
+    listOf(
+      "Январь",
+      "Февраль",
+      "Март",
+      "Апрель",
+      "Май",
+      "Июнь",
+      "Июль",
+      "Август",
+      "Сентябрь",
+      "Октябрь",
+      "Ноябрь",
+      "Декабрь",
     )
 }

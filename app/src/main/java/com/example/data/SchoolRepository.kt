@@ -60,17 +60,32 @@ data class OnlineClockResult(
 )
 
 private class InMemoryCookieJar : CookieJar {
-  private val store = ConcurrentHashMap<String, List<Cookie>>()
+  private val cookies = Collections.synchronizedList(mutableListOf<Cookie>())
 
   override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-    if (cookies.isNotEmpty()) {
-      store[url.host] = cookies
+    if (cookies.isEmpty()) return
+    val now = System.currentTimeMillis()
+    synchronized(this.cookies) {
+      this.cookies.removeAll { it.expiresAt <= now }
+      for (incoming in cookies) {
+        this.cookies.removeAll { existing ->
+          existing.name == incoming.name &&
+            existing.domain == incoming.domain &&
+            existing.path == incoming.path
+        }
+        if (incoming.expiresAt > now) {
+          this.cookies.add(incoming)
+        }
+      }
     }
   }
 
   override fun loadForRequest(url: HttpUrl): List<Cookie> {
     val now = System.currentTimeMillis()
-    return store[url.host].orEmpty().filter { it.expiresAt > now }
+    synchronized(this.cookies) {
+      this.cookies.removeAll { it.expiresAt <= now }
+      return this.cookies.filter { it.matches(url) }
+    }
   }
 }
 
@@ -709,7 +724,7 @@ class SchoolRepository(
       SchoolLifeSection(
         id = "library",
         category = SchoolLifeCategory.LIBRARY,
-        title = LocalizedText(kk = "Мектеп кітапханасы", ru = "Школьная библиотека"),
+        title = LocalizedText(kk = "Кітапхана", ru = "Школьная библиотека"),
         subtitle =
           LocalizedText(
             kk = "Оқулықтар қоры және оқу залы",
@@ -729,24 +744,33 @@ class SchoolRepository(
         portalUrl = BASE_URL,
       ),
       SchoolLifeSection(
-        id = "safety",
-        category = SchoolLifeCategory.SAFETY,
-        title = LocalizedText(kk = "Қауіпсіздік ережелері", ru = "Правила безопасности"),
+        id = "achievements",
+        category = SchoolLifeCategory.ACHIEVEMENTS,
+        title = LocalizedText(kk = "Мектеп жетістіктері", ru = "Достижения школы"),
         subtitle =
           LocalizedText(
-            kk = "Мектеп ішіндегі және жолдағы қауіпсіздік",
-            ru = "Безопасность в школе и на дороге",
+            kk = "Олимпиада, ҰБТ және байқау жеңімпаздары",
+            ru = "Призёры олимпиад, ЕНТ и конкурсов",
           ),
         description =
           LocalizedText(
-            kk = "Оқушылардың өмірі мен денсаулығын қорғауға арналған өрт, жол, су, электр және цифрлық қауіпсіздік жөніндегі нұсқаулықтар мен сенім телефондары.",
-            ru = "Инструкции по пожарной, дорожной, водной, электробезопасности и цифровой гигиене, а также телефоны доверия.",
+            kk = "«Күйкен жалпы білім беретін мектеп» оқушылары мен педагогтерінің аудандық, облыстық және республикалық деңгейдегі үздік нәтижелері мен марапаттары.",
+            ru = "Высокие результаты и награды учеников и педагогов школы Куйкен на районных, областных и республиканских этапах.",
           ),
         highlights =
           listOf(
-            LocalizedText(kk = "Өткізу режимі және бейнебақылау жүйесі", ru = "Пропускной режим и система видеонаблюдения"),
-            LocalizedText(kk = "Жолда жүру ережелері мен буллингке қарсы профилактика", ru = "ПДД и профилактика буллинга"),
-            LocalizedText(kk = "Төтенше жағдайлар кезіндегі эвакуация жоспары", ru = "План эвакуации при чрезвычайных ситуациях"),
+            LocalizedText(
+              kk = "Жалпы білім беретін пәндер бойынша аудандық және облыстық олимпиада жүлдегерлері",
+              ru = "Призёры районных и областных олимпиад по общеобразовательным предметам",
+            ),
+            LocalizedText(
+              kk = "«Алтын белгі» және үздік аттестат иегерлері, ҰБТ-дағы жоғары балл көрсеткіштері",
+              ru = "Обладатели «Алтын белгі», аттестатов особого образца и высоких баллов ЕНТ",
+            ),
+            LocalizedText(
+              kk = "Ғылыми жобалар байқауы, робототехника және спорттық жарыс жеңімпаздары",
+              ru = "Победители конкурсов научных проектов, робототехники и спортивных соревнований",
+            ),
           ),
         portalUrl = BASE_URL,
       ),
@@ -769,6 +793,28 @@ class SchoolRepository(
             LocalizedText(kk = "Директор блогы арқылы тікелей сұрақ жолдау", ru = "Обращения через блог директора на сайте"),
             LocalizedText(kk = "Педагогикалық ұжым және кафедралар туралы деректер", ru = "Сведения о педагогическом коллективе и кафедрах"),
             LocalizedText(kk = "Азаматтарды жеке қабылдау күндері", ru = "График личного приема граждан"),
+          ),
+        portalUrl = BASE_URL,
+      ),
+      SchoolLifeSection(
+        id = "safety",
+        category = SchoolLifeCategory.SAFETY,
+        title = LocalizedText(kk = "Қауіпсіздік ережелері", ru = "Правила безопасности"),
+        subtitle =
+          LocalizedText(
+            kk = "Мектеп ішіндегі және жолдағы қауіпсіздік",
+            ru = "Безопасность в школе и на дороге",
+          ),
+        description =
+          LocalizedText(
+            kk = "Оқушылардың өмірі мен денсаулығын қорғауға арналған өрт, жол, су, электр және цифрлық қауіпсіздік жөніндегі нұсқаулықтар мен сенім телефондары.",
+            ru = "Инструкции по пожарной, дорожной, водной, электробезопасности и цифровой гигиене, а также телефоны доверия.",
+          ),
+        highlights =
+          listOf(
+            LocalizedText(kk = "Өткізу режимі және бейнебақылау жүйесі", ru = "Пропускной режим и система видеонаблюдения"),
+            LocalizedText(kk = "Жолда жүру ережелері мен буллингке қарсы профилактика", ru = "ПДД и профилактика буллинга"),
+            LocalizedText(kk = "Төтенше жағдайлар кезіндегі эвакуация жоспары", ru = "План эвакуации при чрезвычайных ситуациях"),
           ),
         portalUrl = BASE_URL,
       ),
@@ -1286,6 +1332,29 @@ class SchoolRepository(
       NewsFetchResult(items = emptyList(), isLiveConnected = false, pageId = pageId, isFacebookLive = true)
     }
 
+  suspend fun fetchOlderPublicFacebookPosts(
+    pageId: String = resolvedFacebookPageId(),
+    language: AppLanguage = AppLanguage.KK,
+  ): List<SchoolNewsItem> =
+    withContext(Dispatchers.IO) {
+      val cleanPageId = pageId.trim().ifBlank { DEFAULT_FACEBOOK_PAGE_ID }
+      val fbPageUrl = "https://www.facebook.com/$cleanPageId/"
+      val acceptLang = if (language == AppLanguage.KK) "kk-KZ,kk,ru;q=0.8" else "ru-RU,ru,kk;q=0.8"
+      val mobileUa =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+      val desktopUa =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+      val diagnostics = Collections.synchronizedList(mutableListOf<String>())
+      fetchPublicFacebookPosts(
+        pageId = cleanPageId,
+        fbPageUrl = fbPageUrl,
+        desktopUa = desktopUa,
+        mobileUa = mobileUa,
+        acceptLang = acceptLang,
+        diagnostics = diagnostics,
+      ).items
+    }
+
   private fun fetchPublicFacebookPosts(
     pageId: String,
     fbPageUrl: String,
@@ -1299,18 +1368,22 @@ class SchoolRepository(
     val attempts =
       listOf(
         Triple(
-          "https://www.facebook.com/plugins/page.php?href=$encodedPageUrl&tabs=timeline&width=500&height=1600&small_header=false&adapt_container_width=true&hide_cover=false&show_facepile=false",
+          "https://www.facebook.com/plugins/page.php?href=$encodedPageUrl&tabs=timeline&width=500&height=2400&small_header=false&adapt_container_width=true&hide_cover=false&show_facepile=false",
           desktopUa,
           "iframe",
         ),
         Triple(fbPageUrl, desktopUa, "document"),
+        Triple("https://mbasic.facebook.com/$pageId?v=timeline", mobileUa, "document"),
+        Triple("https://mbasic.facebook.com/$pageId", mobileUa, "document"),
         Triple("$cleanPageUrl/posts", desktopUa, "document"),
         Triple("https://web.facebook.com/$pageId", desktopUa, "document"),
         Triple("https://m.facebook.com/$pageId", mobileUa, "document"),
       )
 
+    var collected = emptyList<SchoolNewsItem>()
     for ((targetUrl, ua, fetchDest) in attempts) {
       try {
+        val isMobileUa = ua.contains("Mobile", ignoreCase = true)
         val referer =
           if (fetchDest == "iframe") BASE_URL else "https://www.facebook.com/"
         val request =
@@ -1322,6 +1395,9 @@ class SchoolRepository(
             .header("Accept-Language", acceptLang)
             .header("Cache-Control", "no-cache, no-store, max-age=0")
             .header("Pragma", "no-cache")
+            .header("Sec-CH-UA", "\"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"")
+            .header("Sec-CH-UA-Mobile", if (isMobileUa) "?1" else "?0")
+            .header("Sec-CH-UA-Platform", if (isMobileUa) "\"Android\"" else "\"Windows\"")
             .header("Sec-Fetch-Dest", fetchDest)
             .header("Sec-Fetch-Mode", "navigate")
             .header("Sec-Fetch-Site", if (fetchDest == "iframe") "cross-site" else "none")
@@ -1338,30 +1414,37 @@ class SchoolRepository(
           }
           val parsed = parseFacebookHtmlPosts(html, fbPageUrl)
           if (parsed.isNotEmpty()) {
-            val sortedFb = sortNewsByPublishedTime(parsed)
-            recordDiagnostic(diagnostics, "FB ${sanitizeUrl(targetUrl)}: HTTP ${response.code} (${sortedFb.size} posts)")
-            return SubFetchResult(sortedFb, "Facebook Public")
+            collected = deduplicateFacebookItems(collected + parsed)
+            recordDiagnostic(diagnostics, "FB ${sanitizeUrl(targetUrl)}: HTTP ${response.code} (${parsed.size} posts, total=${collected.size})")
+            if (collected.size >= 10) {
+              return SubFetchResult(sortNewsByPublishedTime(collected), "Facebook Public")
+            }
+          } else {
+            val isLoginWall =
+              finalUrl.contains("/login", ignoreCase = true) ||
+                finalUrl.contains("checkpoint", ignoreCase = true) ||
+                html.contains("login_form", ignoreCase = true) ||
+                html.contains("Log into Facebook", ignoreCase = true) ||
+                html.contains("Войдите на Facebook", ignoreCase = true)
+            recordDiagnostic(
+              diagnostics,
+              if (isLoginWall) {
+                "FB ${sanitizeUrl(targetUrl)}: HTTP ${response.code} -> login wall (final=$finalUrl)"
+              } else {
+                "FB ${sanitizeUrl(targetUrl)}: HTTP ${response.code}, 0 posts parsed (${html.length} chars)"
+              },
+            )
           }
-          val isLoginWall =
-            finalUrl.contains("/login", ignoreCase = true) ||
-              finalUrl.contains("checkpoint", ignoreCase = true) ||
-              html.contains("login_form", ignoreCase = true) ||
-              html.contains("Log into Facebook", ignoreCase = true) ||
-              html.contains("Войдите на Facebook", ignoreCase = true)
-          recordDiagnostic(
-            diagnostics,
-            if (isLoginWall) {
-              "FB ${sanitizeUrl(targetUrl)}: HTTP ${response.code} -> login wall (final=$finalUrl)"
-            } else {
-              "FB ${sanitizeUrl(targetUrl)}: HTTP ${response.code}, 0 posts parsed (${html.length} chars)"
-            },
-          )
         }
       } catch (e: Exception) {
         recordDiagnostic(diagnostics, "FB ${sanitizeUrl(targetUrl)}: ${e.javaClass.simpleName}: ${e.message}")
       }
     }
-    return SubFetchResult(emptyList(), null)
+    return if (collected.isNotEmpty()) {
+      SubFetchResult(sortNewsByPublishedTime(collected), "Facebook Public")
+    } else {
+      SubFetchResult(emptyList(), null)
+    }
   }
 
   private suspend fun fetchSchoolSiteNews(
@@ -1777,18 +1860,46 @@ class SchoolRepository(
     val uiChromeRegex =
       Regex("(?i)^(Like|Comment|Share|Reply|See more|View more|Ұнады|Пікір|Бөлісу|Жауап беру|Нравится|Комментировать|Поделиться|Ещё)$")
 
+    val expandedHtml =
+      if (html.contains("\"__html\"", ignoreCase = true) && html.contains("\\u003C", ignoreCase = true)) {
+        val htmlPayloadRegex = Regex("\"__html\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+        val decodedParts =
+          htmlPayloadRegex
+            .findAll(html)
+            .take(8)
+            .map { decodeJsonEscapes(it.groupValues[1]) }
+            .joinToString("\n")
+        if (decodedParts.isNotBlank()) "$html\n$decodedParts" else html
+      } else {
+        html
+      }
+
     val pluginChunks =
-      if (html.contains("userContentWrapper", ignoreCase = true) ||
-          html.contains("_1dwg", ignoreCase = true) ||
-          html.contains("role=\"article\"", ignoreCase = true)
+      if (expandedHtml.contains("userContentWrapper", ignoreCase = true) ||
+          expandedHtml.contains("_1dwg", ignoreCase = true) ||
+          expandedHtml.contains("role=\"article\"", ignoreCase = true)
       ) {
-        pluginBlockSplit.split(html).drop(1)
+        pluginBlockSplit.split(expandedHtml).drop(1)
+      } else {
+        emptyList()
+      }
+
+    val dataFtOpenRegex = Regex("(?is)<div[^>]+data-ft=[\"'][^\"']+[\"'][^>]*>")
+    val dataFtBlocks =
+      if (expandedHtml.contains("data-ft=", ignoreCase = true)) {
+        dataFtOpenRegex
+          .findAll(expandedHtml)
+          .take(40)
+          .map { m -> extractBalancedTagContent(expandedHtml, m.range.last + 1, "div") }
+          .toList()
       } else {
         emptyList()
       }
 
     val blocks =
-      (articleRegex.findAll(html).map { it.groupValues[1] } + pluginChunks.asSequence())
+      (articleRegex.findAll(expandedHtml).map { it.groupValues[1] } +
+          pluginChunks.asSequence() +
+          dataFtBlocks.asSequence())
         .toList()
 
     for ((idx, block) in blocks.withIndex()) {

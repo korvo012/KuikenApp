@@ -10,6 +10,12 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isVerifiedAdminEmail() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'zhulaeva.arukhan@mangystauedu.kz';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -31,8 +37,28 @@ service cloud.firestore {
              data.passwordHash is string && data.passwordHash.size() == 64 &&
              data.roleLabel is string && data.roleLabel.size() >= 1 && data.roleLabel.size() <= 40 &&
              data.areaName is string && data.areaName.size() >= 1 && data.areaName.size() <= 80 &&
-             (data.latitude is float || data.latitude is int) && data.latitude >= -90 && data.latitude <= 90 &&
-             (data.longitude is float || data.longitude is int) && data.longitude >= -180 && data.longitude <= 180;
+              (data.latitude is float || data.latitude is int) && data.latitude >= -90 && data.latitude <= 90 &&
+              (data.longitude is float || data.longitude is int) && data.longitude >= -180 && data.longitude <= 180 &&
+              (!('birthDate' in data) || (data.birthDate is string && data.birthDate.size() <= 20)) &&
+              (!('gender' in data) || (data.gender is string && data.gender.size() <= 20)) &&
+              (!('schoolClass' in data) || (data.schoolClass is string && data.schoolClass.size() <= 20)) &&
+              (!('teachingSubject' in data) || (data.teachingSubject is string && data.teachingSubject.size() <= 60));
+    }
+
+    function isValidUserDirectoryEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
+             data.login is string && data.login.size() >= 3 && data.login.size() <= 40 &&
+             data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 25 &&
+             data.email is string && data.email.size() >= 5 && data.email.size() <= 100 &&
+             data.roleLabel is string && data.roleLabel.size() >= 1 && data.roleLabel.size() <= 40 &&
+             data.areaName is string && data.areaName.size() >= 1 && data.areaName.size() <= 80 &&
+             data.schoolCode is string && data.schoolCode == 'kuiken_2010' &&
+             data.authMethod is string && (data.authMethod == 'google' || data.authMethod == 'local') &&
+             (!('birthDate' in data) || (data.birthDate is string && data.birthDate.size() <= 20)) &&
+             (!('gender' in data) || (data.gender is string && data.gender.size() <= 20)) &&
+             (!('schoolClass' in data) || (data.schoolClass is string && data.schoolClass.size() <= 20)) &&
+             (!('teachingSubject' in data) || (data.teachingSubject is string && data.teachingSubject.size() <= 60));
     }
 
     function isValidMapPin(data, userId) {
@@ -63,7 +89,7 @@ service cloud.firestore {
              data.text is string && data.text.size() >= 1 && data.text.size() <= 500;
     }
 
-    // Owner-only private registration record (contains PII: phone, email, passwordHash)
+    // Owner-only private registration record (contains PII + passwordHash)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
       allow list: if false;
@@ -79,6 +105,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'fullName', 'login', 'phone', 'email',
                          'passwordHash', 'roleLabel', 'areaName', 'latitude', 'longitude',
+                         'birthDate', 'gender', 'schoolClass', 'teachingSubject',
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp &&
@@ -97,10 +124,108 @@ service cloud.firestore {
                        incoming().updatedAt <= request.time &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'fullName', 'login', 'phone', 'email', 'passwordHash',
-                         'roleLabel', 'areaName', 'latitude', 'longitude', 'updatedAt'
+                         'roleLabel', 'areaName', 'latitude', 'longitude',
+                         'birthDate', 'gender', 'schoolClass', 'teachingSubject',
+                         'updatedAt'
                        ]);
 
-      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow delete: if isSignedIn() &&
+                       isValidId(userId) &&
+                       (request.auth.uid == userId || isVerifiedAdminEmail());
+    }
+
+    // Password-free school directory accessible to the owner and verified school administrator
+    match /user_directory/{userId} {
+      allow get: if isSignedIn() &&
+                    isValidId(userId) &&
+                    (request.auth.uid == userId || isVerifiedAdminEmail());
+
+      allow list: if isVerifiedAdminEmail() &&
+                     existing().schoolCode == 'kuiken_2010';
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll([
+                         'userId', 'fullName', 'login', 'phone', 'email',
+                         'roleLabel', 'areaName', 'schoolCode', 'authMethod',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'fullName', 'login', 'phone', 'email',
+                         'roleLabel', 'areaName', 'schoolCode', 'authMethod',
+                         'birthDate', 'gender', 'schoolClass', 'teachingSubject',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidUserDirectoryEntry(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserDirectoryEntry(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().schoolCode == existing().schoolCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'fullName', 'login', 'phone', 'email', 'roleLabel',
+                         'areaName', 'authMethod',
+                         'birthDate', 'gender', 'schoolClass', 'teachingSubject',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(userId) &&
+                       (request.auth.uid == userId || isVerifiedAdminEmail());
+    }
+
+    function isValidRegistrationClaim(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.claimType is string && (data.claimType == 'phone' || data.claimType == 'email') &&
+             data.schoolCode is string && data.schoolCode == 'kuiken_2010';
+    }
+
+    // Hashed phone/email uniqueness claims (zero plaintext PII; prevents duplicate registrations)
+    match /registration_claims/{claimId} {
+      allow get: if isSignedIn() && isValidId(claimId);
+
+      allow list: if isVerifiedAdminEmail() &&
+                     existing().schoolCode == 'kuiken_2010';
+
+      allow create: if isSignedIn() &&
+                       isValidId(claimId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'claimType', 'schoolCode', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'claimType', 'schoolCode', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidRegistrationClaim(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(claimId) &&
+                       existing().userId == request.auth.uid &&
+                       isValidRegistrationClaim(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().claimType == existing().claimType &&
+                       incoming().schoolCode == existing().schoolCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt']);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(claimId) &&
+                       (existing().userId == request.auth.uid || isVerifiedAdminEmail());
     }
 
     // Public non-PII map pins for authenticated Kuiken School community users
@@ -147,7 +272,9 @@ service cloud.firestore {
                          'visibleOnMap', 'latitude', 'longitude', 'updatedAt'
                        ]);
 
-      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow delete: if isSignedIn() &&
+                       isValidId(userId) &&
+                       (request.auth.uid == userId || isVerifiedAdminEmail());
     }
 
     // News likes shared among registered (authenticated) Kuiken School users

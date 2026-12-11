@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,17 +60,19 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,8 +83,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -99,12 +108,17 @@ import com.example.model.BellStatus
 import com.example.model.KuikenGeoDefaults
 import com.example.model.LiveBellSummary
 import com.example.model.LocalizedText
+import com.example.model.RegistrationFormInput
 import com.example.model.SchoolLifeCategory
 import com.example.model.SchoolNewsItem
 import com.example.model.SchoolShift
 import com.example.ui.AppStrings
 import com.example.ui.IntentHelpers
 import com.example.ui.MainUiState
+import com.example.ui.PasswordRecoveryUiState
+import com.example.ui.RecoveryChannel
+import com.example.ui.theme.EditorialAmberAccent
+import com.example.ui.theme.EditorialBlueAccent
 import com.example.ui.theme.LocalResponsiveUiSpec
 import com.google.firebase.auth.FirebaseUser
 import java.util.Calendar
@@ -116,37 +130,53 @@ fun HomeScreen(
   liveBellFlow: StateFlow<LiveBellSummary>,
   strings: AppStrings,
   currentUser: FirebaseUser?,
-  onSaveLocalRegistration:
-    (String, String, String, String, String, String, String, Double, Double) -> Unit,
+  onSaveLocalRegistration: (RegistrationFormInput) -> Unit,
   onLoginLocal: (String, String) -> Unit,
   onClearLocalErrors: () -> Unit,
   onLogoutLocal: () -> Unit,
+  onSignOutAll: () -> Unit = onLogoutLocal,
   onAuthChanged: () -> Unit,
   onOpenPortal: (String) -> Unit,
   onOpenNewsFeed: () -> Unit,
   onOpenSchedule: () -> Unit,
   onOpenSchoolLife: (SchoolLifeCategory) -> Unit,
   onOpenContacts: () -> Unit,
+  recoveryState: PasswordRecoveryUiState = PasswordRecoveryUiState(),
+  onStartPasswordRecovery: (String, RecoveryChannel) -> Unit = { _, _ -> },
+  onSwitchRecoveryChannel: (RecoveryChannel) -> Unit = {},
+  onResendRecoveryOtp: () -> Unit = {},
+  onVerifyRecoveryOtp: (String) -> Unit = {},
+  onCompletePasswordRecovery: (String, String) -> Unit = { _, _ -> },
+  onResetPasswordRecovery: () -> Unit = {},
+  onOpenUsersDatabase: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val lang = uiState.language
   var showQuickFullMap by remember { mutableStateOf(false) }
+  val listState = rememberLazyListState()
+  val isAnyUserSignedIn =
+    currentUser != null || uiState.isAdmin || uiState.localRegistration?.isLoggedIn == true
+
+  val mapSectionIndex = if (uiState.isAdmin) 5 else 4
+  LaunchedEffect(uiState.authFocusNonce) {
+    if (uiState.authFocusNonce > 0L) {
+      listState.animateScrollToItem(index = mapSectionIndex, scrollOffset = 680)
+    }
+  }
 
   val spec = LocalResponsiveUiSpec.current
 
   BoxWithConstraints(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
+      state = listState,
       modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
       contentPadding = PaddingValues(horizontal = spec.horizontalPadding, vertical = 14.dp),
       verticalArrangement = Arrangement.spacedBy(spec.itemSpacing),
     ) {
       if (uiState.isAdmin) {
         item(key = "admin_banner", contentType = "admin_banner") {
-          AdminModeBanner(
-            strings = strings,
-            onSignOut = onLogoutLocal,
-          )
+          AdminModeBanner(strings = strings)
         }
       }
 
@@ -221,7 +251,28 @@ fun HomeScreen(
           onClearLocalErrors = onClearLocalErrors,
           onLogoutLocal = onLogoutLocal,
           onAuthChanged = onAuthChanged,
+          recoveryState = recoveryState,
+          authFocusNonce = uiState.authFocusNonce,
+          onStartPasswordRecovery = onStartPasswordRecovery,
+          onSwitchRecoveryChannel = onSwitchRecoveryChannel,
+          onResendRecoveryOtp = onResendRecoveryOtp,
+          onVerifyRecoveryOtp = onVerifyRecoveryOtp,
+          onCompletePasswordRecovery = onCompletePasswordRecovery,
+          onResetPasswordRecovery = onResetPasswordRecovery,
+          onOpenUsersDatabase = onOpenUsersDatabase,
         )
+      }
+
+      if (isAnyUserSignedIn) {
+        item(key = "home_bottom_logout", contentType = "bottom_logout") {
+          HomeBottomSignOutCard(
+            strings = strings,
+            currentUser = currentUser,
+            localRegistration = uiState.localRegistration,
+            isAdmin = uiState.isAdmin,
+            onSignOut = onSignOutAll,
+          )
+        }
       }
 
       item(key = "home_bottom_spacer", contentType = "spacer") {
@@ -247,55 +298,144 @@ fun HomeScreen(
 }
 
 @Composable
-private fun AdminModeBanner(
+private fun HomeBottomSignOutCard(
   strings: AppStrings,
+  currentUser: FirebaseUser?,
+  localRegistration: com.example.data.LocalRegistrationRecord?,
+  isAdmin: Boolean,
   onSignOut: () -> Unit,
 ) {
-  ElevatedCard(
-    modifier = Modifier.fillMaxWidth().testTag("admin_mode_banner"),
-    colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+  val accountTitle =
+    when {
+      isAdmin -> strings.adminModeActiveTitle
+      localRegistration?.isLoggedIn == true -> localRegistration.fullName
+      currentUser != null ->
+        currentUser.displayName?.takeIf { it.isNotBlank() }
+          ?: currentUser.email
+          ?: strings.authOptionGoogleBtn
+      else -> ""
+    }
+  val accountSubtitle =
+    when {
+      isAdmin -> "@admin"
+      localRegistration?.isLoggedIn == true -> "@${localRegistration.login}"
+      currentUser != null -> currentUser.email.orEmpty()
+      else -> ""
+    }
+
+  OutlinedCard(
+    modifier = Modifier.fillMaxWidth().testTag("home_bottom_logout_card"),
+    colors =
+      CardDefaults.outlinedCardColors(
+        containerColor = MaterialTheme.colorScheme.surface,
+      ),
+    border =
+      BorderStroke(
+        1.2.dp,
+        if (isAdmin) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outlineVariant,
+      ),
     shape = MaterialTheme.shapes.large,
   ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(14.dp),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Row(
-        modifier = Modifier.weight(1f).padding(end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Icon(
-          imageVector = Icons.Filled.AdminPanelSettings,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.onTertiaryContainer,
-          modifier = Modifier.size(26.dp),
-        )
-        Column {
+        Surface(
+          color =
+            if (isAdmin) MaterialTheme.colorScheme.tertiaryContainer
+            else MaterialTheme.colorScheme.primaryContainer,
+          shape = MaterialTheme.shapes.small,
+          modifier = Modifier.size(40.dp),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector =
+                if (isAdmin) Icons.Filled.AdminPanelSettings else Icons.Filled.AccountCircle,
+              contentDescription = accountTitle,
+              tint =
+                if (isAdmin) MaterialTheme.colorScheme.onTertiaryContainer
+                else MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(22.dp),
+            )
+          }
+        }
+        Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = strings.adminModeActiveTitle,
+            text = accountTitle,
             style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onTertiaryContainer,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
-          Text(
-            text = strings.adminModeSubtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
-          )
+          if (accountSubtitle.isNotBlank()) {
+            Text(
+              text = accountSubtitle,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
         }
       }
       OutlinedButton(
         onClick = onSignOut,
-        modifier = Modifier.minimumInteractiveComponentSize().testTag("admin_banner_logout_btn"),
+        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
+        modifier =
+          Modifier.fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("home_bottom_logout_btn"),
       ) {
         Icon(
           imageVector = Icons.AutoMirrored.Filled.Logout,
-          contentDescription = null,
-          modifier = Modifier.size(16.dp),
+          contentDescription = strings.signOutBtn,
+          modifier = Modifier.size(18.dp),
         )
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(text = strings.signOutBtn)
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = strings.signOutBtn,
+          style = MaterialTheme.typography.labelLarge,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun AdminModeBanner(strings: AppStrings) {
+  OutlinedCard(
+    modifier = Modifier.fillMaxWidth().testTag("admin_mode_banner"),
+    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+    border = BorderStroke(1.4.dp, EditorialAmberAccent),
+    shape = MaterialTheme.shapes.large,
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(14.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Filled.AdminPanelSettings,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+        modifier = Modifier.size(26.dp),
+      )
+      Column {
+        Text(
+          text = strings.adminModeActiveTitle,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onTertiaryContainer,
+        )
+        Text(
+          text = strings.adminModeSubtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.88f),
+        )
       }
     }
   }
@@ -310,150 +450,288 @@ private fun SchoolHeroCard(
   onOpenPortal: () -> Unit,
 ) {
   val spec = LocalResponsiveUiSpec.current
-  Card(
+  val blueCircleColor = MaterialTheme.colorScheme.primary
+  val amberAccentColor = EditorialAmberAccent
+  val inkLineColor = MaterialTheme.colorScheme.onSurface
+
+  OutlinedCard(
     modifier = Modifier.fillMaxWidth().testTag("home_hero_card"),
     shape = MaterialTheme.shapes.large,
-    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
+    elevation = CardDefaults.outlinedCardElevation(defaultElevation = 1.dp),
   ) {
     Box(
       modifier =
-        Modifier.fillMaxWidth().heightIn(min = if (spec.isNarrowPhone) 190.dp else 210.dp)
-    ) {
-      Image(
-        painter = painterResource(id = R.drawable.img_school_hero),
-        contentDescription = fullName,
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.matchParentSize(),
-      )
-      Box(
-        modifier =
-          Modifier.matchParentSize()
-            .background(
-              Brush.verticalGradient(
-                colors =
-                  listOf(
-                    Color.Black.copy(alpha = 0.16f),
-                    Color.Black.copy(alpha = 0.80f),
-                  )
-              )
+        Modifier.fillMaxWidth()
+          .drawBehind {
+            val w = size.width
+            val h = size.height
+            val stroke = 2.dp.toPx()
+
+            // Electric royal-blue graphic circle anchor matching poster template
+            drawCircle(
+              color = blueCircleColor.copy(alpha = 0.14f),
+              radius = h * 0.44f,
+              center = Offset(x = w * 0.06f, y = h * 0.24f),
             )
-      )
+            drawCircle(
+              color = blueCircleColor.copy(alpha = 0.22f),
+              radius = h * 0.20f,
+              center = Offset(x = w * 0.04f, y = h * 0.16f),
+            )
+
+            // Golden amber highlight accent in lower-left corner
+            drawCircle(
+              color = amberAccentColor.copy(alpha = 0.22f),
+              radius = h * 0.18f,
+              center = Offset(x = w * 0.94f, y = h * 0.88f),
+            )
+
+            // Minimalist clock circle + diamonds on upper-right edge
+            val clockR = (minOf(w, h) * 0.075f).coerceIn(12f, 24f)
+            val clockCenter = Offset(x = w * 0.92f, y = h * 0.18f)
+            drawCircle(
+              color = inkLineColor.copy(alpha = 0.24f),
+              radius = clockR,
+              center = clockCenter,
+              style = Stroke(width = stroke),
+            )
+            drawLine(
+              color = inkLineColor.copy(alpha = 0.24f),
+              start = clockCenter,
+              end = Offset(clockCenter.x, clockCenter.y - clockR * 0.55f),
+              strokeWidth = stroke,
+              cap = StrokeCap.Round,
+            )
+            drawLine(
+              color = inkLineColor.copy(alpha = 0.24f),
+              start = clockCenter,
+              end = Offset(clockCenter.x + clockR * 0.45f, clockCenter.y + clockR * 0.15f),
+              strokeWidth = stroke,
+              cap = StrokeCap.Round,
+            )
+
+            // Scattered hollow geometric diamonds
+            val dR = 6.dp.toPx()
+            for (dCenter in listOf(
+              Offset(w * 0.52f, h * 0.16f),
+              Offset(w * 0.57f, h * 0.23f),
+            )) {
+              val dpPath =
+                Path().apply {
+                  moveTo(dCenter.x, dCenter.y - dR)
+                  lineTo(dCenter.x + dR, dCenter.y)
+                  lineTo(dCenter.x, dCenter.y + dR)
+                  lineTo(dCenter.x - dR, dCenter.y)
+                  close()
+                }
+              drawPath(
+                path = dpPath,
+                color = inkLineColor.copy(alpha = 0.24f),
+                style = Stroke(width = stroke * 0.8f, join = StrokeJoin.Round),
+              )
+            }
+          }
+    ) {
       Column(
         modifier = Modifier.fillMaxWidth().padding(spec.cardPadding),
-        verticalArrangement = Arrangement.spacedBy(if (spec.isCompactWidth) 26.dp else 36.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Surface(
-          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
-          shape = RoundedCornerShape(50),
+        // Editorial top tag strip (Dark Charcoal stamp + Electric Blue pill)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          Surface(
+            color = MaterialTheme.colorScheme.secondary,
+            shape = MaterialTheme.shapes.small,
           ) {
-            Icon(
-              imageVector = Icons.Filled.LocationOn,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.onPrimaryContainer,
-              modifier = Modifier.size(15.dp),
-            )
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.LocationOn,
+                contentDescription = null,
+                tint = EditorialAmberAccent,
+                modifier = Modifier.size(14.dp),
+              )
+              Text(
+                text = districtBadge.uppercase(),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+
+          Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = MaterialTheme.shapes.small,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+          ) {
             Text(
-              text = districtBadge,
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onPrimaryContainer,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
+              text = "KUIKEN EDU",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             )
           }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text(
-            text = fullName,
-            style = MaterialTheme.typography.titleLarge,
-            color = Color.White,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-          )
-          BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val stackFooter = maxWidth < 300.dp
-            if (stackFooter) {
-              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                  text = subtitle,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = Color.White.copy(alpha = 0.9f),
-                  maxLines = 2,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                Button(
-                  onClick = onOpenPortal,
-                  modifier =
-                    Modifier.fillMaxWidth()
-                      .minimumInteractiveComponentSize()
-                      .testTag("hero_open_portal_btn"),
-                  contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                  colors =
-                    ButtonDefaults.buttonColors(
-                      containerColor = MaterialTheme.colorScheme.primary,
-                      contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                ) {
-                  Text(
-                    text = openPortalLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  Spacer(modifier = Modifier.width(4.dp))
-                  Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
+        // Poster body: Headline + Framed school illustration window
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+          val compactHero = maxWidth < 310.dp
+          if (compactHero) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Text(
+                text = fullName,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Surface(
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)),
+                color = MaterialTheme.colorScheme.surface,
+              ) {
+                Column {
+                  Row(
+                    modifier =
+                      Modifier.fillMaxWidth()
+                        .background(EditorialAmberAccent)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF1E242E)))
+                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF1E242E).copy(alpha = 0.5f)))
+                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF1E242E).copy(alpha = 0.25f)))
+                  }
+                  Image(
+                    painter = painterResource(id = R.drawable.img_school_hero),
+                    contentDescription = fullName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().height(124.dp),
                   )
                 }
               }
-            } else {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+              Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          } else {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(
+                modifier = Modifier.weight(1.15f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
               ) {
+                Text(
+                  text = fullName,
+                  style = MaterialTheme.typography.headlineSmall,
+                  fontWeight = FontWeight.ExtraBold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  maxLines = 3,
+                  overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                   text = subtitle,
                   style = MaterialTheme.typography.bodySmall,
-                  color = Color.White.copy(alpha = 0.88f),
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
                   maxLines = 2,
                   overflow = TextOverflow.Ellipsis,
-                  modifier = Modifier.weight(1f).padding(end = 10.dp),
                 )
-                Button(
-                  onClick = onOpenPortal,
-                  modifier =
-                    Modifier.minimumInteractiveComponentSize().testTag("hero_open_portal_btn"),
-                  contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                  colors =
-                    ButtonDefaults.buttonColors(
-                      containerColor = MaterialTheme.colorScheme.primary,
-                      contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                ) {
-                  Text(
-                    text = openPortalLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  Spacer(modifier = Modifier.width(4.dp))
-                  Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
+              }
+
+              // Signature tablet/browser window frame with golden amber bar matching template
+              Surface(
+                modifier = Modifier.weight(0.85f),
+                shape = MaterialTheme.shapes.medium,
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)),
+                color = MaterialTheme.colorScheme.surface,
+              ) {
+                Column {
+                  Row(
+                    modifier =
+                      Modifier.fillMaxWidth()
+                        .background(EditorialAmberAccent)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF1E242E)))
+                    Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF1E242E).copy(alpha = 0.55f)))
+                    Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF1E242E).copy(alpha = 0.30f)))
+                  }
+                  Image(
+                    painter = painterResource(id = R.drawable.img_school_hero),
+                    contentDescription = fullName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 116.dp),
                   )
                 }
               }
             }
+          }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "KUIKENMEKTEP.EDU.KZ",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+          )
+          Button(
+            onClick = onOpenPortal,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("hero_open_portal_btn"),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+              ),
+          ) {
+            Text(
+              text = openPortalLabel,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+              contentDescription = null,
+              modifier = Modifier.size(16.dp),
+            )
           }
         }
       }
@@ -503,26 +781,35 @@ private fun LiveBellCard(
       BellStatus.AFTER_SCHOOL -> strings.afterSchoolLabel
     }
 
-  val containerColor =
+  val badgeBg =
     when (bell.status) {
-      BellStatus.ACTIVE_LESSON -> MaterialTheme.colorScheme.primaryContainer
-      BellStatus.BREAK -> MaterialTheme.colorScheme.tertiaryContainer
+      BellStatus.ACTIVE_LESSON -> MaterialTheme.colorScheme.primary
+      BellStatus.BREAK -> EditorialAmberAccent
       BellStatus.WEEKEND,
       BellStatus.BEFORE_SCHOOL,
-      BellStatus.AFTER_SCHOOL -> MaterialTheme.colorScheme.secondaryContainer
+      BellStatus.AFTER_SCHOOL -> MaterialTheme.colorScheme.secondary
     }
-  val contentColor =
+  val badgeFg =
     when (bell.status) {
-      BellStatus.ACTIVE_LESSON -> MaterialTheme.colorScheme.onPrimaryContainer
-      BellStatus.BREAK -> MaterialTheme.colorScheme.onTertiaryContainer
+      BellStatus.ACTIVE_LESSON -> MaterialTheme.colorScheme.onPrimary
+      BellStatus.BREAK -> Color(0xFF1E242E)
       BellStatus.WEEKEND,
       BellStatus.BEFORE_SCHOOL,
-      BellStatus.AFTER_SCHOOL -> MaterialTheme.colorScheme.onSecondaryContainer
+      BellStatus.AFTER_SCHOOL -> MaterialTheme.colorScheme.onSecondary
+    }
+  val accentColor =
+    when (bell.status) {
+      BellStatus.ACTIVE_LESSON -> MaterialTheme.colorScheme.primary
+      BellStatus.BREAK -> MaterialTheme.colorScheme.tertiary
+      BellStatus.WEEKEND,
+      BellStatus.BEFORE_SCHOOL,
+      BellStatus.AFTER_SCHOOL -> MaterialTheme.colorScheme.secondary
     }
 
-  ElevatedCard(
+  OutlinedCard(
     modifier = Modifier.fillMaxWidth().testTag("home_live_bell_card"),
-    colors = CardDefaults.elevatedCardColors(containerColor = containerColor),
+    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.45f)),
     shape = MaterialTheme.shapes.large,
   ) {
     Column(
@@ -534,50 +821,62 @@ private fun LiveBellCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Row(
-          modifier = Modifier.weight(1f).padding(end = 8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Surface(
+          color = badgeBg,
+          shape = MaterialTheme.shapes.small,
+          modifier = Modifier.weight(1f, fill = false).padding(end = 8.dp),
         ) {
-          Icon(
-            imageVector =
-              if (bell.status == BellStatus.WEEKEND) Icons.Filled.Weekend
-              else Icons.Filled.NotificationsActive,
-            contentDescription = strings.liveBellTitle,
-            tint = contentColor,
-            modifier = Modifier.size(20.dp),
-          )
-          Column {
-            Text(
-              text = headerStatusLine,
-              style = MaterialTheme.typography.labelLarge,
-              color = contentColor,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+          ) {
+            Icon(
+              imageVector =
+                if (bell.status == BellStatus.WEEKEND) Icons.Filled.Weekend
+                else Icons.Filled.NotificationsActive,
+              contentDescription = strings.liveBellTitle,
+              tint = badgeFg,
+              modifier = Modifier.size(16.dp),
             )
-            Text(
-              text = timeSourceLabel,
-              style = MaterialTheme.typography.labelSmall,
-              color = contentColor.copy(alpha = 0.78f),
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+            Column {
+              Text(
+                text = headerStatusLine,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = badgeFg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = timeSourceLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = badgeFg.copy(alpha = 0.85f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
           }
         }
-        FilledTonalButton(
+        OutlinedButton(
           onClick = onOpenSchedule,
+          shape = MaterialTheme.shapes.small,
+          border = BorderStroke(1.2.dp, accentColor),
           modifier = Modifier.minimumInteractiveComponentSize().testTag("home_schedule_btn"),
-          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
         ) {
           Icon(
             imageVector = Icons.Filled.Schedule,
             contentDescription = null,
+            tint = accentColor,
             modifier = Modifier.size(16.dp),
           )
           Spacer(modifier = Modifier.width(6.dp))
           Text(
             text = strings.fullScheduleBtn,
             style = MaterialTheme.typography.labelMedium,
+            color = accentColor,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -610,8 +909,8 @@ private fun LiveBellCard(
               Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = contentColor,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -619,17 +918,18 @@ private fun LiveBellCard(
                 Text(
                   text = detailLine,
                   style = MaterialTheme.typography.bodyMedium,
-                  color = contentColor.copy(alpha = 0.85f),
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
               Surface(
-                color = contentColor.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = MaterialTheme.shapes.small,
               ) {
                 Text(
                   text = strings.minutesLeft(bell.minutesRemaining),
                   style = MaterialTheme.typography.labelLarge,
-                  color = contentColor,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
                   maxLines = 1,
                   softWrap = false,
                   modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -646,8 +946,8 @@ private fun LiveBellCard(
                 Text(
                   text = title,
                   style = MaterialTheme.typography.titleLarge,
-                  fontWeight = FontWeight.SemiBold,
-                  color = contentColor,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
                   maxLines = 2,
                   overflow = TextOverflow.Ellipsis,
                 )
@@ -655,19 +955,20 @@ private fun LiveBellCard(
                   Text(
                     text = detailLine,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = contentColor.copy(alpha = 0.85f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                 }
               }
               if (bell.status == BellStatus.WEEKEND) {
                 Surface(
-                  color = contentColor.copy(alpha = 0.14f),
-                  shape = RoundedCornerShape(12.dp),
+                  color = MaterialTheme.colorScheme.primaryContainer,
+                  shape = MaterialTheme.shapes.small,
                 ) {
                   Text(
                     text = strings.weekendShortBadge,
                     style = MaterialTheme.typography.labelLarge,
-                    color = contentColor,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     maxLines = 1,
                     softWrap = false,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -675,13 +976,14 @@ private fun LiveBellCard(
                 }
               } else if (bell.minutesRemaining > 0) {
                 Surface(
-                  color = contentColor.copy(alpha = 0.14f),
-                  shape = RoundedCornerShape(12.dp),
+                  color = MaterialTheme.colorScheme.primaryContainer,
+                  shape = MaterialTheme.shapes.small,
                 ) {
                   Text(
                     text = strings.minutesLeft(bell.minutesRemaining),
                     style = MaterialTheme.typography.labelLarge,
-                    color = contentColor,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                     maxLines = 1,
                     softWrap = false,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -696,9 +998,9 @@ private fun LiveBellCard(
       if (bell.status == BellStatus.ACTIVE_LESSON || bell.status == BellStatus.BREAK) {
         LinearProgressIndicator(
           progress = { bell.progressFraction.coerceIn(0f, 1f) },
-          modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-          color = contentColor,
-          trackColor = contentColor.copy(alpha = 0.2f),
+          modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
+          color = accentColor,
+          trackColor = accentColor.copy(alpha = 0.16f),
         )
       }
     }
@@ -719,8 +1021,8 @@ private fun QuickSectionGrid(
       QuickTile(
         title = strings.clubsShort,
         icon = Icons.Filled.Palette,
-        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        badgeColor = EditorialBlueAccent,
+        badgeContentColor = Color.White,
         testTag = "quick_clubs_tile",
         modifier = Modifier.weight(1f),
         onClick = { onSelectCategory(SchoolLifeCategory.CLUBS) },
@@ -728,8 +1030,8 @@ private fun QuickSectionGrid(
       QuickTile(
         title = strings.canteenShort,
         icon = Icons.Filled.Restaurant,
-        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        badgeColor = EditorialAmberAccent,
+        badgeContentColor = Color(0xFF1E242E),
         testTag = "quick_canteen_tile",
         modifier = Modifier.weight(1f),
         onClick = { onSelectCategory(SchoolLifeCategory.CANTEEN) },
@@ -742,8 +1044,8 @@ private fun QuickSectionGrid(
       QuickTile(
         title = strings.libraryShort,
         icon = Icons.AutoMirrored.Filled.MenuBook,
-        containerColor = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        badgeColor = MaterialTheme.colorScheme.secondary,
+        badgeContentColor = MaterialTheme.colorScheme.onSecondary,
         testTag = "quick_library_tile",
         modifier = Modifier.weight(1f),
         onClick = { onSelectCategory(SchoolLifeCategory.LIBRARY) },
@@ -751,8 +1053,8 @@ private fun QuickSectionGrid(
       QuickTile(
         title = strings.schoolNewsShort,
         icon = Icons.Filled.Newspaper,
-        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        badgeColor = MaterialTheme.colorScheme.primaryContainer,
+        badgeContentColor = MaterialTheme.colorScheme.primary,
         testTag = "quick_news_tile",
         modifier = Modifier.weight(1f),
         onClick = onOpenNewsFeed,
@@ -765,8 +1067,8 @@ private fun QuickSectionGrid(
 private fun QuickTile(
   title: String,
   icon: ImageVector,
-  containerColor: Color,
-  contentColor: Color,
+  badgeColor: Color,
+  badgeContentColor: Color,
   testTag: String,
   modifier: Modifier = Modifier,
   onClick: () -> Unit,
@@ -778,32 +1080,34 @@ private fun QuickTile(
         .clip(MaterialTheme.shapes.medium)
         .clickable(onClick = onClick)
         .testTag(testTag),
-    color = containerColor,
+    color = MaterialTheme.colorScheme.surface,
+    border = BorderStroke(1.3.dp, MaterialTheme.colorScheme.outlineVariant),
     shape = MaterialTheme.shapes.medium,
   ) {
     Row(
-      modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp),
+      modifier = Modifier.padding(horizontal = 13.dp, vertical = 14.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
       Box(
         modifier =
           Modifier.size(38.dp)
-            .clip(CircleShape)
-            .background(contentColor.copy(alpha = 0.14f)),
+            .clip(MaterialTheme.shapes.small)
+            .background(badgeColor),
         contentAlignment = Alignment.Center,
       ) {
         Icon(
           imageVector = icon,
           contentDescription = title,
-          tint = contentColor,
+          tint = badgeContentColor,
           modifier = Modifier.size(20.dp),
         )
       }
       Text(
         text = title,
         style = MaterialTheme.typography.titleSmall,
-        color = contentColor,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
@@ -1123,12 +1427,10 @@ private fun QuickContactBanner(
   onOpenContacts: () -> Unit,
 ) {
   val spec = LocalResponsiveUiSpec.current
-  Card(
+  OutlinedCard(
     modifier = Modifier.fillMaxWidth().testTag("home_contact_card"),
-    colors =
-      CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-      ),
+    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.3.dp, MaterialTheme.colorScheme.outlineVariant),
     shape = MaterialTheme.shapes.large,
   ) {
     Column(
@@ -1144,6 +1446,7 @@ private fun QuickContactBanner(
           Text(
             text = strings.navContacts,
             style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -1173,8 +1476,14 @@ private fun QuickContactBanner(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         maxItemsInEachRow = if (spec.isCompactWidth) 2 else 3,
       ) {
-        FilledTonalButton(
+        Button(
           onClick = onCall,
+          shape = MaterialTheme.shapes.small,
+          colors =
+            ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.primary,
+              contentColor = MaterialTheme.colorScheme.onPrimary,
+            ),
           modifier =
             Modifier.weight(1f).minimumInteractiveComponentSize().testTag("home_call_btn"),
           contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
@@ -1188,8 +1497,14 @@ private fun QuickContactBanner(
             overflow = TextOverflow.Ellipsis,
           )
         }
-        FilledTonalButton(
+        Button(
           onClick = onEmail,
+          shape = MaterialTheme.shapes.small,
+          colors =
+            ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.secondary,
+              contentColor = MaterialTheme.colorScheme.onSecondary,
+            ),
           modifier =
             Modifier.weight(1f).minimumInteractiveComponentSize().testTag("home_email_btn"),
           contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
@@ -1203,17 +1518,25 @@ private fun QuickContactBanner(
             overflow = TextOverflow.Ellipsis,
           )
         }
-        FilledTonalButton(
+        OutlinedButton(
           onClick = onMap,
+          shape = MaterialTheme.shapes.small,
+          border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary),
           modifier =
             Modifier.weight(1f).minimumInteractiveComponentSize().testTag("home_map_btn"),
           contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
         ) {
-          Icon(Icons.Filled.LocationOn, contentDescription = strings.mapAction, modifier = Modifier.size(18.dp))
+          Icon(
+            Icons.Filled.LocationOn,
+            contentDescription = strings.mapAction,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+          )
           Spacer(modifier = Modifier.width(6.dp))
           Text(
             text = strings.mapAction,
             style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
