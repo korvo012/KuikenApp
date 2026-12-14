@@ -152,6 +152,9 @@ class CommunityRepository(
     gender: String = "",
     schoolClass: String = "",
     teachingSubject: String = "",
+    iin: String = "",
+    experienceYears: String = "",
+    linkedTeacherId: Int? = null,
   ): Result<Unit> {
     var currentPath = "users/$userId"
     return try {
@@ -168,6 +171,8 @@ class CommunityRepository(
       val cleanGender = gender.trim()
       val cleanClass = schoolClass.trim()
       val cleanSubject = teachingSubject.trim()
+      val cleanIin = TeacherProfileHelper.normalizeIin(iin)
+      val cleanExp = experienceYears.trim()
 
       require(cleanName.length in 2..80) { "Full name must be 2..80 chars" }
       require(cleanLogin.length in 3..40) { "Login must be 3..40 chars" }
@@ -179,6 +184,8 @@ class CommunityRepository(
       require(cleanGender.length <= 20) { "Invalid gender" }
       require(cleanClass.length <= 20) { "Invalid schoolClass" }
       require(cleanSubject.length <= 60) { "Invalid teachingSubject" }
+      require(cleanIin.length <= 12) { "Invalid iin" }
+      require(cleanExp.length <= 20) { "Invalid experienceYears" }
 
       // Prevent another user from claiming an already-registered login handle, phone, or email
       val existingPins =
@@ -300,9 +307,8 @@ class CommunityRepository(
 
       if (!userSnap.exists()) {
         currentPath = userRef.path
-        batch.set(
-          userRef,
-          mapOf(
+        val userCreateMap =
+          mutableMapOf<String, Any>(
             "userId" to uid,
             "fullName" to cleanName,
             "login" to cleanLogin,
@@ -317,15 +323,19 @@ class CommunityRepository(
             "gender" to cleanGender,
             "schoolClass" to cleanClass,
             "teachingSubject" to cleanSubject,
+            "iin" to cleanIin,
+            "experienceYears" to cleanExp,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
-          ),
-        )
+          )
+        if (linkedTeacherId != null && linkedTeacherId >= 0) {
+          userCreateMap["linkedTeacherId"] = linkedTeacherId
+        }
+        batch.set(userRef, userCreateMap)
       } else {
         currentPath = userRef.path
-        batch.update(
-          userRef,
-          mapOf(
+        val userUpdateMap =
+          mutableMapOf<String, Any>(
             "fullName" to cleanName,
             "login" to cleanLogin,
             "phone" to cleanPhone,
@@ -339,9 +349,14 @@ class CommunityRepository(
             "gender" to cleanGender,
             "schoolClass" to cleanClass,
             "teachingSubject" to cleanSubject,
+            "iin" to cleanIin,
+            "experienceYears" to cleanExp,
             "updatedAt" to FieldValue.serverTimestamp(),
-          ),
-        )
+          )
+        if (linkedTeacherId != null && linkedTeacherId >= 0) {
+          userUpdateMap["linkedTeacherId"] = linkedTeacherId
+        }
+        batch.update(userRef, userUpdateMap)
       }
 
       if (!pinSnap.exists()) {
@@ -381,9 +396,8 @@ class CommunityRepository(
 
       if (!dirSnap.exists()) {
         currentPath = dirRef.path
-        batch.set(
-          dirRef,
-          mapOf(
+        val dirCreateMap =
+          mutableMapOf<String, Any>(
             "userId" to uid,
             "fullName" to cleanName,
             "login" to cleanLogin,
@@ -397,15 +411,19 @@ class CommunityRepository(
             "gender" to cleanGender,
             "schoolClass" to cleanClass,
             "teachingSubject" to cleanSubject,
+            "iin" to cleanIin,
+            "experienceYears" to cleanExp,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
-          ),
-        )
+          )
+        if (linkedTeacherId != null && linkedTeacherId >= 0) {
+          dirCreateMap["linkedTeacherId"] = linkedTeacherId
+        }
+        batch.set(dirRef, dirCreateMap)
       } else {
         currentPath = dirRef.path
-        batch.update(
-          dirRef,
-          mapOf(
+        val dirUpdateMap =
+          mutableMapOf<String, Any>(
             "fullName" to cleanName,
             "login" to cleanLogin,
             "phone" to cleanPhone,
@@ -417,9 +435,14 @@ class CommunityRepository(
             "gender" to cleanGender,
             "schoolClass" to cleanClass,
             "teachingSubject" to cleanSubject,
+            "iin" to cleanIin,
+            "experienceYears" to cleanExp,
             "updatedAt" to FieldValue.serverTimestamp(),
-          ),
-        )
+          )
+        if (linkedTeacherId != null && linkedTeacherId >= 0) {
+          dirUpdateMap["linkedTeacherId"] = linkedTeacherId
+        }
+        batch.update(dirRef, dirUpdateMap)
       }
 
       batch.commit().await()

@@ -130,6 +130,9 @@ class CommunityViewModel(
     gender: String = "",
     schoolClass: String = "",
     teachingSubject: String = "",
+    iin: String = "",
+    experienceYears: String = "",
+    linkedTeacherId: Int? = null,
   ) {
     viewModelScope.launch {
       _actionState.value = RegistrationActionState.Saving
@@ -150,6 +153,9 @@ class CommunityViewModel(
           gender = gender,
           schoolClass = schoolClass,
           teachingSubject = teachingSubject,
+          iin = iin,
+          experienceYears = experienceYears,
+          linkedTeacherId = linkedTeacherId,
         )
       _actionState.value =
         if (result.isSuccess) {

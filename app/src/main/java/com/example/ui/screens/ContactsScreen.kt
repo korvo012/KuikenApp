@@ -81,13 +81,13 @@ fun ContactsScreen(
   isNonAdminSignedIn: Boolean = false,
   isVerifiedCloudAdmin: Boolean = false,
   onOpenUsersDatabase: () -> Unit = {},
+  onOpenFullMap: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val lang = uiState.language
   val facts = uiState.schoolFacts
   var showAdminLoginDialog by remember { mutableStateOf(false) }
-  var showMapDialog by remember { mutableStateOf(false) }
 
   LaunchedEffect(isNonAdminSignedIn) {
     if (isNonAdminSignedIn) {
@@ -192,7 +192,7 @@ fun ContactsScreen(
             title = strings.mapAction,
             subtitle = facts.address.get(lang),
             testTag = "contact_map_tile",
-            onClick = { showMapDialog = true },
+            onClick = onOpenFullMap,
           )
           ContactActionTile(
             icon = Icons.Filled.CameraAlt,
@@ -547,21 +547,6 @@ fun ContactsScreen(
       onClearError = onClearLocalErrors,
       onLogin = onLoginLocal,
       onDismiss = { showAdminLoginDialog = false },
-    )
-  }
-
-  if (showMapDialog) {
-    FullScreenMapDialog(
-      schoolTitle = facts.shortName.get(lang),
-      schoolAddress = facts.address.get(lang),
-      pins = emptyList(),
-      focusLat = KuikenGeoDefaults.SCHOOL_LAT,
-      focusLng = KuikenGeoDefaults.SCHOOL_LNG,
-      strings = strings,
-      onOpenExternalMap = {
-        IntentHelpers.openGeoMap(context, facts.geoUri, strings.noAppError)
-      },
-      onDismiss = { showMapDialog = false },
     )
   }
 }

@@ -62,6 +62,10 @@ object ScheduleMutationHelper {
     phone: String? = null,
     email: String? = null,
     biography: String? = null,
+    fullName: String? = null,
+    experienceYears: String? = null,
+    iin: String? = null,
+    linkedUserId: String? = null,
   ): List<TeacherSchedule> {
     val cleanName = name.trim()
     val cleanRoom = defaultRoom?.trim()?.takeIf { it.isNotBlank() }
@@ -69,17 +73,26 @@ object ScheduleMutationHelper {
     val cleanPhone = phone?.trim()?.takeIf { it.isNotBlank() }
     val cleanEmail = email?.trim()?.takeIf { it.isNotBlank() }
     val cleanBio = biography?.trim()?.takeIf { it.isNotBlank() }
+    val cleanFullName = fullName?.trim()?.takeIf { it.isNotBlank() }
+    val cleanExp = experienceYears?.trim()?.takeIf { it.isNotBlank() }
+    val cleanIin = iin?.filter { it.isDigit() }?.take(12)?.takeIf { it.isNotBlank() }
+    val cleanLinkedUid = linkedUserId?.trim()?.takeIf { it.isNotBlank() }
     val mutable = current.toMutableList()
     val idx = if (teacherId != null) mutable.indexOfFirst { it.teacherId == teacherId } else -1
     if (idx >= 0) {
+      val prev = mutable[idx]
       mutable[idx] =
-        mutable[idx].copy(
+        prev.copy(
           teacherName = cleanName,
           defaultRoom = cleanRoom,
           homeroomClass = cleanHr,
           phone = cleanPhone,
           email = cleanEmail,
           biography = cleanBio,
+          fullName = cleanFullName ?: prev.fullName,
+          experienceYears = cleanExp,
+          iin = cleanIin,
+          linkedUserId = cleanLinkedUid ?: prev.linkedUserId,
           isCustom = true,
         )
     } else {
@@ -95,10 +108,93 @@ object ScheduleMutationHelper {
           phone = cleanPhone,
           email = cleanEmail,
           biography = cleanBio,
+          fullName = cleanFullName,
+          experienceYears = cleanExp,
+          iin = cleanIin,
+          linkedUserId = cleanLinkedUid,
         )
       )
     }
     return mutable.sortedBy { it.teacherId }
+  }
+
+  /**
+   * Finds or creates a TeacherSchedule profile when a registered user has Teacher role & valid 12-digit IIN,
+   * merging non-blank fields (fullName, phone, email, experienceYears, iin, linkedUserId).
+   * Returns Pair(updatedTeachers, matchedTeacherId).
+   */
+  fun linkOrCreateTeacherByAccount(
+    current: List<TeacherSchedule>,
+    account: LocalRegistrationRecord,
+  ): Pair<List<TeacherSchedule>, Int?> {
+    val cleanIin = TeacherProfileHelper.normalizeIin(account.iin)
+    val isTeacher =
+      account.roleLabel.contains("Мұғалім", ignoreCase = true) ||
+        account.roleLabel.contains("Учител", ignoreCase = true)
+    if (!isTeacher && cleanIin.length != 12 && account.linkedTeacherId == null) {
+      return current to null
+    }
+
+    val mutable = current.toMutableList()
+    val matchIdx =
+      when {
+        cleanIin.length == 12 ->
+          mutable.indexOfFirst { TeacherProfileHelper.normalizeIin(it.iin.orEmpty()) == cleanIin }
+            .takeIf { it >= 0 }
+            ?: account.linkedTeacherId?.let { tid -> mutable.indexOfFirst { it.teacherId == tid } }
+            ?: -1
+        account.linkedTeacherId != null ->
+          mutable.indexOfFirst { it.teacherId == account.linkedTeacherId }
+        else -> -1
+      }
+
+    if (matchIdx >= 0) {
+      val existing = mutable[matchIdx]
+      val mergedBio =
+        existing.biography?.takeIf { it.isNotBlank() }
+          ?: account.teachingSubject.takeIf { it.isNotBlank() }?.let { subj ->
+            "${account.fullName.ifBlank { existing.teacherName }} — $subj пәні мұғалімі."
+          }
+      mutable[matchIdx] =
+        existing.copy(
+          fullName = account.fullName.trim().takeIf { it.isNotBlank() } ?: existing.fullName,
+          phone = existing.phone?.takeIf { it.isNotBlank() } ?: account.phone.trim().takeIf { it.isNotBlank() },
+          email = existing.email?.takeIf { it.isNotBlank() } ?: account.email.trim().takeIf { it.isNotBlank() },
+          experienceYears =
+            account.experienceYears.trim().takeIf { it.isNotBlank() } ?: existing.experienceYears,
+          iin = cleanIin.takeIf { it.length == 12 } ?: existing.iin,
+          linkedUserId = account.userId,
+          biography = mergedBio,
+          isCustom = true,
+        )
+      return mutable.sortedBy { it.teacherId } to mutable[matchIdx].teacherId
+    }
+
+    if (!isTeacher) return current to null
+
+    val nextId = ((mutable.maxOfOrNull { it.teacherId } ?: 117) + 1)
+    val shortName = account.fullName.trim().ifBlank { account.login }
+    val newTeacher =
+      TeacherSchedule(
+        teacherId = nextId,
+        teacherName = shortName,
+        defaultRoom = null,
+        homeroomClass = null,
+        days = List(5) { emptyList() },
+        isCustom = true,
+        phone = account.phone.trim().takeIf { it.isNotBlank() },
+        email = account.email.trim().takeIf { it.isNotBlank() },
+        biography =
+          account.teachingSubject.takeIf { it.isNotBlank() }?.let { subj ->
+            "$shortName — $subj пәні мұғалімі."
+          },
+        fullName = account.fullName.trim().takeIf { it.isNotBlank() },
+        experienceYears = account.experienceYears.trim().takeIf { it.isNotBlank() },
+        iin = cleanIin.takeIf { it.length == 12 },
+        linkedUserId = account.userId,
+      )
+    mutable.add(newTeacher)
+    return mutable.sortedBy { it.teacherId } to nextId
   }
 
   fun upsertTeacherLesson(

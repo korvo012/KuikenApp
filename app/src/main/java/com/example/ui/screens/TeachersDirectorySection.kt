@@ -58,7 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.TeacherProfileHelper
-import com.example.model.TeacherLessonItem
+import com.example.model.AppLanguage
 import com.example.model.TeacherSchedule
 import com.example.notifications.LessonReminderScheduler
 import com.example.ui.AppStrings
@@ -70,19 +70,12 @@ fun LazyListScope.teachersDirectoryItems(
   filteredTeachers: List<TeacherSchedule>,
   strings: AppStrings,
   teacherQuery: String,
-  selectedTeacherDetail: TeacherSchedule?,
-  selectedWeekdayIndex: Int,
-  isFullWeekMode: Boolean,
   onQueryChange: (String) -> Unit,
-  onSelectTeacherDetail: (Int?) -> Unit,
-  onToggleScheduleMode: (Boolean) -> Unit,
-  onSelectWeekday: (Int) -> Unit,
+  onOpenTeacherProfile: (Int) -> Unit,
   onSelectWidgetTeacher: (Int?) -> Unit,
   onSetRemindersEnabled: (Boolean) -> Unit,
   onOpenEditTeacher: (TeacherSchedule?) -> Unit,
   onDeleteTeacher: (Int) -> Unit,
-  onOpenEditTeacherLesson: (Int, Int, TeacherLessonItem?) -> Unit,
-  onDeleteTeacherLesson: (Int, Int, String) -> Unit,
   onResetTeachers: () -> Unit,
 ) {
   item(key = "teacher_widget_reminder_card") {
@@ -92,24 +85,6 @@ fun LazyListScope.teachersDirectoryItems(
       onSelectWidgetTeacher = onSelectWidgetTeacher,
       onSetRemindersEnabled = onSetRemindersEnabled,
     )
-  }
-
-  if (selectedTeacherDetail != null) {
-    teacherDetailItems(
-      teacher = selectedTeacherDetail,
-      uiState = uiState,
-      strings = strings,
-      selectedWeekdayIndex = selectedWeekdayIndex,
-      isFullWeekMode = isFullWeekMode,
-      onBack = { onSelectTeacherDetail(null) },
-      onToggleScheduleMode = onToggleScheduleMode,
-      onSelectWeekday = onSelectWeekday,
-      onSelectWidgetTeacher = { tid -> onSelectWidgetTeacher(tid) },
-      onEditTeacher = { t -> onOpenEditTeacher(t) },
-      onOpenEditTeacherLesson = onOpenEditTeacherLesson,
-      onDeleteTeacherLesson = onDeleteTeacherLesson,
-    )
-    return
   }
 
   if (teacherQuery.isNotBlank()) {
@@ -196,10 +171,11 @@ fun LazyListScope.teachersDirectoryItems(
   ) { teacher ->
     TeacherDirectoryRowCard(
       teacher = teacher,
+      language = uiState.language,
       isWidgetSelected = uiState.selectedTeacherId == teacher.teacherId,
       isAdmin = uiState.isAdmin,
       strings = strings,
-      onClick = { onSelectTeacherDetail(teacher.teacherId) },
+      onClick = { onOpenTeacherProfile(teacher.teacherId) },
       onEdit = { onOpenEditTeacher(teacher) },
       onDelete = { onDeleteTeacher(teacher.teacherId) },
     )
@@ -434,6 +410,7 @@ private fun TeacherWidgetAndReminderCard(
 @Composable
 private fun TeacherDirectoryRowCard(
   teacher: TeacherSchedule,
+  language: AppLanguage,
   isWidgetSelected: Boolean,
   isAdmin: Boolean,
   strings: AppStrings,
@@ -441,6 +418,9 @@ private fun TeacherDirectoryRowCard(
   onEdit: () -> Unit,
   onDelete: () -> Unit,
 ) {
+  val displayName = TeacherProfileHelper.resolvedFullName(teacher)
+  val experienceDisplay = TeacherProfileHelper.resolvedExperience(teacher, language)
+
   ElevatedCard(
     modifier =
       Modifier.fillMaxWidth()
@@ -471,7 +451,7 @@ private fun TeacherDirectoryRowCard(
         contentAlignment = Alignment.Center,
       ) {
         Text(
-          text = TeacherProfileHelper.initials(teacher.teacherName),
+          text = TeacherProfileHelper.initials(displayName),
           style = MaterialTheme.typography.labelLarge,
           fontWeight = FontWeight.SemiBold,
           color =
@@ -482,7 +462,7 @@ private fun TeacherDirectoryRowCard(
 
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(
-          text = teacher.teacherName,
+          text = displayName,
           style = MaterialTheme.typography.titleSmall,
           fontWeight = FontWeight.SemiBold,
           maxLines = 1,
@@ -510,7 +490,15 @@ private fun TeacherDirectoryRowCard(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-          if (!teacher.homeroomClass.isNullOrBlank()) {
+          if (!experienceDisplay.isNullOrBlank()) {
+            Text(
+              text = "• $experienceDisplay",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          } else if (!teacher.homeroomClass.isNullOrBlank()) {
             Text(
               text = "• ${strings.teacherHomeroomBadge(teacher.homeroomClass)}",
               style = MaterialTheme.typography.labelSmall,

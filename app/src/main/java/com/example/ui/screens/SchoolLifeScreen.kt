@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,7 +57,6 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -74,17 +72,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.TeacherProfileHelper
 import com.example.model.AppLanguage
 import com.example.model.ClubsModuleType
 import com.example.model.SchoolLifeCategory
 import com.example.model.SchoolLifeSection
-import com.example.model.TeacherLessonItem
 import com.example.model.TeacherSchedule
-import com.example.model.TestAttemptRecord
 import com.example.ui.AppStrings
 import com.example.ui.MainUiState
 import com.example.ui.theme.EditorialAmberAccent
@@ -107,21 +101,23 @@ private data class SchoolHubTileSpec(
 fun SchoolLifeScreen(
   uiState: MainUiState,
   strings: AppStrings,
+  showTeachersTab: Boolean,
+  onSetShowTeachersTab: (Boolean) -> Unit,
+  teacherSearchQuery: String,
+  onTeacherQueryChange: (String) -> Unit,
   onSelectCategory: (SchoolLifeCategory) -> Unit,
   onQueryChange: (String) -> Unit,
   onOpenPortalUrl: (String) -> Unit,
   onSelectWidgetTeacher: (Int?) -> Unit,
   onSetRemindersEnabled: (Boolean) -> Unit,
-  onUpsertTeacher: (Int?, String, String?, String?, String?, String?, String?) -> Unit,
+  onOpenTeacherProfile: (Int) -> Unit,
+  onOpenEditTeacher: (TeacherSchedule?) -> Unit,
   onDeleteTeacher: (Int) -> Unit,
-  onUpsertTeacherLesson: (Int, Int, TeacherLessonItem) -> Unit,
-  onDeleteTeacherLesson: (Int, Int, String) -> Unit,
   onResetTeachers: () -> Unit,
+  onOpenSchoolSearch: (String) -> Unit,
+  onOpenClubsModule: (ClubsModuleType) -> Unit,
   onFocusedBack: () -> Unit = { onSelectCategory(SchoolLifeCategory.ALL) },
   isRegistered: Boolean = false,
-  activeUserId: String = "",
-  onSaveTestAttempt: (TestAttemptRecord) -> Unit = {},
-  onClearTestHistory: (String) -> Unit = {},
   onRequireRegistration: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
@@ -140,31 +136,6 @@ fun SchoolLifeScreen(
       )
     }
 
-  var showTeachersTab by rememberSaveable { mutableStateOf(false) }
-  var teacherSearchQuery by rememberSaveable { mutableStateOf("") }
-  var selectedTeacherIdDetail by rememberSaveable { mutableStateOf<Int?>(null) }
-  var teacherWeekdayIndex by rememberSaveable { mutableIntStateOf(uiState.selectedWeekdayIndex) }
-  var isTeacherFullWeekMode by rememberSaveable { mutableStateOf(true) }
-
-  var showSearchDialog by rememberSaveable { mutableStateOf(false) }
-  var dialogSearchQuery by rememberSaveable { mutableStateOf("") }
-
-  var showEditTeacherDialog by remember { mutableStateOf(false) }
-  var editingTeacher by remember { mutableStateOf<TeacherSchedule?>(null) }
-
-  var showEditLessonDialog by remember { mutableStateOf(false) }
-  var editingLessonTeacherId by remember { mutableStateOf<Int?>(null) }
-  var editingLessonDayIndex by remember { mutableIntStateOf(0) }
-  var editingLessonItem by remember { mutableStateOf<TeacherLessonItem?>(null) }
-  var activeClubsModule by rememberSaveable { mutableStateOf<ClubsModuleType?>(null) }
-
-  val selectedTeacherDetail =
-    remember(selectedTeacherIdDetail, uiState.teacherSchedules) {
-      selectedTeacherIdDetail?.let { tid ->
-        uiState.teacherSchedules.firstOrNull { it.teacherId == tid }
-      }
-    }
-
   val filteredTeachers =
     remember(teacherSearchQuery, uiState.teacherSchedules) {
       val normalized = teacherSearchQuery.trim().lowercase()
@@ -172,7 +143,8 @@ fun SchoolLifeScreen(
         uiState.teacherSchedules
       } else {
         uiState.teacherSchedules.filter { teacher ->
-          teacher.teacherName.lowercase().contains(normalized) ||
+          TeacherProfileHelper.resolvedFullName(teacher).lowercase().contains(normalized) ||
+            teacher.teacherName.lowercase().contains(normalized) ||
             (teacher.defaultRoom?.lowercase()?.contains(normalized) == true) ||
             (teacher.homeroomClass?.lowercase()?.contains(normalized) == true) ||
             teacher.teacherId.toString() == normalized ||
@@ -188,19 +160,17 @@ fun SchoolLifeScreen(
 
   LaunchedEffect(uiState.selectedCategory) {
     if (uiState.selectedCategory != SchoolLifeCategory.ALL) {
-      showTeachersTab = false
-      selectedTeacherIdDetail = null
+      onSetShowTeachersTab(false)
     }
   }
 
   val isFocusedCategory = uiState.selectedCategory != SchoolLifeCategory.ALL && !showTeachersTab
 
-  BackHandler(enabled = selectedTeacherIdDetail != null || showTeachersTab || isFocusedCategory) {
+  BackHandler(enabled = showTeachersTab || isFocusedCategory) {
     when {
-      selectedTeacherIdDetail != null -> selectedTeacherIdDetail = null
       showTeachersTab -> {
-        teacherSearchQuery = ""
-        showTeachersTab = false
+        onTeacherQueryChange("")
+        onSetShowTeachersTab(false)
       }
       isFocusedCategory -> onFocusedBack()
     }
@@ -228,8 +198,8 @@ fun SchoolLifeScreen(
           onAccentColor = Color.White,
           illustrationRes = R.drawable.ill_tile_teachers,
           onClick = {
-            teacherSearchQuery = ""
-            showTeachersTab = true
+            onTeacherQueryChange("")
+            onSetShowTeachersTab(true)
           },
         )
       val sectionTiles =
@@ -255,7 +225,7 @@ fun SchoolLifeScreen(
   val spec = LocalResponsiveUiSpec.current
   val gridColumns = if (spec.isTablet) 4 else 2
   val tileRows = remember(hubTiles, gridColumns) { hubTiles.chunked(gridColumns) }
-  val showBottomRightSearchFab = selectedTeacherIdDetail == null && !isFocusedCategory
+  val showBottomRightSearchFab = !isFocusedCategory
 
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
@@ -297,34 +267,32 @@ fun SchoolLifeScreen(
           }
         }
       } else if (showTeachersTab) {
-        if (selectedTeacherDetail == null) {
-          item(key = "teachers_header", contentType = "header") {
-            Row(
-              modifier = Modifier.fillMaxWidth().testTag("teachers_header_row"),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
+        item(key = "teachers_header", contentType = "header") {
+          Row(
+            modifier = Modifier.fillMaxWidth().testTag("teachers_header_row"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            IconButton(
+              onClick = {
+                onTeacherQueryChange("")
+                onSetShowTeachersTab(false)
+              },
+              modifier =
+                Modifier.minimumInteractiveComponentSize().testTag("teachers_back_btn"),
             ) {
-              IconButton(
-                onClick = {
-                  teacherSearchQuery = ""
-                  showTeachersTab = false
-                },
-                modifier =
-                  Modifier.minimumInteractiveComponentSize().testTag("teachers_back_btn"),
-              ) {
-                Icon(
-                  imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                  contentDescription = strings.entBackBtn,
-                )
-              }
-              Text(
-                text = "${strings.teachersTab} (${uiState.teacherSchedules.size})",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = strings.entBackBtn,
               )
             }
+            Text(
+              text = "${strings.teachersTab} (${uiState.teacherSchedules.size})",
+              style = MaterialTheme.typography.headlineSmall,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
         }
       } else {
@@ -344,32 +312,12 @@ fun SchoolLifeScreen(
           filteredTeachers = filteredTeachers,
           strings = strings,
           teacherQuery = teacherSearchQuery,
-          selectedTeacherDetail = selectedTeacherDetail,
-          selectedWeekdayIndex = teacherWeekdayIndex,
-          isFullWeekMode = isTeacherFullWeekMode,
-          onQueryChange = { teacherSearchQuery = it },
-          onSelectTeacherDetail = { tid -> selectedTeacherIdDetail = tid },
-          onToggleScheduleMode = { fullWeek -> isTeacherFullWeekMode = fullWeek },
-          onSelectWeekday = { idx -> teacherWeekdayIndex = idx },
+          onQueryChange = onTeacherQueryChange,
+          onOpenTeacherProfile = onOpenTeacherProfile,
           onSelectWidgetTeacher = onSelectWidgetTeacher,
           onSetRemindersEnabled = onSetRemindersEnabled,
-          onOpenEditTeacher = { t ->
-            editingTeacher = t
-            showEditTeacherDialog = true
-          },
-          onDeleteTeacher = { tid ->
-            if (selectedTeacherIdDetail == tid) selectedTeacherIdDetail = null
-            onDeleteTeacher(tid)
-          },
-          onOpenEditTeacherLesson = { tid, dayIdx, lesson ->
-            editingLessonTeacherId = tid
-            editingLessonDayIndex = dayIdx
-            editingLessonItem = lesson
-            showEditLessonDialog = true
-          },
-          onDeleteTeacherLesson = { tid, dayIdx, lessonId ->
-            onDeleteTeacherLesson(tid, dayIdx, lessonId)
-          },
+          onOpenEditTeacher = onOpenEditTeacher,
+          onDeleteTeacher = onDeleteTeacher,
           onResetTeachers = onResetTeachers,
         )
       } else if (isFocusedCategory) {
@@ -388,7 +336,7 @@ fun SchoolLifeScreen(
             isRegistered = isRegistered,
             onEnterSection = { onSelectCategory(section.category) },
             onOpenPortal = { onOpenPortalUrl(section.portalUrl) },
-            onOpenClubsModule = { moduleType -> activeClubsModule = moduleType },
+            onOpenClubsModule = onOpenClubsModule,
             onRequireRegistration = onRequireRegistration,
           )
         }
@@ -422,10 +370,7 @@ fun SchoolLifeScreen(
 
     if (showBottomRightSearchFab) {
       FloatingActionButton(
-        onClick = {
-          dialogSearchQuery = if (showTeachersTab) teacherSearchQuery else ""
-          showSearchDialog = true
-        },
+        onClick = { onOpenSchoolSearch(if (showTeachersTab) teacherSearchQuery else "") },
         containerColor = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
         shape = CircleShape,
@@ -442,81 +387,6 @@ fun SchoolLifeScreen(
         )
       }
     }
-  }
-
-  if (showSearchDialog) {
-    SchoolSearchDialog(
-      query = dialogSearchQuery,
-      onQueryChange = { dialogSearchQuery = it },
-      sections = uiState.filteredSchoolLife,
-      teachers = uiState.teacherSchedules,
-      language = lang,
-      strings = strings,
-      onSelectTeachersCategory = {
-        showSearchDialog = false
-        teacherSearchQuery = dialogSearchQuery
-        selectedTeacherIdDetail = null
-        showTeachersTab = true
-      },
-      onSelectSection = { section ->
-        showSearchDialog = false
-        onQueryChange("")
-        onSelectCategory(section.category)
-      },
-      onSelectTeacher = { teacher ->
-        showSearchDialog = false
-        showTeachersTab = true
-        selectedTeacherIdDetail = teacher.teacherId
-      },
-      onDismiss = { showSearchDialog = false },
-    )
-  }
-
-  if (showEditTeacherDialog && uiState.isAdmin) {
-    EditTeacherDialog(
-      initial = editingTeacher,
-      strings = strings,
-      onDismiss = { showEditTeacherDialog = false },
-      onSave = { name, room, homeroom, phone, email, bio ->
-        onUpsertTeacher(editingTeacher?.teacherId, name, room, homeroom, phone, email, bio)
-        showEditTeacherDialog = false
-      },
-    )
-  }
-
-  if (showEditLessonDialog && uiState.isAdmin && editingLessonTeacherId != null) {
-    val tid = editingLessonTeacherId!!
-    val teacherRoom = uiState.teacherSchedules.firstOrNull { it.teacherId == tid }?.defaultRoom
-    EditTeacherLessonDialog(
-      initial = editingLessonItem,
-      teacherDefaultRoom = teacherRoom,
-      firstShiftPeriods = uiState.firstShiftPeriods,
-      secondShiftPeriods = uiState.secondShiftPeriods,
-      strings = strings,
-      onDismiss = { showEditLessonDialog = false },
-      onSave = { updatedLesson ->
-        onUpsertTeacherLesson(tid, editingLessonDayIndex, updatedLesson)
-        showEditLessonDialog = false
-      },
-    )
-  }
-
-  activeClubsModule?.let { moduleType ->
-    ClubsModuleDialog(
-      moduleType = moduleType,
-      language = lang,
-      strings = strings,
-      isRegistered = isRegistered,
-      activeUserId = activeUserId,
-      testHistory = uiState.testHistory,
-      onSaveTestAttempt = onSaveTestAttempt,
-      onClearTestHistory = onClearTestHistory,
-      onRequireRegistration = {
-        activeClubsModule = null
-        onRequireRegistration()
-      },
-      onDismiss = { activeClubsModule = null },
-    )
   }
 }
 
@@ -619,9 +489,8 @@ private fun SchoolSquareTile(
 }
 
 @Composable
-private fun SchoolSearchDialog(
-  query: String,
-  onQueryChange: (String) -> Unit,
+internal fun SchoolSearchScreen(
+  initialQuery: String,
   sections: List<SchoolLifeSection>,
   teachers: List<TeacherSchedule>,
   language: AppLanguage,
@@ -629,8 +498,9 @@ private fun SchoolSearchDialog(
   onSelectTeachersCategory: () -> Unit,
   onSelectSection: (SchoolLifeSection) -> Unit,
   onSelectTeacher: (TeacherSchedule) -> Unit,
-  onDismiss: () -> Unit,
+  onBack: () -> Unit,
 ) {
+  var query by rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
   val normalized = query.trim().lowercase()
   val matchesTeachersEntry =
     normalized.isEmpty() ||
@@ -657,7 +527,8 @@ private fun SchoolSearchDialog(
       } else {
         teachers
           .filter { teacher ->
-            teacher.teacherName.lowercase().contains(normalized) ||
+            TeacherProfileHelper.resolvedFullName(teacher).lowercase().contains(normalized) ||
+              teacher.teacherName.lowercase().contains(normalized) ||
               (teacher.defaultRoom?.lowercase()?.contains(normalized) == true) ||
               (teacher.homeroomClass?.lowercase()?.contains(normalized) == true) ||
               teacher.days.any { day ->
@@ -671,133 +542,106 @@ private fun SchoolSearchDialog(
       }
     }
 
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
+  FullScreenPageScaffold(
+    title = strings.searchHint.substringBefore("(").trim(),
+    backContentDescription = strings.cancelAction,
+    onBack = onBack,
+    screenTestTag = "school_life_search_dialog",
+    backButtonTestTag = "school_search_back_btn",
   ) {
-    Surface(
-      modifier =
-        Modifier.fillMaxWidth()
-          .padding(horizontal = 16.dp, vertical = 24.dp)
-          .widthIn(max = 560.dp)
-          .heightIn(max = 600.dp)
-          .testTag("school_life_search_dialog"),
-      shape = MaterialTheme.shapes.extraLarge,
-      color = MaterialTheme.colorScheme.surface,
-      border = BorderStroke(1.3.dp, MaterialTheme.colorScheme.outlineVariant),
-      tonalElevation = 4.dp,
+    Column(
+      modifier = Modifier.fillMaxSize().padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Column(
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+      OutlinedTextField(
+        value = query,
+        onValueChange = { query = it },
+        modifier = Modifier.fillMaxWidth().testTag("school_life_search_input"),
+        placeholder = { Text(strings.teacherSearchHint) },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        trailingIcon = {
+          if (query.isNotEmpty()) {
+            IconButton(
+              onClick = { query = "" },
+              modifier = Modifier.minimumInteractiveComponentSize(),
+            ) {
+              Icon(Icons.Filled.Close, contentDescription = strings.cancelAction)
+            }
+          }
+        },
+        singleLine = true,
+        shape = MaterialTheme.shapes.medium,
+      )
+
+      LazyColumn(
+        modifier = Modifier.fillMaxWidth().weight(1f),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Text(
-            text = strings.searchHint.substringBefore("(").trim(),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-          )
-          IconButton(
-            onClick = onDismiss,
-            modifier = Modifier.minimumInteractiveComponentSize(),
-          ) {
-            Icon(Icons.Filled.Close, contentDescription = strings.cancelAction)
+        if (matchesTeachersEntry) {
+          item(key = "search_tile_teachers") {
+            SearchResultRow(
+              icon = Icons.Filled.Groups,
+              title = "${strings.teachersTab} (${teachers.size})",
+              subtitle = strings.teacherSearchHint,
+              onClick = onSelectTeachersCategory,
+              testTag = "search_result_teachers",
+            )
           }
         }
 
-        OutlinedTextField(
-          value = query,
-          onValueChange = onQueryChange,
-          modifier = Modifier.fillMaxWidth().testTag("school_life_search_input"),
-          placeholder = { Text(strings.teacherSearchHint) },
-          leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-          trailingIcon = {
-            if (query.isNotEmpty()) {
-              IconButton(
-                onClick = { onQueryChange("") },
-                modifier = Modifier.minimumInteractiveComponentSize(),
-              ) {
-                Icon(Icons.Filled.Close, contentDescription = strings.cancelAction)
-              }
-            }
-          },
-          singleLine = true,
-          shape = MaterialTheme.shapes.medium,
-        )
+        items(items = matchingSections, key = { "sec_${it.id}" }) { section ->
+          SearchResultRow(
+            icon = categoryIcon(section.category),
+            title = section.title.get(language),
+            subtitle = section.subtitle.get(language),
+            onClick = { onSelectSection(section) },
+            testTag = "search_result_${section.id}",
+          )
+        }
 
-        LazyColumn(
-          modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          if (matchesTeachersEntry) {
-            item(key = "search_tile_teachers") {
-              SearchResultRow(
-                icon = Icons.Filled.Groups,
-                title = "${strings.teachersTab} (${teachers.size})",
-                subtitle = strings.teacherSearchHint,
-                onClick = onSelectTeachersCategory,
-                testTag = "search_result_teachers",
-              )
-            }
-          }
-
-          items(items = matchingSections, key = { "sec_${it.id}" }) { section ->
-            SearchResultRow(
-              icon = categoryIcon(section.category),
-              title = section.title.get(language),
-              subtitle = section.subtitle.get(language),
-              onClick = { onSelectSection(section) },
-              testTag = "search_result_${section.id}",
+        if (matchingTeachers.isNotEmpty()) {
+          item(key = "search_teachers_divider") {
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            Text(
+              text = strings.teachersTab,
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.primary,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(top = 4.dp),
             )
           }
-
-          if (matchingTeachers.isNotEmpty()) {
-            item(key = "search_teachers_divider") {
-              HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-              Text(
-                text = strings.teachersTab,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 4.dp),
-              )
-            }
-            items(items = matchingTeachers, key = { "tch_${it.teacherId}" }) { teacher ->
-              val roomPart = teacher.defaultRoom?.let { " • $it" }.orEmpty()
-              val subjPart = teacher.taughtSubjects.take(2).joinToString(", ")
-              SearchResultRow(
-                icon = Icons.Filled.Groups,
-                title = "${teacher.teacherName}$roomPart",
-                subtitle = subjPart.ifBlank { strings.lessonCountLabel(teacher.totalWeeklyLessons) },
-                onClick = { onSelectTeacher(teacher) },
-                testTag = "search_result_teacher_${teacher.teacherId}",
-              )
-            }
+          items(items = matchingTeachers, key = { "tch_${it.teacherId}" }) { teacher ->
+            val displayName = TeacherProfileHelper.resolvedFullName(teacher)
+            val roomPart = teacher.defaultRoom?.let { " • $it" }.orEmpty()
+            val subjPart = teacher.taughtSubjects.take(2).joinToString(", ")
+            SearchResultRow(
+              icon = Icons.Filled.Groups,
+              title = "$displayName$roomPart",
+              subtitle = subjPart.ifBlank { strings.lessonCountLabel(teacher.totalWeeklyLessons) },
+              onClick = { onSelectTeacher(teacher) },
+              testTag = "search_result_teacher_${teacher.teacherId}",
+            )
           }
+        }
 
-          if (!matchesTeachersEntry && matchingSections.isEmpty() && matchingTeachers.isEmpty()) {
-            item(key = "search_no_matches") {
-              Column(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Filled.SearchOff,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.size(36.dp),
-                )
-                Text(
-                  text = strings.noMatchesTitle,
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.SemiBold,
-                )
-              }
+        if (!matchesTeachersEntry && matchingSections.isEmpty() && matchingTeachers.isEmpty()) {
+          item(key = "search_no_matches") {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.SearchOff,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(36.dp),
+              )
+              Text(
+                text = strings.noMatchesTitle,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+              )
             }
           }
         }

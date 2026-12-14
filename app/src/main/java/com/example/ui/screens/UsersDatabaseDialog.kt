@@ -12,13 +12,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -34,7 +33,6 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,8 +63,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.example.data.LocalRegistrationRecord
 import com.example.model.MapPin
@@ -90,6 +86,8 @@ data class UserDatabaseRow(
   val gender: String = "",
   val schoolClass: String = "",
   val teachingSubject: String = "",
+  val iin: String = "",
+  val experienceYears: String = "",
   val isCloud: Boolean,
   val createdAtMillis: Long,
   val updatedAtMillis: Long,
@@ -119,6 +117,8 @@ fun buildMergedUsersDatabaseRows(
         gender = entry.gender,
         schoolClass = entry.schoolClass,
         teachingSubject = entry.teachingSubject,
+        iin = entry.iin,
+        experienceYears = entry.experienceYears,
         isCloud = true,
         createdAtMillis = entry.createdAt?.toDate()?.time ?: 0L,
         updatedAtMillis = entry.updatedAt?.toDate()?.time ?: 0L,
@@ -163,6 +163,8 @@ fun buildMergedUsersDatabaseRows(
           gender = local.gender,
           schoolClass = local.schoolClass,
           teachingSubject = local.teachingSubject,
+          iin = local.iin,
+          experienceYears = local.experienceYears,
           isCloud = false,
           createdAtMillis = local.createdAtMillis,
           updatedAtMillis = local.updatedAtMillis,
@@ -195,6 +197,8 @@ internal fun buildUsersDatabaseCsv(
       strings.roleSelectLabel,
       strings.gradeNumberLabel,
       strings.teacherSubjectLabel.substringBefore(" ("),
+      strings.teacherIinLabel,
+      strings.teacherExperienceLabel,
       strings.areaSelectLabel,
       strings.profileAuthMethodLabel,
       strings.usersDbRegisteredAtLabel,
@@ -221,6 +225,8 @@ internal fun buildUsersDatabaseCsv(
         row.roleLabel,
         row.schoolClass.ifBlank { "—" },
         row.teachingSubject.ifBlank { "—" },
+        row.iin.ifBlank { "—" },
+        row.experienceYears.ifBlank { "—" },
         row.areaName,
         methodText,
         regText,
@@ -270,7 +276,7 @@ private fun shareCsvToGoogleSheets(
 }
 
 @Composable
-fun UsersDatabaseDialog(
+fun UsersDatabaseScreen(
   strings: AppStrings,
   localUsers: List<LocalRegistrationRecord>,
   cloudDirectory: List<UserDirectoryEntry>,
@@ -307,7 +313,8 @@ fun UsersDatabaseDialog(
             row.email.lowercase().contains(q) ||
             row.areaName.lowercase().contains(q) ||
             row.schoolClass.lowercase().contains(q) ||
-            row.teachingSubject.lowercase().contains(q)
+            row.teachingSubject.lowercase().contains(q) ||
+            row.iin.lowercase().contains(q)
         matchesRole && matchesQuery
       }
     }
@@ -332,67 +339,20 @@ fun UsersDatabaseDialog(
       }
     }
 
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
+  FullScreenPageScaffold(
+    title = strings.usersDbTitle,
+    subtitle = strings.usersDbTotalCount(filteredRows.size),
+    backContentDescription = strings.closePostBtn,
+    onBack = onDismiss,
+    screenTestTag = "users_database_dialog",
+    backButtonTestTag = "users_db_close_btn",
   ) {
-    Surface(
-      shape = MaterialTheme.shapes.extraLarge,
-      tonalElevation = 6.dp,
-      color = MaterialTheme.colorScheme.surface,
-      modifier =
-        Modifier.fillMaxWidth()
-          .padding(horizontal = 12.dp, vertical = 18.dp)
-          .widthIn(max = 620.dp)
-          .heightIn(max = 740.dp)
-          .testTag("users_database_dialog"),
-    ) {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        // Header
-        Row(
-          modifier =
-            Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 14.dp, bottom = 8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Filled.TableChart,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.primary,
-            )
-            Column {
-              Text(
-                text = strings.usersDbTitle,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Text(
-                text = strings.usersDbTotalCount(filteredRows.size),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold,
-              )
-            }
-          }
-          IconButton(
-            onClick = onDismiss,
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("users_db_close_btn"),
-          ) {
-            Icon(imageVector = Icons.Filled.Close, contentDescription = strings.closePostBtn)
-          }
-        }
-
-        Column(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+    Column(modifier = Modifier.fillMaxSize()) {
+      Spacer(modifier = Modifier.height(10.dp))
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
           // Security note banner
           Surface(
             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
@@ -547,11 +507,11 @@ fun UsersDatabaseDialog(
         HorizontalDivider()
 
         Box(
-          modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 460.dp),
+          modifier = Modifier.fillMaxWidth().weight(1f),
         ) {
           if (filteredRows.isEmpty()) {
             Box(
-              modifier = Modifier.fillMaxWidth().padding(28.dp),
+              modifier = Modifier.fillMaxSize().padding(28.dp),
               contentAlignment = Alignment.Center,
             ) {
               Text(
@@ -563,7 +523,7 @@ fun UsersDatabaseDialog(
           } else {
             val dateFmt = remember { SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()) }
             LazyColumn(
-              modifier = Modifier.fillMaxWidth().testTag("users_db_list"),
+              modifier = Modifier.fillMaxSize().testTag("users_db_list"),
               contentPadding = PaddingValues(16.dp),
               verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -630,6 +590,7 @@ fun UsersDatabaseDialog(
                         row.roleLabel,
                         row.schoolClass,
                         row.teachingSubject,
+                        row.experienceYears,
                         row.areaName,
                       ).filter { it.isNotBlank() }.joinToString(" • ")
                     Text(
@@ -638,7 +599,11 @@ fun UsersDatabaseDialog(
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     val personalMeta =
-                      listOf(row.birthDate, row.gender).filter { it.isNotBlank() }.joinToString(" • ")
+                      listOf(
+                        row.birthDate,
+                        row.gender,
+                        row.iin.takeIf { it.isNotBlank() }?.let { "${strings.teacherIinLabel}: $it" } ?: "",
+                      ).filter { it.isNotBlank() }.joinToString(" • ")
                     if (personalMeta.isNotBlank()) {
                       Text(
                         text = personalMeta,
@@ -727,7 +692,6 @@ fun UsersDatabaseDialog(
             }
           }
         }
-      }
     }
   }
 

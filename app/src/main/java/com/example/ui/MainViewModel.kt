@@ -20,6 +20,7 @@ import com.example.data.FacebookWebViewExtractor
 import com.example.data.LocalRegistrationRecord
 import com.example.data.ScheduleMutationHelper
 import com.example.data.SchoolRepository
+import com.example.data.TeacherProfileHelper
 import com.example.data.UserPrefsRepository
 import com.example.model.AppLanguage
 import com.example.model.BellPeriod
@@ -156,6 +157,7 @@ data class MainUiState(
   val hasCustomTeachers: Boolean = false,
   val selectedCategory: SchoolLifeCategory = SchoolLifeCategory.ALL,
   val schoolLifeQuery: String = "",
+  val schoolLifeSections: List<SchoolLifeSection> = emptyList(),
   val filteredSchoolLife: List<SchoolLifeSection> = emptyList(),
   val portalQuickLinks: List<PortalQuickLink> = emptyList(),
   val portalTarget: PortalTarget = PortalTarget(),
@@ -217,6 +219,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val recoveryState: StateFlow<PasswordRecoveryUiState> = _recoveryStateFlow.asStateFlow()
   private val _passwordChangeStateFlow = MutableStateFlow(PasswordChangeUiState())
   val passwordChangeState: StateFlow<PasswordChangeUiState> = _passwordChangeStateFlow.asStateFlow()
+  private val _iinMergeMessageFlow = MutableStateFlow<String?>(null)
+  val iinMergeMessage: StateFlow<String?> = _iinMergeMessageFlow.asStateFlow()
   private var activeOtpHash: String? = null
   private var activeOtpSalt: String? = null
   private val otpSecureRandom = SecureRandom()
@@ -475,6 +479,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           hasCustomTeachers = schedData.hasCustomTeachers,
           selectedCategory = filterBundle.category,
           schoolLifeQuery = filterBundle.query,
+          schoolLifeSections = schoolRepository.schoolLifeSections,
           filteredSchoolLife = filterBundle.filteredSections,
           portalQuickLinks = schoolRepository.portalQuickLinks,
           portalTarget = portalTarget,
@@ -507,6 +512,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             firstShiftPeriods = schoolRepository.firstShiftPeriods,
             secondShiftPeriods = schoolRepository.secondShiftPeriods,
             newsState = newsStateFlow.value,
+            schoolLifeSections = schoolRepository.schoolLifeSections,
             filteredSchoolLife = schoolRepository.schoolLifeSections,
             portalQuickLinks = schoolRepository.portalQuickLinks,
           ),
@@ -955,6 +961,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     activeDestinationFlow.value = AppDestination.PORTAL
   }
 
+  fun dismissIinMergeMessage() {
+    _iinMergeMessageFlow.value = null
+  }
+
   fun saveLocalRegistration(
     fullName: String,
     phone: String,
@@ -969,10 +979,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     gender: String = "",
     schoolClass: String = "",
     teachingSubject: String = "",
+    iin: String = "",
+    experienceYears: String = "",
   ) {
     viewModelScope.launch {
       localLoginErrorFlow.value = false
       localRegErrorFlow.value = null
+      var didMergeLocalAccounts = false
+      val cleanIin = TeacherProfileHelper.normalizeIin(iin)
+      val hadPreExistingTeacherWithSameIin =
+        cleanIin.length == 12 &&
+          uiState.value.teacherSchedules.any {
+            TeacherProfileHelper.normalizeIin(it.iin.orEmpty()) == cleanIin
+          }
       val res =
         prefsRepository.saveLocalRegistration(
           fullName = fullName,
@@ -988,10 +1007,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           gender = gender,
           schoolClass = schoolClass,
           teachingSubject = teachingSubject,
+          iin = cleanIin,
+          experienceYears = experienceYears,
+          onMergedNotice = { merged -> didMergeLocalAccounts = merged },
         )
       if (res.isSuccess) {
+        val savedRecord = res.getOrThrow()
         if (schoolClass.isNotBlank()) {
           applyStudentClassScheduleIfPresent(schoolClass)
+        }
+        val (updatedTeachers, matchedTeacherId) =
+          ScheduleMutationHelper.linkOrCreateTeacherByAccount(
+            current = uiState.value.teacherSchedules,
+            account = savedRecord,
+          )
+        if (matchedTeacherId != null) {
+          prefsRepository.saveCustomTeachers(updatedTeachers)
+          prefsRepository.updateLocalAccountTeacherFields(
+            userId = savedRecord.userId,
+            iin = cleanIin,
+            experienceYears = experienceYears,
+            linkedTeacherId = matchedTeacherId,
+          )
+          refreshWidgetsAndAlarms()
+        }
+        if (didMergeLocalAccounts || (hadPreExistingTeacherWithSameIin && matchedTeacherId != null)) {
+          _iinMergeMessageFlow.value = stringsFor(uiState.value.language).iinMergedSuccessMsg
         }
       } else {
         val s = stringsFor(uiState.value.language)
@@ -1002,6 +1043,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "DUPLICATE_LOGIN" -> s.duplicateLoginError
             else -> s.reservedAdminLoginError
           }
+      }
+    }
+  }
+
+  fun syncTeacherProfileForGoogleAccount(
+    firebaseUid: String,
+    fullName: String,
+    phone: String,
+    email: String,
+    roleLabel: String,
+    teachingSubject: String,
+    iin: String,
+    experienceYears: String,
+  ) {
+    val cleanIin = TeacherProfileHelper.normalizeIin(iin)
+    val isTeacher =
+      roleLabel.contains("Мұғалім", ignoreCase = true) ||
+        roleLabel.contains("Учител", ignoreCase = true)
+    if (!isTeacher && cleanIin.length != 12) return
+
+    viewModelScope.launch {
+      val preMatchedTeacher =
+        if (cleanIin.length == 12) {
+          uiState.value.teacherSchedules.any {
+            TeacherProfileHelper.normalizeIin(it.iin.orEmpty()) == cleanIin
+          }
+        } else {
+          false
+        }
+      val tempRecord =
+        LocalRegistrationRecord(
+          userId = firebaseUid,
+          fullName = fullName,
+          phone = phone,
+          login = firebaseUid,
+          passwordHash = "",
+          email = email,
+          roleLabel = roleLabel,
+          areaName = "",
+          latitude = 0.0,
+          longitude = 0.0,
+          isLoggedIn = true,
+          teachingSubject = teachingSubject,
+          iin = cleanIin,
+          experienceYears = experienceYears,
+        )
+      val (updatedTeachers, matchedTeacherId) =
+        ScheduleMutationHelper.linkOrCreateTeacherByAccount(
+          current = uiState.value.teacherSchedules,
+          account = tempRecord,
+        )
+      if (matchedTeacherId != null) {
+        prefsRepository.saveCustomTeachers(updatedTeachers)
+        val mergedLocal =
+          if (cleanIin.length == 12) {
+            prefsRepository.linkAndMergeAccountsByIin(
+              iin = cleanIin,
+              teacherId = matchedTeacherId,
+              teacherFullName = fullName,
+              teacherPhone = phone,
+              teacherEmail = email,
+              teacherExperience = experienceYears,
+            )
+          } else {
+            false
+          }
+        if (preMatchedTeacher || mergedLocal) {
+          _iinMergeMessageFlow.value = stringsFor(uiState.value.language).iinMergedSuccessMsg
+        }
+        refreshWidgetsAndAlarms()
       }
     }
   }
@@ -1397,6 +1508,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun canEditTeacherProfile(teacher: TeacherSchedule, activeUserId: String): Boolean {
+    if (uiState.value.isAdmin) return true
+    if (activeUserId.isBlank()) return false
+    val local = uiState.value.localRegistration?.takeIf { it.isLoggedIn }
+    val userIin = TeacherProfileHelper.normalizeIin(local?.iin.orEmpty())
+    val teacherIin = TeacherProfileHelper.normalizeIin(teacher.iin.orEmpty())
+    if (teacher.linkedUserId == activeUserId || local?.linkedTeacherId == teacher.teacherId) return true
+    if (userIin.length == 12 && teacherIin == userIin) return true
+    val isTeacherAccount =
+      local?.roleLabel?.contains("Мұғалім", ignoreCase = true) == true ||
+        local?.roleLabel?.contains("Учител", ignoreCase = true) == true
+    return isTeacherAccount && teacher.linkedUserId == null
+  }
+
   fun upsertTeacher(
     teacherId: Int?,
     name: String,
@@ -1405,9 +1530,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     phone: String? = null,
     email: String? = null,
     biography: String? = null,
+    fullName: String? = null,
+    experienceYears: String? = null,
+    iin: String? = null,
+    activeUserId: String = "",
   ) {
-    if (!uiState.value.isAdmin || name.isBlank()) return
+    if (name.isBlank()) return
+    val targetTeacher = teacherId?.let { tid -> uiState.value.teacherSchedules.firstOrNull { it.teacherId == tid } }
+    val authorized =
+      uiState.value.isAdmin ||
+        (targetTeacher != null && canEditTeacherProfile(targetTeacher, activeUserId))
+    if (!authorized) return
+
     viewModelScope.launch {
+      val cleanIin = TeacherProfileHelper.normalizeIin(iin.orEmpty())
+      val effectiveLinkedUid =
+        targetTeacher?.linkedUserId
+          ?: if (!uiState.value.isAdmin && activeUserId.isNotBlank()) activeUserId else null
       val updated =
         ScheduleMutationHelper.upsertTeacher(
           current = uiState.value.teacherSchedules,
@@ -1418,8 +1557,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           phone = phone,
           email = email,
           biography = biography,
+          fullName = fullName,
+          experienceYears = experienceYears,
+          iin = cleanIin,
+          linkedUserId = effectiveLinkedUid,
         )
       prefsRepository.saveCustomTeachers(updated)
+
+      val resolvedTeacher =
+        if (teacherId != null) updated.firstOrNull { it.teacherId == teacherId }
+        else updated.lastOrNull { it.teacherName == name.trim() }
+
+      if (cleanIin.length == 12 && resolvedTeacher != null) {
+        val mergedAccounts =
+          prefsRepository.linkAndMergeAccountsByIin(
+            iin = cleanIin,
+            teacherId = resolvedTeacher.teacherId,
+            teacherFullName = fullName ?: name,
+            teacherPhone = phone,
+            teacherEmail = email,
+            teacherExperience = experienceYears,
+          )
+        // Also merge if another TeacherSchedule card already held the same 12-digit IIN
+        val matchingAccount =
+          prefsRepository.allLocalAccountsFlow.first().firstOrNull {
+            TeacherProfileHelper.normalizeIin(it.iin) == cleanIin || it.linkedTeacherId == resolvedTeacher.teacherId
+          }
+        if (matchingAccount != null && resolvedTeacher.linkedUserId != matchingAccount.userId) {
+          val relinked =
+            updated.map { t ->
+              if (t.teacherId == resolvedTeacher.teacherId) t.copy(linkedUserId = matchingAccount.userId)
+              else t
+            }
+          prefsRepository.saveCustomTeachers(relinked)
+        }
+        if (mergedAccounts || matchingAccount != null) {
+          _iinMergeMessageFlow.value = stringsFor(uiState.value.language).iinMergedSuccessMsg
+        }
+      }
       refreshWidgetsAndAlarms()
     }
   }

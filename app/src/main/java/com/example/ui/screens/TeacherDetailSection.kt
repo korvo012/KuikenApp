@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,19 +7,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Badge
@@ -31,12 +31,16 @@ import androidx.compose.material.icons.filled.ContactPhone
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Weekend
+import androidx.compose.material.icons.filled.WorkHistory
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
@@ -52,9 +56,13 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,58 +83,97 @@ import com.example.ui.IntentHelpers
 import com.example.ui.MainUiState
 import com.example.ui.theme.LocalResponsiveUiSpec
 
-fun LazyListScope.teacherDetailItems(
+@Composable
+fun TeacherProfileScreen(
   teacher: TeacherSchedule,
   uiState: MainUiState,
   strings: AppStrings,
+  canEditTeacher: Boolean,
   selectedWeekdayIndex: Int,
   isFullWeekMode: Boolean,
   onBack: () -> Unit,
   onToggleScheduleMode: (Boolean) -> Unit,
   onSelectWeekday: (Int) -> Unit,
   onSelectWidgetTeacher: (Int) -> Unit,
-  onEditTeacher: (TeacherSchedule) -> Unit,
-  onOpenEditTeacherLesson: (Int, Int, TeacherLessonItem?) -> Unit,
+  onEditTeacherProfile: (TeacherSchedule) -> Unit,
+  onUpsertTeacherLesson: (Int, Int, TeacherLessonItem) -> Unit,
   onDeleteTeacherLesson: (Int, Int, String) -> Unit,
 ) {
-  item(key = "teacher_detail_header_${teacher.teacherId}") {
-    BackHandler { onBack() }
-    TeacherProfileHeroCard(
-      teacher = teacher,
-      isSelectedForWidget = uiState.selectedTeacherId == teacher.teacherId,
-      isAdmin = uiState.isAdmin,
-      strings = strings,
-      onBack = onBack,
-      onPinToWidgetAndReminder = { onSelectWidgetTeacher(teacher.teacherId) },
-      onEditTeacher = { onEditTeacher(teacher) },
-    )
-  }
+  var showEditLessonDialog by remember { mutableStateOf(false) }
+  var editingLessonDayIndex by remember { mutableIntStateOf(0) }
+  var editingLessonItem by remember { mutableStateOf<TeacherLessonItem?>(null) }
 
-  item(key = "teacher_bio_${teacher.teacherId}") {
-    TeacherBiographyCard(
-      teacher = teacher,
-      uiState = uiState,
-      strings = strings,
-    )
-  }
+  val displayFullName = TeacherProfileHelper.resolvedFullName(teacher)
+  val roomSubtitle =
+    teacher.defaultRoom?.takeIf { it.isNotBlank() }?.let { "${strings.roomLabel} $it" }
 
-  item(key = "teacher_contact_${teacher.teacherId}") {
-    TeacherContactCard(
-      teacher = teacher,
-      facts = uiState.schoolFacts,
-      uiState = uiState,
-      strings = strings,
-    )
-  }
+  FullScreenPageScaffold(
+    title = displayFullName,
+    subtitle = roomSubtitle,
+    backContentDescription = strings.backToTeachersBtn,
+    onBack = onBack,
+    screenTestTag = "teacher_profile_screen",
+    backButtonTestTag = "teacher_detail_back_btn",
+    actions = {
+      if (canEditTeacher) {
+        IconButton(
+          onClick = { onEditTeacherProfile(teacher) },
+          modifier =
+            Modifier.minimumInteractiveComponentSize().testTag("teacher_topbar_edit_btn"),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Edit,
+            contentDescription = strings.editAction,
+            tint = MaterialTheme.colorScheme.primary,
+          )
+        }
+      }
+    },
+  ) {
+    LazyColumn(
+      modifier = Modifier.fillMaxSize(),
+      contentPadding = PaddingValues(16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      item(key = "teacher_detail_header_${teacher.teacherId}") {
+        TeacherProfileHeroCard(
+          teacher = teacher,
+          uiState = uiState,
+          isSelectedForWidget = uiState.selectedTeacherId == teacher.teacherId,
+          canEditTeacher = canEditTeacher,
+          strings = strings,
+          onPinToWidgetAndReminder = { onSelectWidgetTeacher(teacher.teacherId) },
+          onEditTeacher = { onEditTeacherProfile(teacher) },
+        )
+      }
 
-  item(key = "teacher_schedule_header_${teacher.teacherId}") {
-    TeacherFullScheduleControls(
-      uiState = uiState,
-      strings = strings,
-      isFullWeekMode = isFullWeekMode,
-      onToggleScheduleMode = onToggleScheduleMode,
-    )
-  }
+      item(key = "teacher_bio_${teacher.teacherId}") {
+        TeacherBiographyCard(
+          teacher = teacher,
+          uiState = uiState,
+          strings = strings,
+        )
+      }
+
+      item(key = "teacher_contact_${teacher.teacherId}") {
+        TeacherContactCard(
+          teacher = teacher,
+          facts = uiState.schoolFacts,
+          uiState = uiState,
+          strings = strings,
+          canEditTeacher = canEditTeacher,
+          onEditTeacher = { onEditTeacherProfile(teacher) },
+        )
+      }
+
+      item(key = "teacher_schedule_header_${teacher.teacherId}") {
+        TeacherFullScheduleControls(
+          uiState = uiState,
+          strings = strings,
+          isFullWeekMode = isFullWeekMode,
+          onToggleScheduleMode = onToggleScheduleMode,
+        )
+      }
 
   if (isFullWeekMode) {
     if (uiState.liveBell.status == BellStatus.WEEKEND) {
@@ -184,7 +231,11 @@ fun LazyListScope.teacherDetailItems(
           isHighlighted = isTodayHighlight,
           isAdmin = uiState.isAdmin,
           strings = strings,
-          onAddLesson = { onOpenEditTeacherLesson(teacher.teacherId, dayIndex, null) },
+          onAddLesson = {
+            editingLessonDayIndex = dayIndex
+            editingLessonItem = null
+            showEditLessonDialog = true
+          },
         )
       }
 
@@ -209,7 +260,11 @@ fun LazyListScope.teacherDetailItems(
             lesson = lesson,
             isAdmin = uiState.isAdmin,
             strings = strings,
-            onEdit = { onOpenEditTeacherLesson(teacher.teacherId, dayIndex, lesson) },
+            onEdit = {
+              editingLessonDayIndex = dayIndex
+              editingLessonItem = lesson
+              showEditLessonDialog = true
+            },
             onDelete = { onDeleteTeacherLesson(teacher.teacherId, dayIndex, lesson.id) },
           )
         }
@@ -294,7 +349,11 @@ fun LazyListScope.teacherDetailItems(
     if (uiState.isAdmin && !isWeekendDay) {
       item(key = "admin_add_teacher_lesson_row") {
         FilledTonalButton(
-          onClick = { onOpenEditTeacherLesson(teacher.teacherId, safeWeekday, null) },
+          onClick = {
+            editingLessonDayIndex = safeWeekday
+            editingLessonItem = null
+            showEditLessonDialog = true
+          },
           modifier =
             Modifier.fillMaxWidth()
               .minimumInteractiveComponentSize()
@@ -382,11 +441,32 @@ fun LazyListScope.teacherDetailItems(
           lesson = lesson,
           isAdmin = uiState.isAdmin,
           strings = strings,
-          onEdit = { onOpenEditTeacherLesson(teacher.teacherId, safeWeekday, lesson) },
+          onEdit = {
+            editingLessonDayIndex = safeWeekday
+            editingLessonItem = lesson
+            showEditLessonDialog = true
+          },
           onDelete = { onDeleteTeacherLesson(teacher.teacherId, safeWeekday, lesson.id) },
         )
       }
     }
+  }
+    }
+  }
+
+  if (showEditLessonDialog && uiState.isAdmin) {
+    EditTeacherLessonDialog(
+      initial = editingLessonItem,
+      teacherDefaultRoom = teacher.defaultRoom,
+      firstShiftPeriods = uiState.firstShiftPeriods,
+      secondShiftPeriods = uiState.secondShiftPeriods,
+      strings = strings,
+      onDismiss = { showEditLessonDialog = false },
+      onSave = { savedLesson ->
+        onUpsertTeacherLesson(teacher.teacherId, editingLessonDayIndex, savedLesson)
+        showEditLessonDialog = false
+      },
+    )
   }
 }
 
@@ -394,15 +474,17 @@ fun LazyListScope.teacherDetailItems(
 @Composable
 private fun TeacherProfileHeroCard(
   teacher: TeacherSchedule,
+  uiState: MainUiState,
   isSelectedForWidget: Boolean,
-  isAdmin: Boolean,
+  canEditTeacher: Boolean,
   strings: AppStrings,
-  onBack: () -> Unit,
   onPinToWidgetAndReminder: () -> Unit,
   onEditTeacher: () -> Unit,
 ) {
   val spec = LocalResponsiveUiSpec.current
-  val initials = TeacherProfileHelper.initials(teacher.teacherName)
+  val displayFullName = TeacherProfileHelper.resolvedFullName(teacher)
+  val initials = TeacherProfileHelper.initials(displayFullName)
+  val experienceDisplay = TeacherProfileHelper.resolvedExperience(teacher, uiState.language)
   val subjects = teacher.taughtSubjects
 
   val heroBrush =
@@ -427,34 +509,56 @@ private fun TeacherProfileHeroCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        TextButton(
-          onClick = onBack,
-          modifier = Modifier.minimumInteractiveComponentSize().testTag("teacher_detail_back_btn"),
+        Surface(
+          color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+          shape = RoundedCornerShape(50),
         ) {
-          Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backToTeachersBtn)
-          Spacer(modifier = Modifier.width(6.dp))
           Text(
-            text = strings.backToTeachersBtn,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            text = "#${teacher.teacherId}",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
           )
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
-            shape = RoundedCornerShape(50),
-          ) {
-            Text(
-              text = "#${teacher.teacherId}",
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          if (!teacher.linkedUserId.isNullOrBlank()) {
+            Surface(
+              color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+              shape = RoundedCornerShape(50),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.VerifiedUser,
+                  contentDescription = strings.iinMergedBadge,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(14.dp),
+                )
+                Text(
+                  text = strings.iinMergedBadge,
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.primary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
           }
-          if (isAdmin) {
-            IconButton(onClick = onEditTeacher, modifier = Modifier.minimumInteractiveComponentSize()) {
+          if (canEditTeacher) {
+            IconButton(
+              onClick = onEditTeacher,
+              modifier =
+                Modifier.minimumInteractiveComponentSize().testTag("teacher_hero_edit_btn"),
+            ) {
               Icon(Icons.Filled.Edit, contentDescription = strings.editAction)
             }
           }
@@ -482,16 +586,29 @@ private fun TeacherProfileHeroCard(
 
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(
-            text = teacher.teacherName,
+            text = displayFullName,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onPrimaryContainer,
           )
+          if (displayFullName != teacher.teacherName) {
+            Text(
+              text = teacher.teacherName,
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+            )
+          }
 
           FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
+            if (!experienceDisplay.isNullOrBlank()) {
+              TeacherBadgeChip(
+                icon = Icons.Filled.WorkHistory,
+                text = experienceDisplay,
+              )
+            }
             if (!teacher.defaultRoom.isNullOrBlank()) {
               TeacherBadgeChip(
                 icon = Icons.Filled.MeetingRoom,
@@ -678,16 +795,29 @@ private fun TeacherContactCard(
   facts: SchoolFacts,
   uiState: MainUiState,
   strings: AppStrings,
+  canEditTeacher: Boolean,
+  onEditTeacher: () -> Unit,
 ) {
   val context = LocalContext.current
   val spec = LocalResponsiveUiSpec.current
 
+  val fullNameDisplay = TeacherProfileHelper.resolvedFullName(teacher)
+  val experienceDisplay =
+    TeacherProfileHelper.resolvedExperience(teacher, uiState.language)
+      ?: strings.profileNotSpecified
   val phoneDisplay = TeacherProfileHelper.resolvedPhone(teacher, facts)
   val phoneDial = TeacherProfileHelper.resolvedPhoneDial(teacher, facts)
   val emailAddress = TeacherProfileHelper.resolvedEmail(teacher, facts)
   val phoneSubtitle =
     if (TeacherProfileHelper.hasDirectPhone(teacher)) strings.teacherDirectPhoneNote
     else strings.teacherReceptionPhoneNote
+  val rawIin = TeacherProfileHelper.normalizeIin(teacher.iin.orEmpty())
+  val iinDisplay =
+    when {
+      rawIin.length != 12 -> strings.profileNotSpecified
+      canEditTeacher -> rawIin
+      else -> TeacherProfileHelper.maskIin(rawIin)
+    }
   val officeText =
     listOfNotNull(
       teacher.defaultRoom?.takeIf { it.isNotBlank() }?.let { "${strings.roomLabel} $it" },
@@ -724,6 +854,22 @@ private fun TeacherContactCard(
       }
 
       TeacherContactRow(
+        icon = Icons.Filled.Person,
+        label = strings.teacherFullNameLabel,
+        value = fullNameDisplay,
+        onClick = {},
+      )
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+      TeacherContactRow(
+        icon = Icons.Filled.WorkHistory,
+        label = strings.teacherExperienceLabel,
+        value = experienceDisplay,
+        onClick = {},
+      )
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+      TeacherContactRow(
         icon = Icons.Filled.Call,
         label = phoneSubtitle,
         value = phoneDisplay,
@@ -739,10 +885,18 @@ private fun TeacherContactCard(
           IntentHelpers.sendEmail(
             context = context,
             email = emailAddress,
-            subject = "${facts.shortName.get(uiState.language)} — ${teacher.teacherName}",
+            subject = "${facts.shortName.get(uiState.language)} — $fullNameDisplay",
             errorMsg = strings.noAppError,
           )
         },
+      )
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+      TeacherContactRow(
+        icon = Icons.Filled.Fingerprint,
+        label = strings.teacherIinLabel,
+        value = iinDisplay,
+        onClick = {},
       )
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
@@ -752,6 +906,33 @@ private fun TeacherContactCard(
         value = officeText,
         onClick = { IntentHelpers.openGeoMap(context, facts.geoUri, strings.noAppError) },
       )
+
+      if (!teacher.linkedUserId.isNullOrBlank()) {
+        Surface(
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+          shape = RoundedCornerShape(8.dp),
+          modifier = Modifier.fillMaxWidth().testTag("teacher_iin_merged_badge"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.VerifiedUser,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(
+              text = strings.iinMergedBadge,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+          }
+        }
+      }
 
       Row(
         modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
@@ -777,7 +958,7 @@ private fun TeacherContactCard(
             IntentHelpers.sendEmail(
               context = context,
               email = emailAddress,
-              subject = "${facts.shortName.get(uiState.language)} — ${teacher.teacherName}",
+              subject = "${facts.shortName.get(uiState.language)} — $fullNameDisplay",
               errorMsg = strings.noAppError,
             )
           },
@@ -790,6 +971,24 @@ private fun TeacherContactCard(
           Spacer(modifier = Modifier.width(6.dp))
           Text(
             text = strings.emailAction,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+
+      if (canEditTeacher) {
+        FilledTonalButton(
+          onClick = onEditTeacher,
+          modifier =
+            Modifier.fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .testTag("teacher_edit_profile_btn"),
+        ) {
+          Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = strings.fillOrEditTeacherProfileBtn,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )

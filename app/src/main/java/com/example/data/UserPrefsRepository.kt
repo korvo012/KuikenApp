@@ -53,6 +53,9 @@ data class LocalRegistrationRecord(
   val gender: String = "",
   val schoolClass: String = "",
   val teachingSubject: String = "",
+  val iin: String = "",
+  val experienceYears: String = "",
+  val linkedTeacherId: Int? = null,
 )
 
 class UserPrefsRepository(private val context: Context) {
@@ -118,8 +121,55 @@ class UserPrefsRepository(private val context: Context) {
         }
         acc.login.equals(clean, ignoreCase = true) ||
           (acc.email.isNotBlank() && acc.email.equals(clean, ignoreCase = true)) ||
-          (normPhone.length >= 7 && normalizePhone(acc.phone) == normPhone)
+          (normPhone.length >= 7 && normalizePhone(acc.phone) == normPhone) ||
+          (clean.filter { it.isDigit() }.length == 12 &&
+            TeacherProfileHelper.normalizeIin(acc.iin) == clean.filter { it.isDigit() })
       }
+    }
+
+    /**
+     * Pure merge function when two accounts share the same valid 12-digit IIN (ЖСН).
+     * Combines non-blank contact/profile fields while preserving the primary account userId.
+     */
+    fun mergeTwoLocalRecordsByIin(
+      existing: LocalRegistrationRecord,
+      incoming: LocalRegistrationRecord,
+    ): LocalRegistrationRecord {
+      val cleanIin =
+        TeacherProfileHelper.normalizeIin(incoming.iin)
+          .takeIf { it.length == 12 }
+          ?: TeacherProfileHelper.normalizeIin(existing.iin)
+      val mergedSubject =
+        incoming.teachingSubject.trim().ifBlank { existing.teachingSubject.trim() }
+      val mergedRole =
+        when {
+          incoming.roleLabel.contains("Мұғалім", ignoreCase = true) ||
+            incoming.roleLabel.contains("Учител", ignoreCase = true) -> incoming.roleLabel.trim()
+          existing.roleLabel.isNotBlank() -> existing.roleLabel.trim()
+          else -> incoming.roleLabel.trim()
+        }
+      return existing.copy(
+        fullName = incoming.fullName.trim().ifBlank { existing.fullName },
+        phone = incoming.phone.trim().ifBlank { existing.phone },
+        login = existing.login.ifBlank { incoming.login },
+        passwordHash = existing.passwordHash.ifBlank { incoming.passwordHash },
+        email = incoming.email.trim().ifBlank { existing.email },
+        roleLabel = mergedRole,
+        areaName = incoming.areaName.trim().ifBlank { existing.areaName },
+        latitude = if (incoming.latitude != 0.0) incoming.latitude else existing.latitude,
+        longitude = if (incoming.longitude != 0.0) incoming.longitude else existing.longitude,
+        isLoggedIn = true,
+        updatedAtMillis = maxOf(existing.updatedAtMillis, incoming.updatedAtMillis),
+        passwordUpdatedAtMillis =
+          maxOf(existing.passwordUpdatedAtMillis, incoming.passwordUpdatedAtMillis),
+        birthDate = incoming.birthDate.trim().ifBlank { existing.birthDate },
+        gender = incoming.gender.trim().ifBlank { existing.gender },
+        schoolClass = incoming.schoolClass.trim().ifBlank { existing.schoolClass },
+        teachingSubject = mergedSubject,
+        iin = cleanIin,
+        experienceYears = incoming.experienceYears.trim().ifBlank { existing.experienceYears },
+        linkedTeacherId = incoming.linkedTeacherId ?: existing.linkedTeacherId,
+      )
     }
 
     fun serializeTestHistory(list: List<TestAttemptRecord>): String =
@@ -137,6 +187,8 @@ class UserPrefsRepository(private val context: Context) {
                 put("totalQuestions", r.totalQuestions)
                 put("answeredCount", r.answeredCount)
                 put("correctCount", r.correctCount)
+                put("earnedScore", r.earnedScore)
+                put("maxScore", r.maxScore)
                 put("durationSeconds", r.durationSeconds)
                 put("submittedAtMillis", r.submittedAtMillis)
                 put(
@@ -151,6 +203,10 @@ class UserPrefsRepository(private val context: Context) {
                           put("selectedOptionText", w.selectedOptionText)
                           put("correctOptionIndex", w.correctOptionIndex)
                           put("correctOptionText", w.correctOptionText)
+                          put("selectedSummaryText", w.selectedSummaryText)
+                          put("correctSummaryText", w.correctSummaryText)
+                          put("earnedPoints", w.earnedPoints)
+                          put("maxPoints", w.maxPoints)
                         }
                       )
                     }
@@ -183,6 +239,10 @@ class UserPrefsRepository(private val context: Context) {
                         selectedOptionText = wo.optString("selectedOptionText", ""),
                         correctOptionIndex = wo.optInt("correctOptionIndex", 0),
                         correctOptionText = wo.optString("correctOptionText", ""),
+                        selectedSummaryText = wo.optString("selectedSummaryText", ""),
+                        correctSummaryText = wo.optString("correctSummaryText", ""),
+                        earnedPoints = wo.optInt("earnedPoints", 0),
+                        maxPoints = wo.optInt("maxPoints", 1),
                       )
                     )
                   }
@@ -190,6 +250,8 @@ class UserPrefsRepository(private val context: Context) {
               } else {
                 emptyList()
               }
+            val totalQs = o.optInt("totalQuestions", 0)
+            val correctCnt = o.optInt("correctCount", 0)
             add(
               TestAttemptRecord(
                 id = o.getString("id"),
@@ -198,12 +260,14 @@ class UserPrefsRepository(private val context: Context) {
                 sectionTitleKk = o.optString("sectionTitleKk", ""),
                 sectionTitleRu = o.optString("sectionTitleRu", ""),
                 variantNumber = o.optInt("variantNumber", 1),
-                totalQuestions = o.optInt("totalQuestions", 0),
+                totalQuestions = totalQs,
                 answeredCount = o.optInt("answeredCount", 0),
-                correctCount = o.optInt("correctCount", 0),
+                correctCount = correctCnt,
                 wrongQuestions = wrongList,
                 durationSeconds = o.optInt("durationSeconds", 0),
                 submittedAtMillis = o.optLong("submittedAtMillis", 0L),
+                earnedScore = o.optInt("earnedScore", correctCnt),
+                maxScore = o.optInt("maxScore", totalQs),
               )
             )
           }
@@ -403,38 +467,64 @@ class UserPrefsRepository(private val context: Context) {
     gender: String = "",
     schoolClass: String = "",
     teachingSubject: String = "",
+    iin: String = "",
+    experienceYears: String = "",
+    linkedTeacherId: Int? = null,
+    onMergedNotice: ((Boolean) -> Unit)? = null,
   ): Result<LocalRegistrationRecord> {
     val cleanLogin = login.trim()
     val cleanEmail = email.trim()
     val normPhone = normalizePhone(phone)
+    val cleanIin = TeacherProfileHelper.normalizeIin(iin)
     if (cleanLogin.equals(ADMIN_LOGIN, ignoreCase = true)) {
       return Result.failure(IllegalArgumentException("RESERVED_ADMIN_LOGIN"))
     }
     val existingList = allLocalAccountsFlow.first().toMutableList()
-    if (existingList.any { it.login.equals(cleanLogin, ignoreCase = true) }) {
+    val iinMatchIdx =
+      if (cleanIin.length == 12) {
+        existingList.indexOfFirst { TeacherProfileHelper.normalizeIin(it.iin) == cleanIin }
+      } else {
+        -1
+      }
+    val matchedExisting = if (iinMatchIdx >= 0) existingList[iinMatchIdx] else null
+
+    // Only reject duplicate login/phone/email if owned by a DIFFERENT account (not the JSN-matched account)
+    if (
+      existingList.any {
+        it.userId != matchedExisting?.userId && it.login.equals(cleanLogin, ignoreCase = true)
+      }
+    ) {
       return Result.failure(IllegalStateException("DUPLICATE_LOGIN"))
     }
-    if (normPhone.length >= 7 && existingList.any { normalizePhone(it.phone) == normPhone }) {
+    if (
+      normPhone.length >= 7 &&
+        existingList.any {
+          it.userId != matchedExisting?.userId && normalizePhone(it.phone) == normPhone
+        }
+    ) {
       return Result.failure(IllegalStateException("DUPLICATE_PHONE"))
     }
     if (
       cleanEmail.isNotBlank() &&
         (cleanEmail.equals(KuikenGeoDefaults.ADMIN_EMAIL, ignoreCase = true) ||
           cleanEmail.equals("kuiken2010@mail.ru", ignoreCase = true) ||
-          existingList.any { it.email.trim().equals(cleanEmail, ignoreCase = true) })
+          existingList.any {
+            it.userId != matchedExisting?.userId && it.email.trim().equals(cleanEmail, ignoreCase = true)
+          })
     ) {
       return Result.failure(IllegalStateException("DUPLICATE_EMAIL"))
     }
-    val targetId = "local_${cleanLogin.lowercase()}"
-    val passHash = hashPassword(cleanLogin, rawPassword.trim())
+
     val now = System.currentTimeMillis()
-    val record =
+    val incomingRecord =
       LocalRegistrationRecord(
-        userId = targetId,
+        userId = matchedExisting?.userId ?: "local_${cleanLogin.lowercase()}",
         fullName = fullName.trim(),
         phone = phone.trim(),
         login = cleanLogin,
-        passwordHash = passHash,
+        passwordHash =
+          if (rawPassword.isNotBlank()) hashPassword(cleanLogin, rawPassword.trim())
+          else matchedExisting?.passwordHash.orEmpty(),
         email = cleanEmail,
         roleLabel = roleLabel.trim(),
         areaName = areaName.trim(),
@@ -442,23 +532,144 @@ class UserPrefsRepository(private val context: Context) {
         longitude = longitude,
         isLoggedIn = true,
         isAdmin = false,
-        createdAtMillis = now,
+        createdAtMillis = matchedExisting?.createdAtMillis ?: now,
         updatedAtMillis = now,
-        passwordUpdatedAtMillis = 0L,
+        passwordUpdatedAtMillis =
+          if (rawPassword.isNotBlank() && matchedExisting != null) now
+          else matchedExisting?.passwordUpdatedAtMillis ?: 0L,
         birthDate = birthDate.trim(),
         gender = gender.trim(),
         schoolClass = schoolClass.trim(),
         teachingSubject = teachingSubject.trim(),
+        iin = cleanIin,
+        experienceYears = experienceYears.trim(),
+        linkedTeacherId = linkedTeacherId,
       )
-    existingList.add(record)
+
+    val finalRecord: LocalRegistrationRecord
+    val didMerge: Boolean
+    if (matchedExisting != null) {
+      val mergedBase = mergeTwoLocalRecordsByIin(matchedExisting, incomingRecord)
+      // Update passwordHash & login if user entered a new login/password during merge
+      finalRecord =
+        if (rawPassword.isNotBlank()) {
+          mergedBase.copy(
+            login = cleanLogin,
+            passwordHash = hashPassword(cleanLogin, rawPassword.trim()),
+            passwordUpdatedAtMillis = now,
+          )
+        } else {
+          mergedBase
+        }
+      existingList[iinMatchIdx] = finalRecord
+      didMerge = true
+    } else {
+      finalRecord = incomingRecord
+      existingList.add(finalRecord)
+      didMerge = false
+    }
 
     context.dataStore.edit { prefs ->
       prefs[Keys.NON_ADMIN_PURGE_V1] = true
       prefs[Keys.LOCAL_ACCOUNTS] = serializeAccounts(existingList)
-      prefs[Keys.LOCAL_REG] = serializeRecord(record)
-      prefs[Keys.ACTIVE_LOCAL_UID] = record.userId
+      prefs[Keys.LOCAL_REG] = serializeRecord(finalRecord)
+      prefs[Keys.ACTIVE_LOCAL_UID] = finalRecord.userId
     }
-    return Result.success(record)
+    onMergedNotice?.invoke(didMerge)
+    return Result.success(finalRecord)
+  }
+
+  /**
+   * Merges any duplicate local accounts sharing the same valid 12-digit IIN, re-attributing test history,
+   * and binds linkedTeacherId onto matching local account(s).
+   */
+  suspend fun linkAndMergeAccountsByIin(
+    iin: String,
+    teacherId: Int,
+    teacherFullName: String? = null,
+    teacherPhone: String? = null,
+    teacherEmail: String? = null,
+    teacherExperience: String? = null,
+  ): Boolean {
+    val cleanIin = TeacherProfileHelper.normalizeIin(iin)
+    if (cleanIin.length != 12) return false
+    var mergedHappened = false
+    context.dataStore.edit { prefs ->
+      val all = readAllAccountsFromPrefs(prefs).toMutableList()
+      val matching =
+        all.filter {
+          TeacherProfileHelper.normalizeIin(it.iin) == cleanIin || it.linkedTeacherId == teacherId
+        }
+      if (matching.isEmpty()) return@edit
+
+      val primary =
+        matching.firstOrNull { it.userId == prefs[Keys.ACTIVE_LOCAL_UID] } ?: matching.first()
+      var unified = primary
+      matching.forEach { other ->
+        if (other.userId != primary.userId) {
+          unified = mergeTwoLocalRecordsByIin(unified, other)
+          mergedHappened = true
+        }
+      }
+      unified =
+        unified.copy(
+          fullName = teacherFullName?.takeIf { it.isNotBlank() } ?: unified.fullName,
+          phone = teacherPhone?.takeIf { it.isNotBlank() } ?: unified.phone,
+          email = teacherEmail?.takeIf { it.isNotBlank() } ?: unified.email,
+          experienceYears = teacherExperience?.takeIf { it.isNotBlank() } ?: unified.experienceYears,
+          iin = cleanIin,
+          linkedTeacherId = teacherId,
+          updatedAtMillis = System.currentTimeMillis(),
+        )
+
+      val removedIds = matching.map { it.userId }.filter { it != unified.userId }.toSet()
+      val remaining = all.filterNot { it.userId in removedIds }.map {
+        if (it.userId == unified.userId) unified else it
+      }
+
+      if (removedIds.isNotEmpty()) {
+        val currentHistory = parseTestHistory(prefs[Keys.TEST_HISTORY_JSON])
+        val migratedHistory =
+          currentHistory.map { rec ->
+            if (rec.userId in removedIds) rec.copy(userId = unified.userId) else rec
+          }
+        prefs[Keys.TEST_HISTORY_JSON] = serializeTestHistory(migratedHistory)
+      }
+
+      prefs[Keys.LOCAL_ACCOUNTS] = serializeAccounts(remaining)
+      val activeUid = prefs[Keys.ACTIVE_LOCAL_UID]
+      if (activeUid == unified.userId || (activeUid != null && activeUid in removedIds)) {
+        prefs[Keys.ACTIVE_LOCAL_UID] = unified.userId
+        prefs[Keys.LOCAL_REG] = serializeRecord(unified.copy(isLoggedIn = true))
+      }
+    }
+    return mergedHappened
+  }
+
+  suspend fun updateLocalAccountTeacherFields(
+    userId: String,
+    iin: String,
+    experienceYears: String,
+    linkedTeacherId: Int?,
+  ) {
+    context.dataStore.edit { prefs ->
+      val all = readAllAccountsFromPrefs(prefs).toMutableList()
+      val idx = all.indexOfFirst { it.userId == userId }
+      if (idx < 0) return@edit
+      val cur = all[idx]
+      val updated =
+        cur.copy(
+          iin = TeacherProfileHelper.normalizeIin(iin).ifBlank { cur.iin },
+          experienceYears = experienceYears.trim().ifBlank { cur.experienceYears },
+          linkedTeacherId = linkedTeacherId ?: cur.linkedTeacherId,
+          updatedAtMillis = System.currentTimeMillis(),
+        )
+      all[idx] = updated
+      prefs[Keys.LOCAL_ACCOUNTS] = serializeAccounts(all)
+      if (prefs[Keys.ACTIVE_LOCAL_UID] == userId) {
+        prefs[Keys.LOCAL_REG] = serializeRecord(updated.copy(isLoggedIn = true))
+      }
+    }
   }
 
   suspend fun purgeNonAdminAccountsOnUpgradeIfNeeded() {
@@ -723,6 +934,9 @@ class UserPrefsRepository(private val context: Context) {
         put("gender", record.gender)
         put("schoolClass", record.schoolClass)
         put("teachingSubject", record.teachingSubject)
+        put("iin", record.iin)
+        put("experienceYears", record.experienceYears)
+        if (record.linkedTeacherId != null) put("linkedTeacherId", record.linkedTeacherId)
       }
       .toString()
 
@@ -749,6 +963,9 @@ class UserPrefsRepository(private val context: Context) {
         gender = json.optString("gender", ""),
         schoolClass = json.optString("schoolClass", ""),
         teachingSubject = json.optString("teachingSubject", ""),
+        iin = json.optString("iin", ""),
+        experienceYears = json.optString("experienceYears", ""),
+        linkedTeacherId = if (json.has("linkedTeacherId")) json.optInt("linkedTeacherId").takeIf { it > 0 } else null,
       )
     } catch (_: Exception) {
       null
@@ -874,6 +1091,10 @@ class UserPrefsRepository(private val context: Context) {
               put("phone", t.phone ?: "")
               put("email", t.email ?: "")
               put("biography", t.biography ?: "")
+              put("fullName", t.fullName ?: "")
+              put("experienceYears", t.experienceYears ?: "")
+              put("iin", t.iin ?: "")
+              if (t.linkedUserId != null) put("linkedUserId", t.linkedUserId)
               put(
                 "days",
                 JSONArray().apply {
@@ -946,6 +1167,10 @@ class UserPrefsRepository(private val context: Context) {
               phone = o.optString("phone", "").takeIf { it.isNotBlank() },
               email = o.optString("email", "").takeIf { it.isNotBlank() },
               biography = o.optString("biography", "").takeIf { it.isNotBlank() },
+              fullName = o.optString("fullName", "").takeIf { it.isNotBlank() },
+              experienceYears = o.optString("experienceYears", "").takeIf { it.isNotBlank() },
+              iin = o.optString("iin", "").takeIf { it.isNotBlank() },
+              linkedUserId = o.optString("linkedUserId", "").takeIf { it.isNotBlank() },
             )
           )
         }

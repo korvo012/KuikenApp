@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -10,12 +9,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -25,16 +24,13 @@ import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,11 +50,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.data.ClubsDataRepository
 import com.example.model.AppLanguage
 import com.example.model.ClubsModuleType
+import com.example.model.OlympiadPdfResource
 import com.example.model.PisaOjsbTask
 import com.example.model.TestAttemptRecord
 import com.example.ui.AppStrings
@@ -220,20 +215,20 @@ internal fun ClubsFourModulesGrid(
 }
 
 @Composable
-internal fun ClubsModuleDialog(
+fun ClubsModuleScreen(
   moduleType: ClubsModuleType,
   language: AppLanguage,
   strings: AppStrings,
   isRegistered: Boolean = true,
   activeUserId: String = "",
   testHistory: List<TestAttemptRecord> = emptyList(),
+  pdfCacheRefreshNonce: Int = 0,
   onSaveTestAttempt: (TestAttemptRecord) -> Unit = {},
   onClearTestHistory: (String) -> Unit = {},
+  onOpenPdfResource: (OlympiadPdfResource) -> Unit = {},
   onRequireRegistration: () -> Unit = {},
   onDismiss: () -> Unit,
 ) {
-  BackHandler(onBack = onDismiss)
-
   val headerTitle =
     when (moduleType) {
       ClubsModuleType.ENT_TESTS -> strings.clubsEntTestsTitle
@@ -249,107 +244,64 @@ internal fun ClubsModuleDialog(
       ClubsModuleType.OJSB_PISA -> strings.clubsOjsbPisaSubtitle
     }
 
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
+  FullScreenPageScaffold(
+    title = headerTitle,
+    subtitle = headerSubtitle,
+    backContentDescription = strings.closePostBtn,
+    onBack = onDismiss,
+    screenTestTag = "clubs_module_dialog_${moduleType.name.lowercase()}",
+    backButtonTestTag = "clubs_module_close_btn",
   ) {
-    Surface(
-      shape = MaterialTheme.shapes.extraLarge,
-      color = MaterialTheme.colorScheme.surface,
-      tonalElevation = 4.dp,
-      modifier =
-        Modifier.fillMaxWidth()
-          .padding(horizontal = 14.dp, vertical = 20.dp)
-          .widthIn(max = 720.dp)
-          .testTag("clubs_module_dialog_${moduleType.name.lowercase()}"),
-    ) {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = headerTitle,
-              style = MaterialTheme.typography.titleLarge,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-              text = headerSubtitle,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 2,
-              overflow = TextOverflow.Ellipsis,
+    Box(modifier = Modifier.fillMaxSize()) {
+      when (moduleType) {
+        ClubsModuleType.ENT_TESTS ->
+          if (!isRegistered) {
+            Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+              RegistrationRequiredLockBanner(
+                strings = strings,
+                onGoToAuth = {
+                  onDismiss()
+                  onRequireRegistration()
+                },
+              )
+            }
+          } else {
+            EntPrepSectionsContent(
+              language = language,
+              strings = strings,
+              isRegistered = isRegistered,
+              activeUserId = activeUserId,
+              testHistory = testHistory,
+              onSaveTestAttempt = onSaveTestAttempt,
+              onClearTestHistory = onClearTestHistory,
+              onRequireRegistration = onRequireRegistration,
             )
           }
-          IconButton(
-            onClick = onDismiss,
-            modifier =
-              Modifier.minimumInteractiveComponentSize().testTag("clubs_module_close_btn"),
-          ) {
-            Icon(
-              imageVector = Icons.Filled.Close,
-              contentDescription = strings.closePostBtn,
+        ClubsModuleType.OLYMPIAD ->
+          if (!isRegistered) {
+            Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+              RegistrationRequiredLockBanner(
+                strings = strings,
+                onGoToAuth = {
+                  onDismiss()
+                  onRequireRegistration()
+                },
+              )
+            }
+          } else {
+            OlympiadPdfBooksContent(
+              language = language,
+              strings = strings,
+              isRegistered = isRegistered,
+              pdfCacheRefreshNonce = pdfCacheRefreshNonce,
+              onOpenPdfResource = onOpenPdfResource,
+              onRequireRegistration = onRequireRegistration,
             )
           }
-        }
-
-        HorizontalDivider()
-
-        Box(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
-          when (moduleType) {
-            ClubsModuleType.ENT_TESTS ->
-              if (!isRegistered) {
-                Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                  RegistrationRequiredLockBanner(
-                    strings = strings,
-                    onGoToAuth = {
-                      onDismiss()
-                      onRequireRegistration()
-                    },
-                  )
-                }
-              } else {
-                EntPrepSectionsContent(
-                  language = language,
-                  strings = strings,
-                  isRegistered = isRegistered,
-                  activeUserId = activeUserId,
-                  testHistory = testHistory,
-                  onSaveTestAttempt = onSaveTestAttempt,
-                  onClearTestHistory = onClearTestHistory,
-                  onRequireRegistration = onRequireRegistration,
-                )
-              }
-            ClubsModuleType.OLYMPIAD ->
-              if (!isRegistered) {
-                Box(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                  RegistrationRequiredLockBanner(
-                    strings = strings,
-                    onGoToAuth = {
-                      onDismiss()
-                      onRequireRegistration()
-                    },
-                  )
-                }
-              } else {
-                OlympiadPdfBooksContent(
-                  language = language,
-                  strings = strings,
-                  isRegistered = isRegistered,
-                  onRequireRegistration = onRequireRegistration,
-                )
-              }
-            ClubsModuleType.CLUBS_SCHEDULE ->
-              ClubsScheduleContent(language = language, strings = strings)
-            ClubsModuleType.OJSB_PISA ->
-              OjsbPisaPrepContent(language = language, strings = strings)
-          }
-        }
+        ClubsModuleType.CLUBS_SCHEDULE ->
+          ClubsScheduleContent(language = language, strings = strings)
+        ClubsModuleType.OJSB_PISA ->
+          OjsbPisaPrepContent(language = language, strings = strings)
       }
     }
   }

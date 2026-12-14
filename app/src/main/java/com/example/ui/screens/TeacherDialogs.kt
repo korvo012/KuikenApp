@@ -5,9 +5,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,15 +20,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.MeetingRoom
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.WorkHistory
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.TeacherProfileHelper
 import com.example.model.BellPeriod
 import com.example.model.ClassLessonItem
 import com.example.model.LessonTeacherSlot
@@ -52,10 +69,10 @@ import com.example.model.TeacherSchedule
 import com.example.ui.AppStrings
 
 @Composable
-fun EditTeacherDialog(
+fun EditTeacherProfileScreen(
   initial: TeacherSchedule?,
   strings: AppStrings,
-  onDismiss: () -> Unit,
+  onBack: () -> Unit,
   onSave:
     (
       name: String,
@@ -64,104 +81,223 @@ fun EditTeacherDialog(
       phone: String?,
       email: String?,
       biography: String?,
+      fullName: String?,
+      experienceYears: String?,
+      iin: String?,
     ) -> Unit,
 ) {
+  var fullName by remember(initial) {
+    mutableStateOf(
+      initial?.fullName?.takeIf { it.isNotBlank() } ?: initial?.teacherName.orEmpty()
+    )
+  }
   var name by remember(initial) { mutableStateOf(initial?.teacherName.orEmpty()) }
+  var experienceYears by remember(initial) { mutableStateOf(initial?.experienceYears.orEmpty()) }
+  var phone by remember(initial) {
+    mutableStateOf(initial?.phone?.takeIf { it.isNotBlank() } ?: "+7")
+  }
+  var email by remember(initial) { mutableStateOf(initial?.email.orEmpty()) }
+  var iin by remember(initial) {
+    mutableStateOf(TeacherProfileHelper.normalizeIin(initial?.iin.orEmpty()))
+  }
   var room by remember(initial) { mutableStateOf(initial?.defaultRoom.orEmpty()) }
   var homeroom by remember(initial) { mutableStateOf(initial?.homeroomClass.orEmpty()) }
-  var phone by remember(initial) { mutableStateOf(initial?.phone.orEmpty()) }
-  var email by remember(initial) { mutableStateOf(initial?.email.orEmpty()) }
   var biography by remember(initial) { mutableStateOf(initial?.biography.orEmpty()) }
-  var hasError by remember { mutableStateOf(false) }
+  var fullNameError by remember { mutableStateOf(false) }
+  var iinError by remember { mutableStateOf(false) }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text(text = strings.adminEditTeacherTitle) },
-    text = {
-      Column(
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+  FullScreenPageScaffold(
+    title = strings.adminEditTeacherTitle,
+    subtitle = initial?.let { TeacherProfileHelper.resolvedFullName(it) },
+    backContentDescription = strings.cancelAction,
+    onBack = onBack,
+    screenTestTag = "edit_teacher_profile_screen",
+    backButtonTestTag = "edit_teacher_back_btn",
+  ) {
+    Column(
+      modifier =
+        Modifier.fillMaxSize()
+          .verticalScroll(rememberScrollState())
+          .imePadding()
+          .padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors =
+          CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+          ),
       ) {
-        OutlinedTextField(
-          value = name,
-          onValueChange = {
-            name = it
-            hasError = false
-          },
-          label = { Text(strings.adminTeacherNameLabel) },
-          isError = hasError,
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth().testTag("dialog_teacher_name"),
-        )
-        OutlinedTextField(
-          value = room,
-          onValueChange = { room = it },
-          label = { Text(strings.adminTeacherRoomLabel) },
-          placeholder = { Text("№34") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth().testTag("dialog_teacher_room"),
-        )
-        OutlinedTextField(
-          value = homeroom,
-          onValueChange = { homeroom = it },
-          label = { Text(strings.adminHomeroomClassLabel) },
-          placeholder = { Text("8 «Б»") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth().testTag("dialog_teacher_homeroom"),
-        )
-        OutlinedTextField(
-          value = phone,
-          onValueChange = { phone = it },
-          label = { Text(strings.adminTeacherPhoneLabel) },
-          placeholder = { Text("+7 (729) 325-07-34") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth().testTag("dialog_teacher_phone"),
-        )
-        OutlinedTextField(
-          value = email,
-          onValueChange = { email = it },
-          label = { Text(strings.adminTeacherEmailLabel) },
-          placeholder = { Text("kuiken2010@mail.ru") },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth().testTag("dialog_teacher_email"),
-        )
-        OutlinedTextField(
-          value = biography,
-          onValueChange = { biography = it },
-          label = { Text(strings.adminTeacherBioLabel) },
-          minLines = 2,
-          maxLines = 4,
-          modifier = Modifier.fillMaxWidth().testTag("dialog_teacher_bio"),
-        )
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          OutlinedTextField(
+            value = fullName,
+            onValueChange = {
+              fullName = it
+              fullNameError = false
+            },
+            label = { Text(strings.teacherFullNameLabel) },
+            leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+            isError = fullNameError,
+            supportingText =
+              if (fullNameError) {
+                { Text(strings.regNameError) }
+              } else {
+                null
+              },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("dialog_teacher_full_name"),
+          )
+
+          OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text(strings.adminTeacherNameLabel) },
+            leadingIcon = { Icon(Icons.Filled.Badge, contentDescription = null) },
+            placeholder = { Text(fullName.trim()) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("dialog_teacher_name"),
+          )
+
+          OutlinedTextField(
+            value = experienceYears,
+            onValueChange = { experienceYears = it },
+            label = { Text(strings.teacherExperienceLabel) },
+            placeholder = { Text(strings.teacherExperiencePlaceholder) },
+            leadingIcon = { Icon(Icons.Filled.WorkHistory, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("dialog_teacher_experience"),
+          )
+
+          OutlinedTextField(
+            value = email,
+            onValueChange = { email = it },
+            label = { Text(strings.emailInputLabel) },
+            placeholder = { Text("kuiken2010@mail.ru") },
+            leadingIcon = { Icon(Icons.Filled.Email, contentDescription = null) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("dialog_teacher_email"),
+          )
+
+          OutlinedTextField(
+            value = phone,
+            onValueChange = { next ->
+              val digits = next.filter { it.isDigit() }
+              phone =
+                if (next.startsWith("+")) next
+                else if (digits.startsWith("7")) "+$digits"
+                else if (digits.isNotEmpty()) "+7$digits"
+                else "+7"
+            },
+            label = { Text(strings.phoneLabel) },
+            placeholder = { Text("+7 (729) 325-07-34") },
+            leadingIcon = { Icon(Icons.Filled.Phone, contentDescription = null) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("dialog_teacher_phone"),
+          )
+
+          OutlinedTextField(
+            value = iin,
+            onValueChange = { raw ->
+              iin = TeacherProfileHelper.normalizeIin(raw)
+              iinError = false
+            },
+            label = { Text(strings.iinLabel) },
+            leadingIcon = { Icon(Icons.Filled.Fingerprint, contentDescription = null) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            isError = iinError,
+            supportingText =
+              if (iinError) {
+                { Text(strings.regIinError) }
+              } else {
+                { Text("${iin.length} / 12") }
+              },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("dialog_teacher_iin"),
+          )
+
+          OutlinedTextField(
+            value = room,
+            onValueChange = { room = it },
+            label = { Text(strings.adminTeacherRoomLabel) },
+            placeholder = { Text("№34") },
+            leadingIcon = { Icon(Icons.Filled.MeetingRoom, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("dialog_teacher_room"),
+          )
+
+          OutlinedTextField(
+            value = homeroom,
+            onValueChange = { homeroom = it },
+            label = { Text(strings.adminHomeroomClassLabel) },
+            placeholder = { Text("8 «Б»") },
+            leadingIcon = { Icon(Icons.Filled.School, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("dialog_teacher_homeroom"),
+          )
+
+          OutlinedTextField(
+            value = biography,
+            onValueChange = { biography = it },
+            label = { Text(strings.adminTeacherBioLabel) },
+            minLines = 3,
+            maxLines = 5,
+            modifier = Modifier.fillMaxWidth().testTag("dialog_teacher_bio"),
+          )
+        }
       }
-    },
-    confirmButton = {
+
       Button(
         onClick = {
-          if (name.isBlank()) {
-            hasError = true
-          } else {
+          val cleanFull = fullName.trim()
+          val cleanShort = name.trim().ifBlank { cleanFull }
+          val cleanIin = TeacherProfileHelper.normalizeIin(iin)
+          val badFull = cleanFull.length < 2
+          val badIin = cleanIin.isNotBlank() && !TeacherProfileHelper.isValidIin(cleanIin)
+          fullNameError = badFull
+          iinError = badIin
+          if (!badFull && !badIin) {
+            val cleanPhone =
+              phone.trim().takeIf { it.isNotBlank() && it != "+7" }
             onSave(
-              name.trim(),
+              cleanShort,
               room.trim().ifBlank { null },
               homeroom.trim().ifBlank { null },
-              phone.trim().ifBlank { null },
+              cleanPhone,
               email.trim().ifBlank { null },
               biography.trim().ifBlank { null },
+              cleanFull,
+              experienceYears.trim().ifBlank { null },
+              cleanIin.ifBlank { null },
             )
           }
         },
-        modifier = Modifier.testTag("dialog_teacher_save"),
+        modifier =
+          Modifier.fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("dialog_teacher_save"),
       ) {
+        Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(8.dp))
         Text(strings.saveAction)
       }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss) { Text(strings.cancelAction) }
-    },
-  )
+
+      OutlinedButton(
+        onClick = onBack,
+        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
+      ) {
+        Text(strings.cancelAction)
+      }
+
+      Spacer(modifier = Modifier.height(16.dp))
+    }
+  }
 }
 
 @Composable

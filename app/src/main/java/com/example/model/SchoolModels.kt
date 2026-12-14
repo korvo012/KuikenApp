@@ -180,6 +180,10 @@ data class TeacherSchedule(
   val phone: String? = null,
   val email: String? = null,
   val biography: String? = null,
+  val fullName: String? = null,
+  val experienceYears: String? = null,
+  val iin: String? = null,
+  val linkedUserId: String? = null,
 ) {
   val totalWeeklyLessons: Int
     get() = days.sumOf { it.size }

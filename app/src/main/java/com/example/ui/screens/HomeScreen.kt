@@ -108,6 +108,7 @@ import com.example.model.BellStatus
 import com.example.model.KuikenGeoDefaults
 import com.example.model.LiveBellSummary
 import com.example.model.LocalizedText
+import com.example.model.MapPin
 import com.example.model.RegistrationFormInput
 import com.example.model.SchoolLifeCategory
 import com.example.model.SchoolNewsItem
@@ -149,11 +150,13 @@ fun HomeScreen(
   onCompletePasswordRecovery: (String, String) -> Unit = { _, _ -> },
   onResetPasswordRecovery: () -> Unit = {},
   onOpenUsersDatabase: () -> Unit = {},
+  onOpenFullMap: (List<MapPin>, Double, Double) -> Unit = { _, _, _ -> },
+  onOpenPasswordRecovery: (String) -> Unit = {},
+  onSyncTeacherAfterGoogleSave: (RegistrationFormInput) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val lang = uiState.language
-  var showQuickFullMap by remember { mutableStateOf(false) }
   val listState = rememberLazyListState()
   val isAnyUserSignedIn =
     currentUser != null || uiState.isAdmin || uiState.localRegistration?.isLoggedIn == true
@@ -228,7 +231,13 @@ fun HomeScreen(
               strings.noAppError,
             )
           },
-          onMap = { showQuickFullMap = true },
+          onMap = {
+            onOpenFullMap(
+              emptyList(),
+              KuikenGeoDefaults.SCHOOL_LAT,
+              KuikenGeoDefaults.SCHOOL_LNG,
+            )
+          },
           onOpenContacts = onOpenContacts,
         )
       }
@@ -260,6 +269,9 @@ fun HomeScreen(
           onCompletePasswordRecovery = onCompletePasswordRecovery,
           onResetPasswordRecovery = onResetPasswordRecovery,
           onOpenUsersDatabase = onOpenUsersDatabase,
+          onOpenFullMap = onOpenFullMap,
+          onOpenPasswordRecovery = onOpenPasswordRecovery,
+          onSyncTeacherAfterGoogleSave = onSyncTeacherAfterGoogleSave,
         )
       }
 
@@ -279,21 +291,6 @@ fun HomeScreen(
         Spacer(modifier = Modifier.height(12.dp))
       }
     }
-  }
-
-  if (showQuickFullMap) {
-    FullScreenMapDialog(
-      schoolTitle = uiState.schoolFacts.shortName.get(lang),
-      schoolAddress = uiState.schoolFacts.address.get(lang),
-      pins = emptyList(),
-      focusLat = KuikenGeoDefaults.SCHOOL_LAT,
-      focusLng = KuikenGeoDefaults.SCHOOL_LNG,
-      strings = strings,
-      onOpenExternalMap = {
-        IntentHelpers.openGeoMap(context, uiState.schoolFacts.geoUri, strings.noAppError)
-      },
-      onDismiss = { showQuickFullMap = false },
-    )
   }
 }
 

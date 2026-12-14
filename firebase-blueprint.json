@@ -19,6 +19,9 @@
         "gender": { "type": "string", "description": "Gender label." },
         "schoolClass": { "type": "string", "description": "Student class (e.g. 11 «А»)." },
         "teachingSubject": { "type": "string", "description": "Subject taught by teacher." },
+        "iin": { "type": "string", "description": "12-digit individual identification number (ЖСН/ИИН)." },
+        "experienceYears": { "type": "string", "description": "Teacher pedagogical experience (стаж)." },
+        "linkedTeacherId": { "type": "integer", "description": "Matched school teacher directory ID merged via IIN." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },
@@ -42,6 +45,9 @@
         "gender": { "type": "string", "description": "Gender label." },
         "schoolClass": { "type": "string", "description": "Student class (e.g. 11 «А»)." },
         "teachingSubject": { "type": "string", "description": "Subject taught by teacher." },
+        "iin": { "type": "string", "description": "12-digit individual identification number (ЖСН/ИИН)." },
+        "experienceYears": { "type": "string", "description": "Teacher pedagogical experience (стаж)." },
+        "linkedTeacherId": { "type": "integer", "description": "Matched school teacher directory ID merged via IIN." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },

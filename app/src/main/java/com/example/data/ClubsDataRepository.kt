@@ -5,6 +5,8 @@ import com.example.model.ClubTimetableEntry
 import com.example.model.EntBankQuestion
 import com.example.model.EntBankSection
 import com.example.model.EntBankVariant
+import com.example.model.EntGeneralTrack
+import com.example.model.EntProfilePair
 import com.example.model.LocalizedText
 import com.example.model.OlympiadTrack
 import com.example.model.PisaOjsbTask
@@ -16,6 +18,141 @@ import kotlinx.coroutines.withContext
 object ClubsDataRepository {
 
   @Volatile private var cachedEntBank: List<EntBankSection>? = null
+
+  val entProfilePairs: List<EntProfilePair> =
+    listOf(
+      EntProfilePair(
+        id = "math_physics",
+        firstSubjectId = "math",
+        secondSubjectId = "physics",
+        title = LocalizedText("Математика + Физика", "Математика + Физика"),
+      ),
+      EntProfilePair(
+        id = "math_informatics",
+        firstSubjectId = "math",
+        secondSubjectId = "informatics",
+        title = LocalizedText("Математика + Информатика", "Математика + Информатика"),
+      ),
+      EntProfilePair(
+        id = "math_geography",
+        firstSubjectId = "math",
+        secondSubjectId = "geography",
+        title = LocalizedText("Математика + География", "Математика + География"),
+      ),
+      EntProfilePair(
+        id = "physics_chemistry",
+        firstSubjectId = "physics",
+        secondSubjectId = "chemistry",
+        title = LocalizedText("Физика + Химия", "Физика + Химия"),
+      ),
+      EntProfilePair(
+        id = "chemistry_biology",
+        firstSubjectId = "chemistry",
+        secondSubjectId = "biology",
+        title = LocalizedText("Химия + Биология", "Химия + Биология"),
+      ),
+      EntProfilePair(
+        id = "biology_geography",
+        firstSubjectId = "biology",
+        secondSubjectId = "geography",
+        title = LocalizedText("Биология + География", "Биология + География"),
+      ),
+      EntProfilePair(
+        id = "geography_english",
+        firstSubjectId = "geography",
+        secondSubjectId = "english",
+        title = LocalizedText("География + Ағылшын тілі", "География + Английский язык"),
+      ),
+      EntProfilePair(
+        id = "geography_world_history",
+        firstSubjectId = "geography",
+        secondSubjectId = "world_history",
+        title = LocalizedText("География + Дүниежүзі тарихы", "География + Всемирная история"),
+      ),
+      EntProfilePair(
+        id = "world_history_english",
+        firstSubjectId = "world_history",
+        secondSubjectId = "english",
+        title = LocalizedText("Дүниежүзі тарихы + Ағылшын тілі", "Всемирная история + Английский язык"),
+      ),
+      EntProfilePair(
+        id = "world_history_law",
+        firstSubjectId = "world_history",
+        secondSubjectId = "law",
+        title = LocalizedText("Дүниежүзі тарихы + Адам. Қоғам. Құқық", "Всемирная история + Человек. Общество. Право"),
+      ),
+      EntProfilePair(
+        id = "kazakh_lit_world_history",
+        firstSubjectId = "kazakh_lit",
+        secondSubjectId = "world_history",
+        title = LocalizedText("Қазақ тілі мен әдебиеті + Дүниежүзі тарихы", "Казахский язык и литература + Всемирная история"),
+      ),
+      EntProfilePair(
+        id = "kazakh_lit_english",
+        firstSubjectId = "kazakh_lit",
+        secondSubjectId = "english",
+        title = LocalizedText("Қазақ тілі мен әдебиеті + Ағылшын тілі", "Казахский язык и литература + Английский язык"),
+      ),
+    )
+
+  fun scoreQuestion(question: EntBankQuestion, selectedIndices: Set<Int>): Int {
+    if (selectedIndices.isEmpty()) return 0
+    val correctSet = question.correctIndices.ifEmpty { listOf(question.correctIndex) }.toSet()
+    if (!question.isMultipleChoice || question.points <= 1) {
+      return if (selectedIndices.size == 1 && selectedIndices.first() in correctSet) question.points else 0
+    }
+    if (selectedIndices == correctSet) return question.points
+    val diffCount = (selectedIndices - correctSet).size + (correctSet - selectedIndices).size
+    return if (diffCount == 1 && selectedIndices.any { it in correctSet }) 1 else 0
+  }
+
+  fun isQuestionExactMatch(question: EntBankQuestion, selectedIndices: Set<Int>): Boolean {
+    if (selectedIndices.isEmpty()) return false
+    val correctSet = question.correctIndices.ifEmpty { listOf(question.correctIndex) }.toSet()
+    return selectedIndices == correctSet
+  }
+
+  fun buildGeneralEntVariant(
+    sections: List<EntBankSection>,
+    track: EntGeneralTrack,
+    pair: EntProfilePair?,
+    variantNumber: Int,
+  ): EntBankVariant {
+    val byId = sections.associateBy { it.id }
+
+    fun sliceFromSection(sectionId: String, targetCount: Int): List<EntBankQuestion> {
+      val sec = byId[sectionId] ?: return emptyList()
+      val variant =
+        sec.variants.firstOrNull { it.variantNumber == variantNumber }
+          ?: sec.variants.firstOrNull()
+          ?: return emptyList()
+      val scopePrefix = "gen_${track.name.lowercase()}_${pair?.id ?: "creative"}_v$variantNumber"
+      return variant.questions.take(targetCount).mapIndexed { idx, q ->
+        q.copy(
+          id = "${scopePrefix}_${sec.id}_${idx + 1}_${q.id}",
+          subjectId = sec.id,
+          subjectTitleKk = sec.title.kk,
+          subjectTitleRu = sec.title.ru,
+        )
+      }
+    }
+
+    val combinedQuestions =
+      when (track) {
+        EntGeneralTrack.CREATIVE ->
+          sliceFromSection("reading_lit", 10) + sliceFromSection("history_kz", 20)
+        EntGeneralTrack.STANDARD -> {
+          val resolvedPair = pair ?: entProfilePairs.first()
+          sliceFromSection("reading_lit", 10) +
+            sliceFromSection("math_lit", 10) +
+            sliceFromSection("history_kz", 20) +
+            sliceFromSection(resolvedPair.firstSubjectId, 40) +
+            sliceFromSection(resolvedPair.secondSubjectId, 40)
+        }
+      }
+
+    return EntBankVariant(variantNumber = variantNumber, questions = combinedQuestions)
+  }
 
   suspend fun loadEntBank(context: Context): List<EntBankSection> {
     cachedEntBank?.let { return it }
@@ -53,12 +190,31 @@ object ClubsDataRepository {
               val qText = qObj["q"] as? String ?: return@mapNotNull null
               val rawOpts = qObj["o"] as? List<*> ?: emptyList<Any?>()
               val options = rawOpts.mapNotNull { it as? String }
-              val ans = (qObj["a"] as? Number)?.toInt() ?: return@mapNotNull null
+              val rawMultiAns =
+                (qObj["as"] as? List<*>)
+                  ?.mapNotNull { (it as? Number)?.toInt() }
+                  ?.filter { it in options.indices }
+                  ?.distinct()
+                  ?.sorted()
+              val primaryAns =
+                (qObj["a"] as? Number)?.toInt()
+                  ?: rawMultiAns?.firstOrNull()
+                  ?: return@mapNotNull null
+              val correctIndices =
+                if (!rawMultiAns.isNullOrEmpty()) rawMultiAns else listOf(primaryAns)
+              val isMulti = (qObj["m"] as? Boolean) ?: (correctIndices.size > 1)
+              val points = (qObj["p"] as? Number)?.toInt() ?: if (isMulti) 2 else 1
               EntBankQuestion(
                 id = qId,
                 question = qText,
                 options = options,
-                correctIndex = ans,
+                correctIndex = primaryAns,
+                correctIndices = correctIndices,
+                isMultipleChoice = isMulti,
+                points = points,
+                subjectId = id,
+                subjectTitleKk = titleKk,
+                subjectTitleRu = titleRu,
               )
             }
           EntBankVariant(variantNumber = num, questions = questions)

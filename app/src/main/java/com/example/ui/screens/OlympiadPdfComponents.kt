@@ -61,12 +61,12 @@ internal fun OlympiadPdfBooksContent(
   language: AppLanguage,
   strings: AppStrings,
   isRegistered: Boolean = true,
+  pdfCacheRefreshNonce: Int = 0,
+  onOpenPdfResource: (OlympiadPdfResource) -> Unit = {},
   onRequireRegistration: () -> Unit = {},
 ) {
   var selectedSubjectId by rememberSaveable { mutableStateOf<String?>(null) }
   var selectedGradeKey by rememberSaveable { mutableStateOf("ALL") }
-  var viewingPdf by remember { mutableStateOf<OlympiadPdfResource?>(null) }
-  var cacheRefreshNonce by remember { mutableIntStateOf(0) }
   var showLockedDialog by remember { mutableStateOf(false) }
 
   val activeSubject = remember(selectedSubjectId) {
@@ -84,16 +84,6 @@ internal fun OlympiadPdfBooksContent(
     )
   }
 
-  if (viewingPdf != null) {
-    InAppPdfViewerDialog(
-      resource = viewingPdf!!,
-      language = language,
-      strings = strings,
-      onCachedReady = { cacheRefreshNonce++ },
-      onDismiss = { viewingPdf = null },
-    )
-  }
-
   if (activeSubject != null) {
     BackHandler {
       selectedSubjectId = null
@@ -102,7 +92,7 @@ internal fun OlympiadPdfBooksContent(
     OlympiadSubjectGradesPdfView(
       subject = activeSubject,
       selectedGradeKey = selectedGradeKey,
-      cacheRefreshNonce = cacheRefreshNonce,
+      cacheRefreshNonce = pdfCacheRefreshNonce,
       isRegistered = isRegistered,
       language = language,
       strings = strings,
@@ -113,7 +103,7 @@ internal fun OlympiadPdfBooksContent(
         selectedGradeKey = "ALL"
       },
       onOpenPdf = { book ->
-        if (!isRegistered) showLockedDialog = true else viewingPdf = book
+        if (!isRegistered) showLockedDialog = true else onOpenPdfResource(book)
       },
     )
   } else {

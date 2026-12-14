@@ -11,12 +11,17 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -31,6 +36,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,7 +54,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.ClubsDataRepository
 import com.example.model.AppLanguage
+import com.example.model.EntBankQuestion
 import com.example.model.EntBankVariant
 import com.example.model.TestAttemptRecord
 import com.example.ui.AppStrings
@@ -62,6 +70,9 @@ internal fun formatDurationMmSs(totalSeconds: Int): String {
   val secs = safe % 60
   return "%02d:%02d".format(mins, secs)
 }
+
+internal fun formatLetters(indices: Collection<Int>): String =
+  indices.distinct().sorted().joinToString(",") { ('A' + it).toString() }
 
 @Composable
 internal fun RegistrationRequiredDialog(
@@ -164,7 +175,8 @@ internal fun RegistrationRequiredLockBanner(
       }
       Button(
         onClick = onGoToAuth,
-        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("locked_banner_auth_btn"),
+        modifier =
+          Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("locked_banner_auth_btn"),
       ) {
         Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
         Spacer(modifier = Modifier.width(6.dp))
@@ -176,52 +188,69 @@ internal fun RegistrationRequiredLockBanner(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun EntAnswerSheetCard(
+internal fun EntBottomAnswerSheet(
   variant: EntBankVariant,
-  selectedAnswers: Map<String, Int>,
+  selectedAnswers: Map<String, Set<Int>>,
   elapsedSeconds: Int,
+  isRevealed: Boolean,
   isSaved: Boolean,
   strings: AppStrings,
-  onSaveAttempt: () -> Unit,
+  onJumpToQuestion: (Int) -> Unit,
+  onFinishAndCheck: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val answeredCount = remember(variant, selectedAnswers.size, selectedAnswers.keys) {
-    variant.questions.count { selectedAnswers.containsKey(it.id) }
-  }
-  val correctCount = remember(variant, selectedAnswers.size, selectedAnswers.keys) {
-    variant.questions.count { selectedAnswers[it.id] == it.correctIndex }
+  var isExpanded by rememberSaveable(variant.variantNumber, variant.questions.size) {
+    mutableStateOf(false)
   }
 
-  ElevatedCard(
-    shape = MaterialTheme.shapes.large,
-    elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
-    colors =
-      CardDefaults.elevatedCardColors(
-        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-      ),
-    modifier = modifier.fillMaxWidth().testTag("ent_answer_sheet_card"),
+  val answeredCount =
+    remember(variant, selectedAnswers.size, selectedAnswers.entries.toList()) {
+      variant.questions.count { !selectedAnswers[it.id].isNullOrEmpty() }
+    }
+  val maxPoints = remember(variant) { variant.questions.sumOf { it.points.coerceAtLeast(1) } }
+  val earnedPoints =
+    remember(variant, selectedAnswers.size, selectedAnswers.entries.toList(), isRevealed) {
+      if (!isRevealed) 0
+      else variant.questions.sumOf { ClubsDataRepository.scoreQuestion(it, selectedAnswers[it.id].orEmpty()) }
+    }
+
+  Surface(
+    color = MaterialTheme.colorScheme.surface,
+    tonalElevation = 6.dp,
+    shadowElevation = 8.dp,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+    shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+    modifier = modifier.fillMaxWidth().testTag("ent_bottom_answer_sheet"),
   ) {
     Column(
-      modifier = Modifier.fillMaxWidth().padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
           Text(
             text = strings.entAnswerSheetTitle,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
           Text(
-            text = strings.entAnswerSheetProgress(answeredCount, variant.questions.size),
+            text =
+              if (isRevealed) strings.entScorePointsLabel(earnedPoints, maxPoints)
+              else strings.entAnswerSheetProgress(answeredCount, variant.questions.size),
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold,
+            color =
+              if (isRevealed) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
+
         Surface(
           color = MaterialTheme.colorScheme.secondaryContainer,
           shape = RoundedCornerShape(8.dp),
@@ -238,121 +267,175 @@ internal fun EntAnswerSheetCard(
               tint = MaterialTheme.colorScheme.onSecondaryContainer,
             )
             Text(
-              text = strings.entTimerLabel(formatDurationMmSs(elapsedSeconds)),
+              text = formatDurationMmSs(elapsedSeconds),
               style = MaterialTheme.typography.labelMedium,
               fontWeight = FontWeight.SemiBold,
               color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
           }
         }
+
+        IconButton(
+          onClick = { isExpanded = !isExpanded },
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("ent_sheet_expand_btn"),
+        ) {
+          Icon(
+            imageVector = if (isExpanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+            contentDescription = strings.entBottomSheetShowLabel,
+          )
+        }
       }
 
-      FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        variant.questions.forEachIndexed { idx, q ->
-          val selectedIdx = selectedAnswers[q.id]
-          val isAnswered = selectedIdx != null
-          val isCorrect = selectedIdx == q.correctIndex
-          val selectedLetter = selectedIdx?.let { ('A' + it).toString() } ?: "–"
-          val correctLetter = ('A' + q.correctIndex).toString()
-          val label =
-            when {
-              !isAnswered -> "${idx + 1}: –"
-              isCorrect -> "${idx + 1}: $selectedLetter ✓"
-              else -> "${idx + 1}: $selectedLetter→$correctLetter ✗"
-            }
-
-          val bgColor =
-            when {
-              !isAnswered -> MaterialTheme.colorScheme.surface
-              isCorrect -> MaterialTheme.colorScheme.primaryContainer
-              else -> MaterialTheme.colorScheme.errorContainer
-            }
-          val fgColor =
-            when {
-              !isAnswered -> MaterialTheme.colorScheme.onSurfaceVariant
-              isCorrect -> MaterialTheme.colorScheme.onPrimaryContainer
-              else -> MaterialTheme.colorScheme.onErrorContainer
-            }
-
-          Surface(
-            color = bgColor,
-            shape = RoundedCornerShape(8.dp),
-            border =
-              BorderStroke(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-              ),
-          ) {
-            Text(
-              text = label,
-              style = MaterialTheme.typography.labelMedium,
-              fontWeight = FontWeight.SemiBold,
-              color = fgColor,
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+      if (!isExpanded) {
+        LazyRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          itemsIndexed(variant.questions, key = { _, q -> "mini_${q.id}" }) { idx, q ->
+            EntAnswerSheetChip(
+              questionNumber = idx + 1,
+              question = q,
+              selectedIndices = selectedAnswers[q.id].orEmpty(),
+              isRevealed = isRevealed,
+              onClick = { onJumpToQuestion(idx) },
             )
           }
         }
       }
 
-      HorizontalDivider()
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = strings.clubsScoreLabel(correctCount, variant.questions.size),
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.primary,
-        )
-        if (isSaved) {
-          Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.testTag("ent_attempt_saved_badge"),
+      AnimatedVisibility(visible = isExpanded) {
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .heightIn(max = 220.dp)
+              .verticalScroll(rememberScrollState())
+        ) {
+          FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Filled.CheckCircle,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp),
-              )
-              Text(
-                text = strings.entAttemptSavedBadge,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+            variant.questions.forEachIndexed { idx, q ->
+              EntAnswerSheetChip(
+                questionNumber = idx + 1,
+                question = q,
+                selectedIndices = selectedAnswers[q.id].orEmpty(),
+                isRevealed = isRevealed,
+                onClick = { onJumpToQuestion(idx) },
               )
             }
           }
         }
       }
 
-      if (!isSaved) {
+      if (!isRevealed) {
         Button(
-          onClick = onSaveAttempt,
-          enabled = answeredCount > 0,
+          onClick = onFinishAndCheck,
           shape = RoundedCornerShape(10.dp),
           modifier =
             Modifier.fillMaxWidth()
               .minimumInteractiveComponentSize()
-              .testTag("ent_save_attempt_btn"),
+              .testTag("ent_finish_check_btn"),
         ) {
-          Text(strings.entSaveAttemptBtn)
+          Text(strings.entFinishAndCheckBtn)
+        }
+      } else if (isSaved) {
+        Surface(
+          color = MaterialTheme.colorScheme.primaryContainer,
+          shape = RoundedCornerShape(8.dp),
+          modifier = Modifier.fillMaxWidth().testTag("ent_attempt_saved_badge"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Filled.CheckCircle,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = strings.entAttemptSavedBadge,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+          }
         }
       }
     }
+  }
+}
+
+@Composable
+private fun EntAnswerSheetChip(
+  questionNumber: Int,
+  question: EntBankQuestion,
+  selectedIndices: Set<Int>,
+  isRevealed: Boolean,
+  onClick: () -> Unit,
+) {
+  val isAnswered = selectedIndices.isNotEmpty()
+  val earned = if (isRevealed) ClubsDataRepository.scoreQuestion(question, selectedIndices) else 0
+  val maxPts = question.points.coerceAtLeast(1)
+  val isFullCorrect = isRevealed && earned == maxPts
+  val isPartial = isRevealed && earned in 1 until maxPts
+
+  val selLetters = if (isAnswered) formatLetters(selectedIndices) else "–"
+  val correctSet = question.correctIndices.ifEmpty { listOf(question.correctIndex) }
+  val correctLetters = formatLetters(correctSet)
+
+  val label =
+    when {
+      !isRevealed -> "$questionNumber: $selLetters"
+      isFullCorrect -> "$questionNumber: $selLetters ✓"
+      isPartial -> "$questionNumber: $selLetters ($earned/$maxPts)"
+      !isAnswered -> "$questionNumber: –→$correctLetters"
+      else -> "$questionNumber: $selLetters→$correctLetters ✗"
+    }
+
+  val bgColor =
+    when {
+      !isRevealed && isAnswered -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+      !isRevealed -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+      isFullCorrect -> MaterialTheme.colorScheme.primaryContainer
+      isPartial -> MaterialTheme.colorScheme.tertiaryContainer
+      else -> MaterialTheme.colorScheme.errorContainer
+    }
+  val fgColor =
+    when {
+      !isRevealed && isAnswered -> MaterialTheme.colorScheme.onPrimaryContainer
+      !isRevealed -> MaterialTheme.colorScheme.onSurfaceVariant
+      isFullCorrect -> MaterialTheme.colorScheme.onPrimaryContainer
+      isPartial -> MaterialTheme.colorScheme.onTertiaryContainer
+      else -> MaterialTheme.colorScheme.onErrorContainer
+    }
+  val borderColor =
+    when {
+      !isRevealed && isAnswered -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+      !isRevealed -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+      isFullCorrect -> MaterialTheme.colorScheme.primary
+      isPartial -> MaterialTheme.colorScheme.tertiary
+      else -> MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+    }
+
+  Surface(
+    onClick = onClick,
+    color = bgColor,
+    shape = RoundedCornerShape(8.dp),
+    border = BorderStroke(width = 1.dp, color = borderColor),
+    modifier = Modifier.testTag("ent_sheet_cell_$questionNumber"),
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = FontWeight.SemiBold,
+      color = fgColor,
+      modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+    )
   }
 }
 
@@ -377,7 +460,9 @@ internal fun EntTestHistoryView(
       else {
         val totalPct =
           userHistory.sumOf { rec ->
-            if (rec.totalQuestions > 0) (rec.correctCount * 100) / rec.totalQuestions else 0
+            val maxPts = if (rec.maxScore > 0) rec.maxScore else rec.totalQuestions
+            val earnedPts = if (rec.maxScore > 0) rec.earnedScore else rec.correctCount
+            if (maxPts > 0) (earnedPts * 100) / maxPts else 0
           }
         totalPct / userHistory.size
       }
@@ -479,8 +564,9 @@ private fun EntTestHistoryCard(
       SimpleDateFormat("dd.MM.yyyy • HH:mm", Locale.getDefault())
         .format(Date(record.submittedAtMillis))
     }
-  val pct =
-    if (record.totalQuestions > 0) (record.correctCount * 100) / record.totalQuestions else 0
+  val maxPts = if (record.maxScore > 0) record.maxScore else record.totalQuestions
+  val earnedPts = if (record.maxScore > 0) record.earnedScore else record.correctCount
+  val pct = if (maxPts > 0) (earnedPts * 100) / maxPts else 0
 
   ElevatedCard(
     shape = MaterialTheme.shapes.large,
@@ -517,7 +603,7 @@ private fun EntTestHistoryCard(
           shape = RoundedCornerShape(8.dp),
         ) {
           Text(
-            text = "${record.correctCount}/${record.totalQuestions} ($pct%)",
+            text = "$earnedPts/$maxPts ($pct%)",
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
             color =
@@ -578,12 +664,14 @@ private fun EntTestHistoryCard(
           HorizontalDivider()
           record.wrongQuestions.forEach { w ->
             val yourLabel =
-              if (w.selectedOptionIndex >= 0) {
-                "${'A' + w.selectedOptionIndex}) ${w.selectedOptionText}"
-              } else {
-                strings.entHistoryNotAnswered
+              when {
+                w.selectedSummaryText.isNotBlank() -> w.selectedSummaryText
+                w.selectedOptionIndex >= 0 -> "${'A' + w.selectedOptionIndex}) ${w.selectedOptionText}"
+                else -> strings.entHistoryNotAnswered
               }
-            val rightLabel = "${'A' + w.correctOptionIndex}) ${w.correctOptionText}"
+            val rightLabel =
+              if (w.correctSummaryText.isNotBlank()) w.correctSummaryText
+              else "${'A' + w.correctOptionIndex}) ${w.correctOptionText}"
             Surface(
               color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
               shape = MaterialTheme.shapes.small,
@@ -593,12 +681,27 @@ private fun EntTestHistoryCard(
                 modifier = Modifier.fillMaxWidth().padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
               ) {
-                Text(
-                  text = "${w.questionNumber}. ${w.questionText}",
-                  style = MaterialTheme.typography.bodySmall,
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.Top,
+                ) {
+                  Text(
+                    text = "${w.questionNumber}. ${w.questionText}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f).padding(end = 6.dp),
+                  )
+                  if (w.maxPoints > 1) {
+                    Text(
+                      text = "${w.earnedPoints}/${w.maxPoints}",
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.tertiary,
+                    )
+                  }
+                }
                 Text(
                   text = strings.entHistoryYourAnswer(yourLabel),
                   style = MaterialTheme.typography.labelSmall,

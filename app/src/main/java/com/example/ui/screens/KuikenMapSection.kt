@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
@@ -143,6 +144,9 @@ fun KuikenMapAndRegistrationSection(
   onCompletePasswordRecovery: (String, String) -> Unit = { _, _ -> },
   onResetPasswordRecovery: () -> Unit = {},
   onOpenUsersDatabase: () -> Unit = {},
+  onOpenFullMap: (List<MapPin>, Double, Double) -> Unit = { _, _, _ -> },
+  onOpenPasswordRecovery: (String) -> Unit = {},
+  onSyncTeacherAfterGoogleSave: (RegistrationFormInput) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -161,13 +165,7 @@ fun KuikenMapAndRegistrationSection(
       localRegError = localRegError,
       isAdmin = isAdmin,
       adminRegisteredUsers = adminRegisteredUsers,
-      recoveryState = recoveryState,
       authFocusNonce = authFocusNonce,
-      onStartPasswordRecovery = onStartPasswordRecovery,
-      onSwitchRecoveryChannel = onSwitchRecoveryChannel,
-      onResendRecoveryOtp = onResendRecoveryOtp,
-      onVerifyRecoveryOtp = onVerifyRecoveryOtp,
-      onCompletePasswordRecovery = onCompletePasswordRecovery,
       onResetPasswordRecovery = onResetPasswordRecovery,
       onSaveLocalRegistration = onSaveLocalRegistration,
       onLoginLocal = onLoginLocal,
@@ -176,6 +174,8 @@ fun KuikenMapAndRegistrationSection(
       credentialManager = credentialManager,
       onAuthChanged = onAuthChanged,
       onOpenUsersDatabase = onOpenUsersDatabase,
+      onOpenFullMap = onOpenFullMap,
+      onOpenPasswordRecovery = onOpenPasswordRecovery,
       modifier = modifier,
     )
   } else {
@@ -217,6 +217,8 @@ fun KuikenMapAndRegistrationSection(
         adminRegisteredUsers = adminRegisteredUsers,
         communityViewModel = communityViewModel,
         onOpenUsersDatabase = onOpenUsersDatabase,
+        onOpenFullMap = onOpenFullMap,
+        onSyncTeacherAfterGoogleSave = onSyncTeacherAfterGoogleSave,
         onSignOut = {
           GoogleAuthHelper.signOut(credentialManager, scope) { onAuthChanged() }
         },
@@ -244,15 +246,11 @@ private fun UnauthenticatedMapAndDirectAuthContent(
   onLogoutLocal: () -> Unit,
   credentialManager: CredentialManager,
   onAuthChanged: () -> Unit,
-  recoveryState: PasswordRecoveryUiState,
   authFocusNonce: Long,
-  onStartPasswordRecovery: (String, RecoveryChannel) -> Unit,
-  onSwitchRecoveryChannel: (RecoveryChannel) -> Unit,
-  onResendRecoveryOtp: () -> Unit,
-  onVerifyRecoveryOtp: (String) -> Unit,
-  onCompletePasswordRecovery: (String, String) -> Unit,
   onResetPasswordRecovery: () -> Unit,
   onOpenUsersDatabase: () -> Unit,
+  onOpenFullMap: (List<MapPin>, Double, Double) -> Unit,
+  onOpenPasswordRecovery: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -264,7 +262,6 @@ private fun UnauthenticatedMapAndDirectAuthContent(
   var focusLat by remember { mutableDoubleStateOf(KuikenGeoDefaults.SCHOOL_LAT) }
   var focusLng by remember { mutableDoubleStateOf(KuikenGeoDefaults.SCHOOL_LNG) }
   var focusNonce by remember { mutableLongStateOf(0L) }
-  var showFullMap by remember { mutableStateOf(false) }
   var isSigningIn by remember { mutableStateOf(false) }
   var authError by remember { mutableStateOf<String?>(null) }
   val isSignedInLocally = isAdmin || localRegistration?.isLoggedIn == true
@@ -286,7 +283,7 @@ private fun UnauthenticatedMapAndDirectAuthContent(
   Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
     MapHeaderRow(
       strings = strings,
-      onExpand = { showFullMap = true },
+      onExpand = { onOpenFullMap(visiblePins, focusLat, focusLng) },
       onOpenExternalMap = { IntentHelpers.openGeoMap(context, geoUri, strings.noAppError) },
     )
 
@@ -530,7 +527,6 @@ private fun UnauthenticatedMapAndDirectAuthContent(
                   loggedInLogin = localRegistration?.login.orEmpty(),
                   isAdmin = isAdmin,
                   loginError = localLoginError,
-                  recoveryState = recoveryState,
                   onClearError = onClearLocalErrors,
                   onLogin = { loginInput, passInput ->
                     onLoginLocal(loginInput, passInput)
@@ -538,12 +534,8 @@ private fun UnauthenticatedMapAndDirectAuthContent(
                   onLogout = {
                     onLogoutLocal()
                   },
-                  onStartPasswordRecovery = onStartPasswordRecovery,
-                  onSwitchRecoveryChannel = onSwitchRecoveryChannel,
-                  onResendRecoveryOtp = onResendRecoveryOtp,
-                  onVerifyRecoveryOtp = onVerifyRecoveryOtp,
-                  onCompletePasswordRecovery = onCompletePasswordRecovery,
                   onResetPasswordRecovery = onResetPasswordRecovery,
+                  onOpenPasswordRecovery = onOpenPasswordRecovery,
                 )
               }
             }
@@ -551,19 +543,6 @@ private fun UnauthenticatedMapAndDirectAuthContent(
         }
       }
     }
-  }
-
-  if (showFullMap) {
-    FullScreenMapDialog(
-      schoolTitle = schoolTitle,
-      schoolAddress = schoolAddress,
-      pins = visiblePins,
-      focusLat = focusLat,
-      focusLng = focusLng,
-      strings = strings,
-      onOpenExternalMap = { IntentHelpers.openGeoMap(context, geoUri, strings.noAppError) },
-      onDismiss = { showFullMap = false },
-    )
   }
 }
 
@@ -575,38 +554,15 @@ private fun DirectLoginCardContent(
   loggedInLogin: String,
   isAdmin: Boolean,
   loginError: Boolean,
-  recoveryState: PasswordRecoveryUiState,
   onClearError: () -> Unit,
   onLogin: (String, String) -> Unit,
   onLogout: () -> Unit,
-  onStartPasswordRecovery: (String, RecoveryChannel) -> Unit,
-  onSwitchRecoveryChannel: (RecoveryChannel) -> Unit,
-  onResendRecoveryOtp: () -> Unit,
-  onVerifyRecoveryOtp: (String) -> Unit,
-  onCompletePasswordRecovery: (String, String) -> Unit,
   onResetPasswordRecovery: () -> Unit,
+  onOpenPasswordRecovery: (String) -> Unit,
 ) {
   var loginInput by rememberSaveable { mutableStateOf("") }
   var passwordInput by rememberSaveable { mutableStateOf("") }
   var passwordVisible by rememberSaveable { mutableStateOf(false) }
-  var showRecoveryDialog by remember { mutableStateOf(false) }
-
-  if (showRecoveryDialog) {
-    PasswordRecoveryDialog(
-      initialIdentifier = loginInput,
-      recoveryState = recoveryState,
-      strings = strings,
-      onStartRecovery = onStartPasswordRecovery,
-      onSwitchChannel = onSwitchRecoveryChannel,
-      onResendCode = onResendRecoveryOtp,
-      onVerifyCode = onVerifyRecoveryOtp,
-      onCompleteReset = onCompletePasswordRecovery,
-      onDismiss = {
-        showRecoveryDialog = false
-        onResetPasswordRecovery()
-      },
-    )
-  }
 
   if (isLoggedIn) {
     Surface(
@@ -702,7 +658,7 @@ private fun DirectLoginCardContent(
       TextButton(
         onClick = {
           onResetPasswordRecovery()
-          showRecoveryDialog = true
+          onOpenPasswordRecovery(loginInput)
         },
         modifier = Modifier.align(Alignment.End).minimumInteractiveComponentSize().testTag("forgot_password_btn"),
       ) {
@@ -725,6 +681,8 @@ private fun AuthenticatedMapAndRegistrationContent(
   adminRegisteredUsers: List<LocalRegistrationRecord>,
   communityViewModel: CommunityViewModel,
   onOpenUsersDatabase: () -> Unit,
+  onOpenFullMap: (List<MapPin>, Double, Double) -> Unit,
+  onSyncTeacherAfterGoogleSave: (RegistrationFormInput) -> Unit,
   onSignOut: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -743,21 +701,29 @@ private fun AuthenticatedMapAndRegistrationContent(
   var focusLat by remember { mutableDoubleStateOf(KuikenGeoDefaults.SCHOOL_LAT) }
   var focusLng by remember { mutableDoubleStateOf(KuikenGeoDefaults.SCHOOL_LNG) }
   var focusNonce by remember { mutableLongStateOf(0L) }
-  var showFullMap by remember { mutableStateOf(false) }
   var showFormExpanded by rememberSaveable(currentUser.uid) { mutableStateOf(false) }
+  var pendingSyncInput by remember { mutableStateOf<RegistrationFormInput?>(null) }
 
   LaunchedEffect(actionState, myProfile) {
-    if (actionState is RegistrationActionState.Saved && myProfile != null) {
-      focusLat = myProfile.latitude
-      focusLng = myProfile.longitude
-      focusNonce = System.currentTimeMillis()
+    if (actionState is RegistrationActionState.Saved) {
+      pendingSyncInput?.let { savedInput ->
+        onSyncTeacherAfterGoogleSave(savedInput)
+        pendingSyncInput = null
+      }
+      if (myProfile != null) {
+        focusLat = myProfile.latitude
+        focusLng = myProfile.longitude
+        focusNonce = System.currentTimeMillis()
+      }
+    } else if (actionState is RegistrationActionState.Error) {
+      pendingSyncInput = null
     }
   }
 
   Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
     MapHeaderRow(
       strings = strings,
-      onExpand = { showFullMap = true },
+      onExpand = { onOpenFullMap(combinedPins, focusLat, focusLng) },
       onOpenExternalMap = { IntentHelpers.openGeoMap(context, geoUri, strings.noAppError) },
     )
 
@@ -881,6 +847,12 @@ private fun AuthenticatedMapAndRegistrationContent(
             initialTeachingSubject =
               myProfile?.teachingSubject
                 ?: localRegistration?.takeUnless { it.isAdmin }?.teachingSubject.orEmpty(),
+            initialIin =
+              myProfile?.iin
+                ?: localRegistration?.takeUnless { it.isAdmin }?.iin.orEmpty(),
+            initialExperienceYears =
+              myProfile?.experienceYears
+                ?: localRegistration?.takeUnless { it.isAdmin }?.experienceYears.orEmpty(),
             requirePasswordAlways = myProfile == null,
             isSaving = actionState is RegistrationActionState.Saving,
             savedSuccess = actionState is RegistrationActionState.Saved,
@@ -891,6 +863,7 @@ private fun AuthenticatedMapAndRegistrationContent(
               focusLat = input.latitude
               focusLng = input.longitude
               focusNonce = System.currentTimeMillis()
+              pendingSyncInput = input
               communityViewModel.saveRegistration(
                 fullName = input.fullName,
                 login = input.login,
@@ -906,25 +879,15 @@ private fun AuthenticatedMapAndRegistrationContent(
                 gender = input.gender,
                 schoolClass = input.schoolClass,
                 teachingSubject = input.teachingSubject,
+                iin = input.iin,
+                experienceYears = input.experienceYears,
+                linkedTeacherId = myProfile?.linkedTeacherId ?: localRegistration?.linkedTeacherId,
               )
             },
           )
         }
       }
     }
-  }
-
-  if (showFullMap) {
-    FullScreenMapDialog(
-      schoolTitle = schoolTitle,
-      schoolAddress = schoolAddress,
-      pins = combinedPins,
-      focusLat = focusLat,
-      focusLng = focusLng,
-      strings = strings,
-      onOpenExternalMap = { IntentHelpers.openGeoMap(context, geoUri, strings.noAppError) },
-      onDismiss = { showFullMap = false },
-    )
   }
 }
 
@@ -1210,6 +1173,8 @@ private fun RegistrationFormFields(
   initialGender: String = "",
   initialSchoolClass: String = "",
   initialTeachingSubject: String = "",
+  initialIin: String = "",
+  initialExperienceYears: String = "",
   requirePasswordAlways: Boolean,
   isSaving: Boolean,
   savedSuccess: Boolean,
@@ -1250,6 +1215,8 @@ private fun RegistrationFormFields(
     mutableIntStateOf(findSubjectPresetIndex(initialTeachingSubject))
   }
   var subjectMenuExpanded by remember { mutableStateOf(false) }
+  var teacherIin by rememberSaveable(seedKey) { mutableStateOf(initialIin.filter { it.isDigit() }.take(12)) }
+  var teacherExperience by rememberSaveable(seedKey) { mutableStateOf(initialExperienceYears) }
 
   var selectedAreaIndex by rememberSaveable(seedKey) {
     mutableIntStateOf(findAreaPresetIndex(initialAreaName).coerceAtLeast(0))
@@ -1267,6 +1234,8 @@ private fun RegistrationFormFields(
     initialGender,
     initialSchoolClass,
     initialTeachingSubject,
+    initialIin,
+    initialExperienceYears,
     initialRoleLabel,
     initialAreaName,
   ) {
@@ -1298,6 +1267,12 @@ private fun RegistrationFormFields(
     }
     if (selectedSubjectIndex < 0 && initialTeachingSubject.isNotBlank()) {
       selectedSubjectIndex = findSubjectPresetIndex(initialTeachingSubject)
+    }
+    if (teacherIin.isBlank() && initialIin.isNotBlank()) {
+      teacherIin = initialIin.filter { it.isDigit() }.take(12)
+    }
+    if (teacherExperience.isBlank() && initialExperienceYears.isNotBlank()) {
+      teacherExperience = initialExperienceYears
     }
     if (initialAreaName.isNotBlank()) {
       val areaIdx = findAreaPresetIndex(initialAreaName)
@@ -1332,6 +1307,8 @@ private fun RegistrationFormFields(
     !isStudentRole || (selectedGrade != null && !selectedClassLetter.isNullOrBlank())
   val validTeacherSubject =
     !isTeacherRole || selectedSubjectIndex in KuikenGeoDefaults.teacherSubjectPresets.indices
+  val validTeacherIin =
+    !isTeacherRole || teacherIin.filter { it.isDigit() }.length == 12
 
   val monthNames =
     remember(language) {
@@ -1789,6 +1766,38 @@ private fun RegistrationFormFields(
             color = MaterialTheme.colorScheme.error,
           )
         }
+        OutlinedTextField(
+          value = teacherIin,
+          onValueChange = { incoming ->
+            teacherIin = incoming.filter { it.isDigit() }.take(12)
+            validationError = null
+            onAnyInputChange()
+          },
+          label = { Text(strings.iinLabel) },
+          placeholder = { Text("900101300112") },
+          leadingIcon = { Icon(Icons.Filled.Badge, contentDescription = null) },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          isError = attemptedSubmit && !validTeacherIin,
+          supportingText =
+            if (attemptedSubmit && !validTeacherIin) {
+              { Text(strings.regIinError) }
+            } else null,
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("reg_iin_input"),
+        )
+        OutlinedTextField(
+          value = teacherExperience,
+          onValueChange = {
+            teacherExperience = it.take(20)
+            validationError = null
+            onAnyInputChange()
+          },
+          label = { Text(strings.teacherExperienceLabel) },
+          placeholder = { Text(strings.teacherExperiencePlaceholder) },
+          leadingIcon = { Icon(Icons.Filled.School, contentDescription = null) },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth().testTag("reg_experience_input"),
+        )
       }
     }
 
@@ -1853,6 +1862,7 @@ private fun RegistrationFormFields(
             !validGender -> strings.regGenderError
             !validStudentClass -> strings.regClassError
             !validTeacherSubject -> strings.regSubjectError
+            !validTeacherIin -> strings.regIinError
             else -> null
           }
 
@@ -1874,6 +1884,8 @@ private fun RegistrationFormFields(
           val formattedSubject =
             if (isTeacherRole) KuikenGeoDefaults.teacherSubjectPresets[selectedSubjectIndex].get(language)
             else ""
+          val formattedIin = if (isTeacherRole) teacherIin.filter { it.isDigit() }.take(12) else ""
+          val formattedExp = if (isTeacherRole) teacherExperience.trim() else ""
 
           onSubmit(
             RegistrationFormInput(
@@ -1890,6 +1902,8 @@ private fun RegistrationFormFields(
               gender = formattedGender,
               schoolClass = formattedClass,
               teachingSubject = formattedSubject,
+              iin = formattedIin,
+              experienceYears = formattedExp,
             )
           )
         }

@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,15 +16,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -102,8 +106,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
@@ -155,6 +157,7 @@ fun NewsFeedScreen(
   onDeleteComment: (String) -> Unit = {},
   onDismissSocialError: () -> Unit = {},
   onLoadOlderNews: () -> Unit = {},
+  onOpenNewsDetail: (SchoolNewsItem) -> Unit = {},
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -165,7 +168,6 @@ fun NewsFeedScreen(
   var searchQuery by rememberSaveable { mutableStateOf("") }
   var editingNews by remember { mutableStateOf<SchoolNewsItem?>(null) }
   var showNewsDialog by remember { mutableStateOf(false) }
-  var selectedPost by remember { mutableStateOf<SchoolNewsItem?>(null) }
   var showSignInPromptDialog by remember { mutableStateOf(false) }
   var isGoogleSigningIn by remember { mutableStateOf(false) }
   var googleSignInError by remember { mutableStateOf<String?>(null) }
@@ -529,7 +531,7 @@ fun NewsFeedScreen(
                   onToggleLike(newsKey, summary.likedByMe)
                 }
               },
-              onOpenPost = { selectedPost = post },
+              onOpenPost = { onOpenNewsDetail(post) },
               onSharePost = {
                 IntentHelpers.shareUrl(
                   context = context,
@@ -612,36 +614,6 @@ fun NewsFeedScreen(
         )
       }
     }
-  }
-
-  selectedPost?.let { post ->
-    val newsKey = remember(post.id, post.articleUrl) { NewsSocialRepository.newsKeyFor(post) }
-    val summary = socialMap[newsKey] ?: NewsSocialSummary()
-    NewsPostDetailDialog(
-      item = post,
-      newsKey = newsKey,
-      schoolName = uiState.schoolFacts.shortName.get(lang),
-      language = lang,
-      strings = strings,
-      currentUser = currentUser,
-      socialSummary = summary,
-      isBusyLike = busyLikeNewsKeys.contains(newsKey),
-      isSubmittingComment = isSubmittingComment,
-      socialError = socialError,
-      onToggleLike = { currentlyLiked ->
-        if (currentUser == null) {
-          showSignInPromptDialog = true
-        } else {
-          onToggleLike(newsKey, currentlyLiked)
-        }
-      },
-      onRequireSignIn = { showSignInPromptDialog = true },
-      onAddComment = { text, onSuccess -> onAddComment(newsKey, text, onSuccess) },
-      onUpdateComment = onUpdateComment,
-      onDeleteComment = onDeleteComment,
-      onDismissSocialError = onDismissSocialError,
-      onDismiss = { selectedPost = null },
-    )
   }
 
   if (showSignInPromptDialog && currentUser == null) {
@@ -1086,7 +1058,7 @@ private fun NewsFeedPostCard(
 }
 
 @Composable
-internal fun NewsPostDetailDialog(
+internal fun NewsPostDetailScreen(
   item: SchoolNewsItem,
   newsKey: String,
   schoolName: String,
@@ -1098,14 +1070,43 @@ internal fun NewsPostDetailDialog(
   isSubmittingComment: Boolean,
   socialError: String?,
   onToggleLike: (Boolean) -> Unit,
-  onRequireSignIn: () -> Unit,
   onAddComment: (String, () -> Unit) -> Unit,
   onUpdateComment: (String, String, () -> Unit) -> Unit,
   onDeleteComment: (String) -> Unit,
   onDismissSocialError: () -> Unit,
-  onDismiss: () -> Unit,
+  onOpenPhotoViewer: (List<String>, Int, String) -> Unit,
+  onBack: () -> Unit,
 ) {
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val credentialManager = remember(context) { CredentialManager.create(context) }
+  var showSignInPromptDialog by remember { mutableStateOf(false) }
+  var isGoogleSigningIn by remember { mutableStateOf(false) }
+  var googleSignInError by remember { mutableStateOf<String?>(null) }
+
+  fun triggerGoogleSignIn() {
+    if (isGoogleSigningIn) return
+    isGoogleSigningIn = true
+    googleSignInError = null
+    GoogleAuthHelper.onGoogleSignInClicked(
+      context = context,
+      credentialManager = credentialManager,
+      onAuthSuccess = {
+        isGoogleSigningIn = false
+        showSignInPromptDialog = false
+      },
+      onAuthError = { err ->
+        isGoogleSigningIn = false
+        googleSignInError = err
+      },
+      scope = scope,
+      onAuthCancelled = {
+        isGoogleSigningIn = false
+        googleSignInError = strings.newsSocialAuthCancelledMsg
+      },
+    )
+  }
+
   val title = item.title.get(language)
   val body = item.summary.get(language)
   val videoUrl = item.videoUrl?.takeIf { it.isNotBlank() }
@@ -1120,127 +1121,90 @@ internal fun NewsPostDetailDialog(
         .ifEmpty { listOfNotNull(SchoolRepository.youtubeThumbnailUrl(videoUrl)) }
     }
   var activePhotoIndex by remember(item.id) { mutableIntStateOf(0) }
-  var viewerStartIndex by remember(item.id) { mutableStateOf<Int?>(null) }
   val timeDisplay =
     remember(item.dateLabel, item.publishedAtMillis) {
       SchoolRepository.displayPublishedTime(item)
     }
 
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
-  ) {
-    Surface(
-      shape = MaterialTheme.shapes.extraLarge,
-      color = MaterialTheme.colorScheme.surface,
-      tonalElevation = 4.dp,
-      modifier =
-        Modifier.fillMaxWidth()
-          .padding(horizontal = 16.dp, vertical = 24.dp)
-          .widthIn(max = 680.dp)
-          .testTag("news_post_detail_dialog"),
-    ) {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Image(
-              painter = painterResource(id = R.drawable.ic_kuiken_logo),
-              contentDescription = schoolName,
-              contentScale = ContentScale.Crop,
-              modifier = Modifier.size(36.dp).clip(CircleShape),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = schoolName,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              if (timeDisplay.isNotBlank()) {
-                Text(
-                  text = timeDisplay,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
-          }
-          IconButton(
-            onClick = onDismiss,
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("news_detail_close_btn"),
-          ) {
-            Icon(
-              imageVector = Icons.Filled.Close,
-              contentDescription = strings.closePostBtn,
-            )
-          }
-        }
-
-        HorizontalDivider()
-
-        Column(
-          modifier =
-            Modifier.weight(1f, fill = false)
-              .verticalScroll(rememberScrollState())
-              .padding(16.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          Surface(
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            shape = RoundedCornerShape(8.dp),
-          ) {
-            Text(
-              text = item.category.get(language),
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSecondaryContainer,
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            )
-          }
-
-          Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
+  FullScreenPageScaffold(
+    title = schoolName,
+    subtitle = timeDisplay.ifBlank { null },
+    backContentDescription = strings.closePostBtn,
+    onBack = onBack,
+    screenTestTag = "news_post_detail_dialog",
+    backButtonTestTag = "news_detail_close_btn",
+    actions = {
+      IconButton(
+        onClick = {
+          IntentHelpers.shareUrl(
+            context = context,
+            title = title,
+            url = videoUrl ?: item.articleUrl,
+            errorMsg = strings.noAppError,
           )
+        },
+        modifier = Modifier.minimumInteractiveComponentSize(),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Share,
+          contentDescription = strings.shareLink,
+          tint = MaterialTheme.colorScheme.primary,
+        )
+      }
+    },
+  ) {
+    Column(
+      modifier =
+        Modifier.fillMaxSize()
+          .verticalScroll(rememberScrollState())
+          .padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(8.dp),
+      ) {
+        Text(
+          text = item.category.get(language),
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSecondaryContainer,
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+      }
 
-          if (videoUrl != null && isDirectVideo) {
-            InAppDirectVideoPlayer(
-              videoUrl = videoUrl,
-              modifier = Modifier.fillMaxWidth(),
-            )
-          } else if (allPhotos.isNotEmpty()) {
-            val orderedCandidates =
-              remember(allPhotos, activePhotoIndex) {
-                val selected = allPhotos.getOrNull(activePhotoIndex)
-                if (selected != null) listOf(selected) + allPhotos.filterIndexed { i, _ -> i != activePhotoIndex }
-                else allPhotos
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+      )
+
+      if (videoUrl != null && isDirectVideo) {
+        InAppDirectVideoPlayer(
+          videoUrl = videoUrl,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      } else if (allPhotos.isNotEmpty()) {
+        val orderedCandidates =
+          remember(allPhotos, activePhotoIndex) {
+            val selected = allPhotos.getOrNull(activePhotoIndex)
+            if (selected != null) listOf(selected) + allPhotos.filterIndexed { i, _ -> i != activePhotoIndex }
+            else allPhotos
+          }
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(240.dp)
+              .clip(MaterialTheme.shapes.medium)
+              .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+              .clickable {
+                if (videoUrl != null && isYoutubeVideo) {
+                  IntentHelpers.openUrlExternal(context, videoUrl, strings.noAppError)
+                } else {
+                  onOpenPhotoViewer(allPhotos, activePhotoIndex, title)
+                }
               }
-            Box(
-              modifier =
-                Modifier.fillMaxWidth()
-                  .height(240.dp)
-                  .clip(MaterialTheme.shapes.medium)
-                  .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                  .clickable {
-                    if (videoUrl != null && isYoutubeVideo) {
-                      IntentHelpers.openUrlExternal(context, videoUrl, strings.noAppError)
-                    } else {
-                      viewerStartIndex = activePhotoIndex
-                    }
-                  }
-                  .testTag("news_detail_primary_photo")
-            ) {
+              .testTag("news_detail_primary_photo")
+        ) {
               NewsPostPhoto(
                 photoCandidates = orderedCandidates,
                 contentDescription = title,
@@ -1355,65 +1319,42 @@ internal fun NewsPostDetailDialog(
             )
           }
 
-          NewsPostSocialSection(
-            newsKey = newsKey,
-            summary = socialSummary,
-            currentUser = currentUser,
-            isBusyLike = isBusyLike,
-            isSubmittingComment = isSubmittingComment,
-            socialError = socialError,
-            strings = strings,
-            onToggleLike = onToggleLike,
-            onRequireSignIn = onRequireSignIn,
-            onAddComment = onAddComment,
-            onUpdateComment = onUpdateComment,
-            onDeleteComment = onDeleteComment,
-            onDismissSocialError = onDismissSocialError,
-          )
-        }
-
-        HorizontalDivider()
-
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          IconButton(
-            onClick = {
-              IntentHelpers.shareUrl(
-                context = context,
-                title = title,
-                url = videoUrl ?: item.articleUrl,
-                errorMsg = strings.noAppError,
-              )
-            },
-            modifier = Modifier.minimumInteractiveComponentSize(),
-          ) {
-            Icon(
-              imageVector = Icons.Filled.Share,
-              contentDescription = strings.shareLink,
-              tint = MaterialTheme.colorScheme.primary,
-            )
+      NewsPostSocialSection(
+        newsKey = newsKey,
+        summary = socialSummary,
+        currentUser = currentUser,
+        isBusyLike = isBusyLike,
+        isSubmittingComment = isSubmittingComment,
+        socialError = socialError,
+        strings = strings,
+        onToggleLike = { currentlyLiked ->
+          if (currentUser == null) {
+            showSignInPromptDialog = true
+          } else {
+            onToggleLike(currentlyLiked)
           }
-          Button(
-            onClick = onDismiss,
-            modifier = Modifier.minimumInteractiveComponentSize(),
-          ) {
-            Text(text = strings.closePostBtn)
-          }
-        }
-      }
+        },
+        onRequireSignIn = { showSignInPromptDialog = true },
+        onAddComment = onAddComment,
+        onUpdateComment = onUpdateComment,
+        onDeleteComment = onDeleteComment,
+        onDismissSocialError = onDismissSocialError,
+      )
+
+      Spacer(modifier = Modifier.height(16.dp))
     }
   }
 
-  viewerStartIndex?.let { startIndex ->
-    FullScreenPhotoViewerDialog(
-      photos = allPhotos,
-      initialIndex = startIndex,
-      title = title,
-      closeLabel = strings.closePostBtn,
-      onDismiss = { viewerStartIndex = null },
+  if (showSignInPromptDialog && currentUser == null) {
+    NewsSocialSignInDialog(
+      strings = strings,
+      isSigningIn = isGoogleSigningIn,
+      errorMsg = googleSignInError,
+      onSignInClick = { triggerGoogleSignIn() },
+      onDismiss = {
+        showSignInPromptDialog = false
+        googleSignInError = null
+      },
     )
   }
 }
@@ -1486,13 +1427,14 @@ private fun InAppDirectVideoPlayer(
 }
 
 @Composable
-private fun FullScreenPhotoViewerDialog(
+internal fun FullScreenPhotoViewerScreen(
   photos: List<String>,
   initialIndex: Int,
   title: String,
   closeLabel: String,
   onDismiss: () -> Unit,
 ) {
+  BackHandler(onBack = onDismiss)
   if (photos.isEmpty()) return
   val pagerState =
     rememberPagerState(
@@ -1500,94 +1442,92 @@ private fun FullScreenPhotoViewerDialog(
       pageCount = { photos.size },
     )
 
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
+  Box(
+    modifier =
+      Modifier.fillMaxSize()
+        .background(Color.Black)
+        .testTag("full_screen_photo_viewer"),
   ) {
-    Box(
-      modifier =
-        Modifier.fillMaxSize()
-          .background(Color.Black)
-          .testTag("full_screen_photo_viewer"),
-    ) {
-      HorizontalPager(
-        state = pagerState,
-        modifier = Modifier.fillMaxSize(),
-      ) { page ->
-        var scale by remember(page) { mutableFloatStateOf(1f) }
-        var offset by remember(page) { mutableStateOf(Offset.Zero) }
-        Box(
+    HorizontalPager(
+      state = pagerState,
+      modifier = Modifier.fillMaxSize(),
+    ) { page ->
+      var scale by remember(page) { mutableFloatStateOf(1f) }
+      var offset by remember(page) { mutableStateOf(Offset.Zero) }
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .pointerInput(page) {
+              detectTapGestures(
+                onDoubleTap = {
+                  if (scale > 1.05f) {
+                    scale = 1f
+                    offset = Offset.Zero
+                  } else {
+                    scale = 2.2f
+                  }
+                }
+              )
+            }
+            .pointerInput(page) {
+              detectTransformGestures { _, pan, zoom, _ ->
+                val newScale = (scale * zoom).coerceIn(1f, 4f)
+                scale = newScale
+                offset = if (newScale > 1.02f) offset + pan else Offset.Zero
+              }
+            },
+        contentAlignment = Alignment.Center,
+      ) {
+        NewsPostPhoto(
+          photoCandidates = listOf(photos[page]),
+          contentDescription = "$title (${page + 1})",
+          fallbackLabel = title,
+          contentScale = ContentScale.Fit,
+          darkBackdrop = true,
           modifier =
             Modifier.fillMaxSize()
-              .pointerInput(page) {
-                detectTapGestures(
-                  onDoubleTap = {
-                    if (scale > 1.05f) {
-                      scale = 1f
-                      offset = Offset.Zero
-                    } else {
-                      scale = 2.2f
-                    }
-                  }
-                )
-              }
-              .pointerInput(page) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                  val newScale = (scale * zoom).coerceIn(1f, 4f)
-                  scale = newScale
-                  offset = if (newScale > 1.02f) offset + pan else Offset.Zero
-                }
-              },
-          contentAlignment = Alignment.Center,
-        ) {
-          NewsPostPhoto(
-            photoCandidates = listOf(photos[page]),
-            contentDescription = "$title (${page + 1})",
-            fallbackLabel = title,
-            contentScale = ContentScale.Fit,
-            darkBackdrop = true,
-            modifier =
-              Modifier.fillMaxSize()
-                .graphicsLayer(
-                  scaleX = scale,
-                  scaleY = scale,
-                  translationX = offset.x,
-                  translationY = offset.y,
-                ),
-          )
-        }
+              .graphicsLayer(
+                scaleX = scale,
+                scaleY = scale,
+                translationX = offset.x,
+                translationY = offset.y,
+              ),
+        )
       }
+    }
 
-      Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+    Row(
+      modifier =
+        Modifier.fillMaxWidth()
+          .windowInsetsPadding(WindowInsets.safeDrawing)
+          .padding(horizontal = 16.dp, vertical = 14.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Surface(
+        color = Color.Black.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(50),
       ) {
-        Surface(
-          color = Color.Black.copy(alpha = 0.6f),
-          shape = RoundedCornerShape(50),
-        ) {
-          Text(
-            text = "${pagerState.currentPage + 1} / ${photos.size}",
-            style = MaterialTheme.typography.labelLarge,
-            color = Color.White,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-          )
-        }
-        IconButton(
-          onClick = onDismiss,
-          modifier =
-            Modifier.minimumInteractiveComponentSize()
-              .clip(CircleShape)
-              .background(Color.Black.copy(alpha = 0.6f))
-              .testTag("photo_viewer_close_btn"),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.Close,
-            contentDescription = closeLabel,
-            tint = Color.White,
-          )
-        }
+        Text(
+          text = "${pagerState.currentPage + 1} / ${photos.size}",
+          style = MaterialTheme.typography.labelLarge,
+          color = Color.White,
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
+      }
+      IconButton(
+        onClick = onDismiss,
+        modifier =
+          Modifier.minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.6f))
+            .testTag("photo_viewer_close_btn"),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Close,
+          contentDescription = closeLabel,
+          tint = Color.White,
+        )
       }
     }
   }

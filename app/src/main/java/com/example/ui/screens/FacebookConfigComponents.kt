@@ -6,12 +6,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -51,8 +50,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.data.SchoolRepository
 import com.example.ui.AppStrings
 import com.example.ui.IntentHelpers
@@ -340,48 +337,31 @@ fun FacebookAutoConfigSection(
 }
 
 @Composable
-fun FacebookAutoConfigDialog(
+fun FacebookAutoConfigScreen(
   uiState: MainUiState,
   strings: AppStrings,
   onSaveConfig: (pageIdInput: String, tokenInput: String) -> Unit,
   onResetConfig: () -> Unit,
-  onDismiss: () -> Unit,
+  onBack: () -> Unit,
 ) {
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
+  FullScreenPageScaffold(
+    title = strings.fbAutoConfigTitle,
+    subtitle = strings.fbAutoConfigSubtitle,
+    backContentDescription = strings.closePostBtn,
+    onBack = onBack,
+    screenTestTag = "fb_config_screen",
+    backButtonTestTag = "fb_config_close_btn",
   ) {
-    Surface(
-      modifier =
-        Modifier.widthIn(max = 560.dp)
-          .fillMaxWidth()
-          .padding(horizontal = 16.dp, vertical = 20.dp),
-      shape = MaterialTheme.shapes.extraLarge,
-      tonalElevation = 6.dp,
+    Column(
+      modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Column(
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        FacebookAutoConfigSection(
-          uiState = uiState,
-          strings = strings,
-          onSaveConfig = onSaveConfig,
-          onResetConfig = onResetConfig,
-        )
-        HorizontalDivider()
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.End,
-        ) {
-          TextButton(
-            onClick = onDismiss,
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("fb_config_close_btn"),
-          ) {
-            Text(text = strings.closePostBtn)
-          }
-        }
-      }
+      FacebookAutoConfigSection(
+        uiState = uiState,
+        strings = strings,
+        onSaveConfig = onSaveConfig,
+        onResetConfig = onResetConfig,
+      )
     }
   }
 }

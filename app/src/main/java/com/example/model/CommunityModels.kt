@@ -24,6 +24,9 @@ data class UserRegistration(
   val gender: String = "",
   val schoolClass: String = "",
   val teachingSubject: String = "",
+  val iin: String = "",
+  val experienceYears: String = "",
+  val linkedTeacherId: Int? = null,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -45,6 +48,9 @@ data class UserDirectoryEntry(
   val gender: String = "",
   val schoolClass: String = "",
   val teachingSubject: String = "",
+  val iin: String = "",
+  val experienceYears: String = "",
+  val linkedTeacherId: Int? = null,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -63,6 +69,8 @@ data class RegistrationFormInput(
   val gender: String = "",
   val schoolClass: String = "",
   val teachingSubject: String = "",
+  val iin: String = "",
+  val experienceYears: String = "",
 )
 
 @Keep

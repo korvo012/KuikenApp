@@ -970,17 +970,71 @@ class SchoolLogicTest {
       section.variants.forEachIndexed { idx, variant ->
         assertEquals(idx + 1, variant.variantNumber)
         assertTrue(variant.questions.isNotEmpty())
-        variant.questions.forEach { q ->
+        when (section.id) {
+          "reading_lit", "math_lit" -> assertEquals(10, variant.questions.size)
+          "history_kz" -> assertEquals(20, variant.questions.size)
+          "general" -> assertEquals(20, variant.questions.size)
+          else -> assertEquals(40, variant.questions.size)
+        }
+        variant.questions.forEachIndexed { qIdx, q ->
           val normalized = q.question.replace(Regex("\\s+"), " ").trim().lowercase()
           assertTrue(
             "Duplicate question in ${section.id}: ${q.question}",
             seenQuestions.add(normalized),
           )
-          assertTrue(q.options.size >= 4)
+          val isProfileMulti =
+            section.id !in setOf("reading_lit", "math_lit", "history_kz", "general") &&
+              qIdx in 30..34
+          if (isProfileMulti) {
+            assertEquals(6, q.options.size)
+            assertTrue(q.isMultipleChoice)
+            assertEquals(2, q.points)
+            assertTrue(q.correctIndices.isNotEmpty())
+            assertTrue(q.correctIndices.all { it in q.options.indices })
+          } else {
+            assertEquals(4, q.options.size)
+            assertFalse(q.isMultipleChoice)
+            assertEquals(1, q.points)
+          }
           assertTrue(q.correctIndex in q.options.indices)
         }
       }
     }
+
+    val stdV1 =
+      com.example.data.ClubsDataRepository.buildGeneralEntVariant(
+        sections = sections,
+        track = com.example.model.EntGeneralTrack.STANDARD,
+        pair = com.example.data.ClubsDataRepository.entProfilePairs.first(),
+        variantNumber = 1,
+      )
+    assertEquals(120, stdV1.questions.size)
+    assertEquals(130, stdV1.questions.sumOf { it.points })
+    assertEquals(10, stdV1.questions.count { it.subjectId == "reading_lit" })
+    assertEquals(10, stdV1.questions.count { it.subjectId == "math_lit" })
+    assertEquals(20, stdV1.questions.count { it.subjectId == "history_kz" })
+    assertEquals(40, stdV1.questions.count { it.subjectId == "math" })
+    assertEquals(40, stdV1.questions.count { it.subjectId == "physics" })
+
+    val creativeV30 =
+      com.example.data.ClubsDataRepository.buildGeneralEntVariant(
+        sections = sections,
+        track = com.example.model.EntGeneralTrack.CREATIVE,
+        pair = null,
+        variantNumber = 30,
+      )
+    assertEquals(30, creativeV30.questions.size)
+    assertEquals(30, creativeV30.questions.sumOf { it.points })
+    assertEquals(10, creativeV30.questions.count { it.subjectId == "reading_lit" })
+    assertEquals(20, creativeV30.questions.count { it.subjectId == "history_kz" })
+
+    val multiQ = stdV1.questions.first { it.isMultipleChoice }
+    val correctSet = multiQ.correctIndices.toSet()
+    assertEquals(2, com.example.data.ClubsDataRepository.scoreQuestion(multiQ, correctSet))
+    val oneLess = if (correctSet.size > 1) correctSet.drop(1).toSet() else correctSet + ((0..5).first { it !in correctSet })
+    assertEquals(1, com.example.data.ClubsDataRepository.scoreQuestion(multiQ, oneLess))
+    val wrongOnly = setOf((0..5).first { it !in correctSet })
+    assertEquals(0, com.example.data.ClubsDataRepository.scoreQuestion(multiQ, wrongOnly))
 
     val catalog = com.example.data.OlympiadBooksCatalog.subjects
     assertTrue(catalog.size >= 8)
@@ -1387,5 +1441,111 @@ class SchoolLogicTest {
     assertTrue(achievements.highlights.size >= 3)
     assertTrue(stringsFor(AppLanguage.KK).filterAchievements.isNotBlank())
     assertTrue(stringsFor(AppLanguage.RU).filterAchievements.isNotBlank())
+  }
+
+  @Test
+  fun teacherProfileIin_normalizesMasksAndMergesMatchingTeacherAccounts() {
+    assertEquals("900101300112", com.example.data.TeacherProfileHelper.normalizeIin("900101-300112 abc"))
+    assertTrue(com.example.data.TeacherProfileHelper.isValidIin("900101300112"))
+    assertFalse(com.example.data.TeacherProfileHelper.isValidIin("90010130011"))
+    assertEquals("900101••••••", com.example.data.TeacherProfileHelper.maskIin("900101300112"))
+
+    val repo = ClassScheduleRepository()
+    val schoolRepo = SchoolRepository()
+    val jsonFile =
+      listOf(
+          File("src/main/assets/class_schedules.json"),
+          File("app/src/main/assets/class_schedules.json"),
+        )
+        .first { it.exists() }
+    val bundle = repo.parseClassScheduleBundle(jsonFile.readText(Charsets.UTF_8))
+    val teachers =
+      repo.buildTeacherSchedules(bundle, schoolRepo.firstShiftPeriods, schoolRepo.secondShiftPeriods)
+
+    val akhmetova = teachers.first { it.teacherId == 29 }
+    val withIin =
+      com.example.data.ScheduleMutationHelper.upsertTeacher(
+        current = teachers,
+        teacherId = akhmetova.teacherId,
+        name = akhmetova.teacherName,
+        defaultRoom = akhmetova.defaultRoom,
+        homeroomClass = akhmetova.homeroomClass,
+        fullName = "Ахметова Нұргүл Болатқызы",
+        experienceYears = "14",
+        iin = "880512400321",
+      )
+    val editedTeacher = withIin.first { it.teacherId == 29 }
+    assertEquals(
+      "Ахметова Нұргүл Болатқызы",
+      com.example.data.TeacherProfileHelper.resolvedFullName(editedTeacher),
+    )
+    assertEquals(
+      "14 жыл",
+      com.example.data.TeacherProfileHelper.resolvedExperience(editedTeacher, AppLanguage.KK),
+    )
+    assertEquals(
+      "14 лет",
+      com.example.data.TeacherProfileHelper.resolvedExperience(editedTeacher, AppLanguage.RU),
+    )
+    assertTrue(com.example.data.TeacherProfileHelper.hasDirectIin(editedTeacher))
+
+    val teacherAccountMatchingIin =
+      LocalRegistrationRecord(
+        userId = "local_teacher_29",
+        fullName = "Ахметова Нұргүл Болатқызы",
+        phone = "+7 702 111 22 33",
+        login = "nurgul_a",
+        passwordHash = "hash",
+        email = "nurgul@kuiken.edu.kz",
+        roleLabel = "Мұғалім",
+        areaName = "Бейнеу",
+        latitude = 0.0,
+        longitude = 0.0,
+        isLoggedIn = true,
+        teachingSubject = "Математика",
+        iin = "880512400321",
+        experienceYears = "15",
+      )
+    val (mergedList, matchedId) =
+      com.example.data.ScheduleMutationHelper.linkOrCreateTeacherByAccount(
+        withIin,
+        teacherAccountMatchingIin,
+      )
+    assertEquals(29, matchedId)
+    val mergedTeacher = mergedList.first { it.teacherId == 29 }
+    assertEquals("local_teacher_29", mergedTeacher.linkedUserId)
+    assertEquals("+7 702 111 22 33", mergedTeacher.phone)
+    assertEquals("nurgul@kuiken.edu.kz", mergedTeacher.email)
+    assertEquals("15", mergedTeacher.experienceYears)
+    // Timetable slots preserved after merge
+    assertTrue(mergedTeacher.totalWeeklyLessons > 0)
+
+    val brandNewTeacherAccount =
+      LocalRegistrationRecord(
+        userId = "local_teacher_new",
+        fullName = "Сәрсенов Ерлан Қайратұлы",
+        phone = "+7 705 999 00 11",
+        login = "erlan_s",
+        passwordHash = "hash",
+        email = "erlan@kuiken.edu.kz",
+        roleLabel = "Мұғалім",
+        areaName = "Шағырлы",
+        latitude = 0.0,
+        longitude = 0.0,
+        isLoggedIn = true,
+        teachingSubject = "Физика",
+        iin = "950318300456",
+        experienceYears = "6",
+      )
+    val (withNewTeacher, createdId) =
+      com.example.data.ScheduleMutationHelper.linkOrCreateTeacherByAccount(
+        mergedList,
+        brandNewTeacherAccount,
+      )
+    assertNotNull(createdId)
+    val createdTeacher = withNewTeacher.first { it.teacherId == createdId }
+    assertEquals("Сәрсенов Ерлан Қайратұлы", com.example.data.TeacherProfileHelper.resolvedFullName(createdTeacher))
+    assertEquals("950318300456", createdTeacher.iin)
+    assertEquals("local_teacher_new", createdTeacher.linkedUserId)
   }
 }

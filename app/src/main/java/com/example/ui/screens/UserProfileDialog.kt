@@ -6,13 +6,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,13 +25,13 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Class
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -42,6 +41,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,8 +75,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.example.data.TeacherProfileHelper
 import com.example.model.UserRegistration
 import com.example.ui.AppStrings
 import com.example.ui.MainUiState
@@ -84,7 +83,7 @@ import com.example.ui.PasswordChangeUiState
 import com.google.firebase.auth.FirebaseUser
 
 @Composable
-fun UserProfileDialog(
+fun UserProfileScreen(
   uiState: MainUiState,
   currentUser: FirebaseUser?,
   cloudProfile: UserRegistration?,
@@ -95,6 +94,7 @@ fun UserProfileDialog(
   onResetPasswordChangeState: () -> Unit,
   onClearTestHistory: (String) -> Unit,
   onSignOut: () -> Unit,
+  onOpenTeacherProfile: (Int) -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   DisposableEffect(Unit) {
@@ -184,6 +184,53 @@ fun UserProfileDialog(
         ?: ""
     }
 
+  val resolvedIin =
+    remember(cloudProfile, localReg) {
+      TeacherProfileHelper.normalizeIin(
+        cloudProfile?.iin?.takeIf { it.isNotBlank() }
+          ?: localReg?.iin.orEmpty()
+      )
+    }
+
+  val resolvedExperience =
+    remember(cloudProfile, localReg) {
+      cloudProfile?.experienceYears?.takeIf { it.isNotBlank() }
+        ?: localReg?.experienceYears?.takeIf { it.isNotBlank() }
+        ?: ""
+    }
+
+  val matchedTeacherId =
+    remember(
+      uiState.teacherSchedules,
+      activeUserId,
+      cloudProfile,
+      localReg,
+      resolvedIin,
+    ) {
+      val explicitId = cloudProfile?.linkedTeacherId ?: localReg?.linkedTeacherId
+      when {
+        explicitId != null && uiState.teacherSchedules.any { it.teacherId == explicitId } -> explicitId
+        activeUserId.isNotBlank() ->
+          uiState.teacherSchedules.firstOrNull { it.linkedUserId == activeUserId }?.teacherId
+            ?: if (resolvedIin.length == 12) {
+              uiState.teacherSchedules.firstOrNull {
+                TeacherProfileHelper.normalizeIin(it.iin.orEmpty()) == resolvedIin
+              }?.teacherId
+            } else null
+        resolvedIin.length == 12 ->
+          uiState.teacherSchedules.firstOrNull {
+            TeacherProfileHelper.normalizeIin(it.iin.orEmpty()) == resolvedIin
+          }?.teacherId
+        else -> null
+      }
+    }
+
+  val isIinMerged =
+    resolvedIin.length == 12 &&
+      (matchedTeacherId != null ||
+        localReg?.linkedTeacherId != null ||
+        cloudProfile?.linkedTeacherId != null)
+
   val authMethodText =
     when {
       currentUser != null -> strings.profileAuthMethodGoogle
@@ -201,137 +248,96 @@ fun UserProfileDialog(
       }
     }
 
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
+  FullScreenPageScaffold(
+    title = strings.profileTitle,
+    backContentDescription = strings.closePostBtn,
+    onBack = onDismiss,
+    screenTestTag = "user_profile_dialog",
+    backButtonTestTag = "profile_close_btn",
   ) {
-    Surface(
-      shape = MaterialTheme.shapes.extraLarge,
-      tonalElevation = 6.dp,
-      color = MaterialTheme.colorScheme.surface,
-      modifier =
-        Modifier.fillMaxWidth()
-          .padding(horizontal = 14.dp, vertical = 20.dp)
-          .widthIn(max = 560.dp)
-          .heightIn(max = 700.dp)
-          .testTag("user_profile_dialog"),
-    ) {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        // Header Bar
-        Row(
-          modifier =
-            Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 14.dp, bottom = 10.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
+    Column(modifier = Modifier.fillMaxSize()) {
+      // Segmented Tabs
+      SingleChoiceSegmentedButtonRow(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+      ) {
+        SegmentedButton(
+          selected = selectedTab == 0,
+          onClick = { selectedTab = 0 },
+          shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_info"),
         ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.weight(1f),
-          ) {
-            Icon(
-              imageVector = Icons.Filled.Person,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-              text = strings.profileTitle,
-              style = MaterialTheme.typography.titleLarge,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-          IconButton(
-            onClick = onDismiss,
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("profile_close_btn"),
-          ) {
-            Icon(
-              imageVector = Icons.Filled.Close,
-              contentDescription = strings.closePostBtn,
-            )
-          }
-        }
-
-        // Segmented Tabs
-        SingleChoiceSegmentedButtonRow(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        ) {
-          SegmentedButton(
-            selected = selectedTab == 0,
-            onClick = { selectedTab = 0 },
-            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_info"),
-          ) {
-            Text(
-              text = strings.profileTabInfo,
-              maxLines = 1,
-              softWrap = false,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-          SegmentedButton(
-            selected = selectedTab == 1,
-            onClick = { selectedTab = 1 },
-            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_results"),
-          ) {
-            Text(
-              text = strings.profileTabResults(userResultsCount),
-              maxLines = 1,
-              softWrap = false,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-        HorizontalDivider()
-
-        if (selectedTab == 0) {
-          ProfileInfoTabContent(
-            avatarInitials = avatarInitials,
-            resolvedName = resolvedName,
-            resolvedLogin = resolvedLogin,
-            resolvedPhone = resolvedPhone,
-            resolvedEmail = resolvedEmail,
-            resolvedRole = resolvedRole,
-            resolvedArea = resolvedArea,
-            resolvedBirthDate = resolvedBirthDate,
-            resolvedGender = resolvedGender,
-            resolvedSchoolClass = resolvedSchoolClass,
-            resolvedTeachingSubject = resolvedTeachingSubject,
-            authMethodText = authMethodText,
-            isAdmin = uiState.isAdmin,
-            isGoogleUser = currentUser != null,
-            isLocalEditableAccount = isLocalEditableAccount,
-            localUserId = localReg?.userId.orEmpty(),
-            strings = strings,
-            passwordChangeState = passwordChangeState,
-            onChangeLocalPassword = onChangeLocalPassword,
-            onResetPasswordChangeState = onResetPasswordChangeState,
-            onSignOut = {
-              onSignOut()
-              onDismiss()
-            },
-            modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+          Text(
+            text = strings.profileTabInfo,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
           )
-        } else {
-          Box(
-            modifier =
-              Modifier.fillMaxWidth()
-                .heightIn(min = 320.dp, max = 540.dp)
-                .testTag("profile_results_container"),
-          ) {
-            EntTestHistoryView(
-              history = uiState.testHistory,
-              activeUserId = activeUserId,
-              language = uiState.language,
-              strings = strings,
-              onClearHistory = onClearTestHistory,
-              modifier = Modifier.fillMaxWidth(),
-            )
-          }
+        }
+        SegmentedButton(
+          selected = selectedTab == 1,
+          onClick = { selectedTab = 1 },
+          shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_results"),
+        ) {
+          Text(
+            text = strings.profileTabResults(userResultsCount),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+
+      HorizontalDivider()
+
+      if (selectedTab == 0) {
+        ProfileInfoTabContent(
+          avatarInitials = avatarInitials,
+          resolvedName = resolvedName,
+          resolvedLogin = resolvedLogin,
+          resolvedPhone = resolvedPhone,
+          resolvedEmail = resolvedEmail,
+          resolvedRole = resolvedRole,
+          resolvedArea = resolvedArea,
+          resolvedBirthDate = resolvedBirthDate,
+          resolvedGender = resolvedGender,
+          resolvedSchoolClass = resolvedSchoolClass,
+          resolvedTeachingSubject = resolvedTeachingSubject,
+          resolvedIin = resolvedIin,
+          resolvedExperience = resolvedExperience,
+          matchedTeacherId = matchedTeacherId,
+          isIinMerged = isIinMerged,
+          authMethodText = authMethodText,
+          isAdmin = uiState.isAdmin,
+          isGoogleUser = currentUser != null,
+          isLocalEditableAccount = isLocalEditableAccount,
+          localUserId = localReg?.userId.orEmpty(),
+          strings = strings,
+          passwordChangeState = passwordChangeState,
+          onChangeLocalPassword = onChangeLocalPassword,
+          onResetPasswordChangeState = onResetPasswordChangeState,
+          onOpenTeacherProfile = onOpenTeacherProfile,
+          onSignOut = {
+            onSignOut()
+            onDismiss()
+          },
+          modifier = Modifier.fillMaxWidth().weight(1f),
+        )
+      } else {
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .weight(1f)
+              .testTag("profile_results_container"),
+        ) {
+          EntTestHistoryView(
+            history = uiState.testHistory,
+            activeUserId = activeUserId,
+            language = uiState.language,
+            strings = strings,
+            onClearHistory = onClearTestHistory,
+            modifier = Modifier.fillMaxSize(),
+          )
         }
       }
     }
@@ -351,6 +357,10 @@ private fun ProfileInfoTabContent(
   resolvedGender: String,
   resolvedSchoolClass: String,
   resolvedTeachingSubject: String,
+  resolvedIin: String,
+  resolvedExperience: String,
+  matchedTeacherId: Int?,
+  isIinMerged: Boolean,
   authMethodText: String,
   isAdmin: Boolean,
   isGoogleUser: Boolean,
@@ -360,6 +370,7 @@ private fun ProfileInfoTabContent(
   passwordChangeState: PasswordChangeUiState,
   onChangeLocalPassword: (String, String, String, String) -> Unit,
   onResetPasswordChangeState: () -> Unit,
+  onOpenTeacherProfile: (Int) -> Unit,
   onSignOut: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -515,6 +526,59 @@ private fun ProfileInfoTabContent(
             label = strings.teacherSubjectLabel.substringBefore(" ("),
             value = resolvedTeachingSubject,
           )
+        }
+        if (resolvedExperience.isNotBlank()) {
+          ProfileDataRow(
+            icon = Icons.Filled.School,
+            label = strings.teacherExperienceLabel,
+            value = resolvedExperience,
+          )
+        }
+        if (resolvedIin.isNotBlank()) {
+          ProfileDataRow(
+            icon = Icons.Filled.Badge,
+            label = strings.teacherIinLabel,
+            value = resolvedIin,
+          )
+        }
+        if (isIinMerged) {
+          Surface(
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.fillMaxWidth().testTag("profile_iin_merged_badge"),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.VerifiedUser,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+              )
+              Text(
+                text = strings.iinMergedBadge,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+          }
+        }
+        if (matchedTeacherId != null) {
+          FilledTonalButton(
+            onClick = { onOpenTeacherProfile(matchedTeacherId) },
+            modifier =
+              Modifier.fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("profile_open_teacher_btn"),
+          ) {
+            Icon(Icons.Filled.Person, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(text = strings.openMyTeacherProfileBtn)
+          }
         }
         ProfileDataRow(
           icon = Icons.Filled.CalendarMonth,

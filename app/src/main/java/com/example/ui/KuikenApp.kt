@@ -52,6 +52,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -80,19 +83,32 @@ import com.example.data.GoogleAuthHelper
 import com.example.data.NewsSocialRepository
 import com.example.model.KuikenGeoDefaults
 import com.example.model.MapPin
+import com.example.model.SchoolLifeCategory
+import com.example.model.SchoolNewsItem
 import com.example.model.UserDirectoryEntry
 import com.example.model.UserRegistration
 import com.example.ui.theme.KazakhOrnamentBackground
 import com.example.ui.theme.LocalResponsiveUiSpec
 import com.example.ui.theme.isKuikenDarkTheme
+import com.example.ui.screens.ClubsModuleScreen
 import com.example.ui.screens.ContactsScreen
+import com.example.ui.screens.EditTeacherProfileScreen
+import com.example.ui.screens.FacebookAutoConfigScreen
+import com.example.ui.screens.FullScreenMapScreen
+import com.example.ui.screens.FullScreenPage
+import com.example.ui.screens.FullScreenPhotoViewerScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.InAppPdfViewerScreen
 import com.example.ui.screens.NewsFeedScreen
+import com.example.ui.screens.NewsPostDetailScreen
+import com.example.ui.screens.PasswordRecoveryScreen
 import com.example.ui.screens.PortalBrowserScreen
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.SchoolLifeScreen
-import com.example.ui.screens.UserProfileDialog
-import com.example.ui.screens.UsersDatabaseDialog
+import com.example.ui.screens.SchoolSearchScreen
+import com.example.ui.screens.TeacherProfileScreen
+import com.example.ui.screens.UserProfileScreen
+import com.example.ui.screens.UsersDatabaseScreen
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -150,6 +166,7 @@ fun KuikenApp(
   val recoveryState by viewModel.recoveryState.collectAsStateWithLifecycle()
   val passwordChangeState by viewModel.passwordChangeState.collectAsStateWithLifecycle()
   val cloudNonAdminPurgeDone by viewModel.cloudNonAdminPurgeDone.collectAsStateWithLifecycle()
+  val iinMergeMessage by viewModel.iinMergeMessage.collectAsStateWithLifecycle()
   val strings = stringsFor(uiState.language)
   val isRegisteredUser =
     currentUser != null || uiState.isAdmin || uiState.localRegistration?.isLoggedIn == true
@@ -162,9 +179,23 @@ fun KuikenApp(
   val activeUserId =
     currentUser?.uid
       ?: uiState.localRegistration?.takeIf { it.isLoggedIn }?.userId.orEmpty()
-  var showProfileDialog by rememberSaveable { mutableStateOf(false) }
-  var showUsersDatabaseDialog by rememberSaveable { mutableStateOf(false) }
+
+  val fullScreenStack = remember { mutableStateListOf<FullScreenPage>() }
+  fun pushPage(page: FullScreenPage) {
+    fullScreenStack.add(page)
+  }
+  fun popPage() {
+    if (fullScreenStack.isNotEmpty()) {
+      fullScreenStack.removeAt(fullScreenStack.lastIndex)
+    }
+  }
+
   var isDeletingAllUsers by rememberSaveable { mutableStateOf(false) }
+  var pdfCacheRefreshNonce by remember { mutableIntStateOf(0) }
+  var showTeachersTab by rememberSaveable { mutableStateOf(false) }
+  var teacherSearchQuery by rememberSaveable { mutableStateOf("") }
+  var teacherWeekdayIndex by rememberSaveable { mutableIntStateOf(uiState.selectedWeekdayIndex) }
+  var isTeacherFullWeekMode by rememberSaveable { mutableStateOf(true) }
 
   val signedInGoogleUser = currentUser
   val sharedCommunityVm: CommunityViewModel? =
@@ -196,8 +227,9 @@ fun KuikenApp(
     sharedCommunityVm?.currentUserProfile?.collectAsStateWithLifecycle()?.value
   val cloudProfile: UserRegistration? =
     (cloudProfileState as? FirestoreStreamState.Success)?.data
+  val isShowingUsersDb = fullScreenStack.lastOrNull() is FullScreenPage.UsersDatabase
   val cloudDirState =
-    if (showUsersDatabaseDialog && isVerifiedCloudAdmin) {
+    if (isShowingUsersDb && isVerifiedCloudAdmin) {
       sharedCommunityVm?.userDirectory?.collectAsStateWithLifecycle()?.value
     } else {
       null
@@ -205,7 +237,7 @@ fun KuikenApp(
   val cloudDirectory: List<UserDirectoryEntry> =
     (cloudDirState as? FirestoreStreamState.Success)?.data ?: emptyList()
   val cloudPinsState =
-    if (showUsersDatabaseDialog && isVerifiedCloudAdmin) {
+    if (isShowingUsersDb && isVerifiedCloudAdmin) {
       sharedCommunityVm?.mapPins?.collectAsStateWithLifecycle()?.value
     } else {
       null
@@ -223,6 +255,13 @@ fun KuikenApp(
     }
   }
 
+  LaunchedEffect(iinMergeMessage) {
+    iinMergeMessage?.let { msg ->
+      Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+      viewModel.dismissIinMergeMessage()
+    }
+  }
+
   LaunchedEffect(signedInGoogleUser?.uid, isVerifiedCloudAdmin, cloudNonAdminPurgeDone) {
     if (isVerifiedCloudAdmin && cloudNonAdminPurgeDone == false && sharedCommunityVm != null) {
       sharedCommunityVm.deleteAllNonAdminCloudUsers { res ->
@@ -235,10 +274,12 @@ fun KuikenApp(
 
   LaunchedEffect(isRegisteredUser, canAccessUsersDatabase) {
     if (!isRegisteredUser) {
-      showProfileDialog = false
+      fullScreenStack.removeAll { it is FullScreenPage.Profile }
     }
     if (!canAccessUsersDatabase) {
-      showUsersDatabaseDialog = false
+      fullScreenStack.removeAll {
+        it is FullScreenPage.UsersDatabase || it is FullScreenPage.FacebookConfig
+      }
     }
   }
 
@@ -313,9 +354,64 @@ fun KuikenApp(
     }
 
   // Return to Home on system Back from secondary tabs
-  BackHandler(enabled = uiState.activeDestination != AppDestination.HOME) {
+  BackHandler(
+    enabled = fullScreenStack.isEmpty() && uiState.activeDestination != AppDestination.HOME
+  ) {
     viewModel.selectDestination(AppDestination.HOME)
   }
+
+  val isNewsActiveOrDetail =
+    uiState.activeDestination == AppDestination.NEWS ||
+      fullScreenStack.any { it is FullScreenPage.NewsDetail }
+  val sharedNewsSocialVm: NewsSocialViewModel? =
+    if (signedInGoogleUser != null && isNewsActiveOrDetail) {
+      val appContext = context.applicationContext
+      key(signedInGoogleUser.uid) {
+        viewModel(
+          key = "news_social_${signedInGoogleUser.uid}",
+          factory =
+            viewModelFactory {
+              initializer {
+                val db =
+                  FirebaseFirestore.getInstance(
+                    appContext.getString(R.string.firestore_database_id)
+                  )
+                NewsSocialViewModel(
+                  socialRepository = NewsSocialRepository(db = db),
+                  communityRepository = CommunityRepository(db = db),
+                  currentUserId = signedInGoogleUser.uid,
+                )
+              }
+            },
+        )
+      }
+    } else {
+      null
+    }
+  val sharedSocialStream =
+    sharedNewsSocialVm?.socialByNewsId?.collectAsStateWithLifecycle()?.value
+  val sharedSocialProfileStream =
+    sharedNewsSocialVm?.currentUserProfile?.collectAsStateWithLifecycle()?.value
+  val sharedBusyKeys =
+    sharedNewsSocialVm?.busyNewsKeys?.collectAsStateWithLifecycle()?.value ?: emptySet()
+  val sharedIsSubmittingComment =
+    sharedNewsSocialVm?.isSubmittingComment?.collectAsStateWithLifecycle()?.value ?: false
+  val sharedSocialActionError =
+    sharedNewsSocialVm?.actionError?.collectAsStateWithLifecycle()?.value
+  val sharedSocialMap =
+    (sharedSocialStream as? FirestoreStreamState.Success)?.data ?: emptyMap()
+  val sharedSocialError =
+    sharedSocialActionError ?: (sharedSocialStream as? FirestoreStreamState.Error)?.message
+  val sharedNewsUserProfile =
+    (sharedSocialProfileStream as? FirestoreStreamState.Success)?.data
+  val fallbackNewsName =
+    signedInGoogleUser?.displayName?.takeIf { it.isNotBlank() }
+      ?: signedInGoogleUser?.email?.substringBefore('@')?.takeIf { it.isNotBlank() }
+      ?: strings.newsSocialDefaultRole
+  val resolvedNewsDisplayName =
+    sharedNewsUserProfile?.fullName?.takeIf { it.isNotBlank() } ?: fallbackNewsName
+  val resolvedNewsRoleLabel =
+    sharedNewsUserProfile?.roleLabel?.takeIf { it.isNotBlank() } ?: strings.newsSocialDefaultRole
 
   val spec = LocalResponsiveUiSpec.current
   val useRail = spec.isTablet
@@ -403,7 +499,7 @@ fun KuikenApp(
                     Modifier.padding(end = if (spec.isNarrowPhone) 8.dp else 12.dp)
                       .minimumInteractiveComponentSize()
                       .clip(RoundedCornerShape(50))
-                      .clickable { showProfileDialog = true }
+                      .clickable { pushPage(FullScreenPage.Profile) }
                       .testTag("top_profile_btn"),
                   color = MaterialTheme.colorScheme.primary,
                   shape = RoundedCornerShape(50),
@@ -565,6 +661,8 @@ fun KuikenApp(
                     gender = input.gender,
                     schoolClass = input.schoolClass,
                     teachingSubject = input.teachingSubject,
+                    iin = input.iin,
+                    experienceYears = input.experienceYears,
                   )
                 },
                 onLoginLocal = { login, pass -> viewModel.loginLocal(login, pass) },
@@ -584,58 +682,39 @@ fun KuikenApp(
                 onVerifyRecoveryOtp = { code -> viewModel.verifyRecoveryOtp(code) },
                 onCompletePasswordRecovery = { p1, p2 -> viewModel.completePasswordRecovery(p1, p2) },
                 onResetPasswordRecovery = { viewModel.resetPasswordRecoveryState() },
-                onOpenUsersDatabase = { showUsersDatabaseDialog = true },
-              )
-            AppDestination.NEWS -> {
-              val signedInUser = currentUser
-              val appContext = context.applicationContext
-              val newsSocialVm: NewsSocialViewModel? =
-                if (signedInUser != null) {
-                  key(signedInUser.uid) {
-                    viewModel(
-                      key = "news_social_${signedInUser.uid}",
-                      factory =
-                        viewModelFactory {
-                          initializer {
-                            val db =
-                              FirebaseFirestore.getInstance(
-                                appContext.getString(R.string.firestore_database_id)
-                              )
-                            NewsSocialViewModel(
-                              socialRepository = NewsSocialRepository(db = db),
-                              communityRepository = CommunityRepository(db = db),
-                              currentUserId = signedInUser.uid,
-                            )
-                          }
-                        },
+                onOpenUsersDatabase = { pushPage(FullScreenPage.UsersDatabase) },
+                onOpenFullMap = { pins, lat, lng ->
+                  pushPage(
+                    FullScreenPage.MapViewer(
+                      schoolTitle = uiState.schoolFacts.shortName.get(uiState.language),
+                      schoolAddress = uiState.schoolFacts.address.get(uiState.language),
+                      geoUri = uiState.schoolFacts.geoUri,
+                      pins = pins,
+                      focusLat = lat,
+                      focusLng = lng,
+                    )
+                  )
+                },
+                onOpenPasswordRecovery = { initialId ->
+                  pushPage(FullScreenPage.PasswordRecovery(initialId))
+                },
+                onSyncTeacherAfterGoogleSave = { input ->
+                  val uid = signedInGoogleUser?.uid
+                  if (!uid.isNullOrBlank()) {
+                    viewModel.syncTeacherProfileForGoogleAccount(
+                      firebaseUid = uid,
+                      fullName = input.fullName,
+                      phone = input.phone,
+                      email = input.email,
+                      roleLabel = input.roleLabel,
+                      teachingSubject = input.teachingSubject,
+                      iin = input.iin,
+                      experienceYears = input.experienceYears,
                     )
                   }
-                } else {
-                  null
-                }
-
-              val socialStream = newsSocialVm?.socialByNewsId?.collectAsStateWithLifecycle()?.value
-              val profileStream = newsSocialVm?.currentUserProfile?.collectAsStateWithLifecycle()?.value
-              val busyKeys = newsSocialVm?.busyNewsKeys?.collectAsStateWithLifecycle()?.value ?: emptySet()
-              val isSubmittingComment =
-                newsSocialVm?.isSubmittingComment?.collectAsStateWithLifecycle()?.value ?: false
-              val socialActionError =
-                newsSocialVm?.actionError?.collectAsStateWithLifecycle()?.value
-
-              val socialMap =
-                (socialStream as? FirestoreStreamState.Success)?.data ?: emptyMap()
-              val streamError = (socialStream as? FirestoreStreamState.Error)?.message
-              val combinedSocialError = socialActionError ?: streamError
-              val userProfile = (profileStream as? FirestoreStreamState.Success)?.data
-              val fallbackName =
-                signedInUser?.displayName?.takeIf { it.isNotBlank() }
-                  ?: signedInUser?.email?.substringBefore('@')?.takeIf { it.isNotBlank() }
-                  ?: strings.newsSocialDefaultRole
-              val resolvedDisplayName =
-                userProfile?.fullName?.takeIf { it.isNotBlank() } ?: fallbackName
-              val resolvedRoleLabel =
-                userProfile?.roleLabel?.takeIf { it.isNotBlank() } ?: strings.newsSocialDefaultRole
-
+                },
+              )
+            AppDestination.NEWS -> {
               NewsFeedScreen(
                 uiState = uiState,
                 strings = strings,
@@ -649,31 +728,32 @@ fun KuikenApp(
                 onLoginLocal = { login, pass -> viewModel.loginLocal(login, pass) },
                 onClearLocalErrors = { viewModel.clearLocalErrors() },
                 onLogoutLocal = { viewModel.logoutLocal() },
-                currentUser = signedInUser,
-                userDisplayName = resolvedDisplayName,
-                userRoleLabel = resolvedRoleLabel,
-                socialMap = socialMap,
-                socialError = combinedSocialError,
-                busyLikeNewsKeys = busyKeys,
-                isSubmittingComment = isSubmittingComment,
+                currentUser = signedInGoogleUser,
+                userDisplayName = resolvedNewsDisplayName,
+                userRoleLabel = resolvedNewsRoleLabel,
+                socialMap = sharedSocialMap,
+                socialError = sharedSocialError,
+                busyLikeNewsKeys = sharedBusyKeys,
+                isSubmittingComment = sharedIsSubmittingComment,
                 onToggleLike = { newsKey, currentlyLiked ->
-                  newsSocialVm?.toggleLike(newsKey, currentlyLiked, resolvedDisplayName)
+                  sharedNewsSocialVm?.toggleLike(newsKey, currentlyLiked, resolvedNewsDisplayName)
                 },
                 onAddComment = { newsKey, text, onSuccess ->
-                  newsSocialVm?.addComment(
+                  sharedNewsSocialVm?.addComment(
                     newsKey = newsKey,
                     text = text,
-                    fallbackDisplayName = resolvedDisplayName,
-                    fallbackRoleLabel = resolvedRoleLabel,
+                    fallbackDisplayName = resolvedNewsDisplayName,
+                    fallbackRoleLabel = resolvedNewsRoleLabel,
                     onSuccess = onSuccess,
                   )
                 },
                 onUpdateComment = { commentId, newText, onSuccess ->
-                  newsSocialVm?.updateComment(commentId, newText, onSuccess)
+                  sharedNewsSocialVm?.updateComment(commentId, newText, onSuccess)
                 },
-                onDeleteComment = { commentId -> newsSocialVm?.deleteComment(commentId) },
-                onDismissSocialError = { newsSocialVm?.clearActionError() },
+                onDeleteComment = { commentId -> sharedNewsSocialVm?.deleteComment(commentId) },
+                onDismissSocialError = { sharedNewsSocialVm?.clearActionError() },
                 onLoadOlderNews = { viewModel.loadOlderNews() },
+                onOpenNewsDetail = { post -> pushPage(FullScreenPage.NewsDetail(post)) },
               )
             }
             AppDestination.SCHEDULE ->
@@ -703,27 +783,27 @@ fun KuikenApp(
               SchoolLifeScreen(
                 uiState = uiState,
                 strings = strings,
+                showTeachersTab = showTeachersTab,
+                onSetShowTeachersTab = { showTeachersTab = it },
+                teacherSearchQuery = teacherSearchQuery,
+                onTeacherQueryChange = { teacherSearchQuery = it },
                 onSelectCategory = { cat -> viewModel.selectSchoolLifeCategory(cat) },
                 onQueryChange = { q -> viewModel.updateSchoolLifeQuery(q) },
                 onOpenPortalUrl = { url -> viewModel.openPortalUrl(url) },
                 onSelectWidgetTeacher = { tid -> viewModel.selectWidgetTeacher(tid) },
                 onSetRemindersEnabled = { enabled -> viewModel.setRemindersEnabled(enabled) },
-                onUpsertTeacher = { tid, name, room, hr, phone, email, bio ->
-                  viewModel.upsertTeacher(tid, name, room, hr, phone, email, bio)
+                onOpenTeacherProfile = { tid -> pushPage(FullScreenPage.TeacherProfile(tid)) },
+                onOpenEditTeacher = { teacher ->
+                  pushPage(FullScreenPage.EditTeacher(teacher?.teacherId))
                 },
                 onDeleteTeacher = { tid -> viewModel.deleteTeacher(tid) },
-                onUpsertTeacherLesson = { tid, day, lesson ->
-                  viewModel.upsertTeacherLesson(tid, day, lesson)
-                },
-                onDeleteTeacherLesson = { tid, day, lessonId ->
-                  viewModel.deleteTeacherLesson(tid, day, lessonId)
-                },
                 onResetTeachers = { viewModel.resetTeachersToDefault() },
+                onOpenSchoolSearch = { q -> pushPage(FullScreenPage.SchoolSearch(q)) },
+                onOpenClubsModule = { moduleType ->
+                  pushPage(FullScreenPage.ClubsModule(moduleType))
+                },
                 onFocusedBack = { viewModel.exitFocusedSchoolLife() },
                 isRegistered = isRegisteredUser,
-                activeUserId = activeUserId,
-                onSaveTestAttempt = { attempt -> viewModel.saveTestAttempt(attempt) },
-                onClearTestHistory = { uid -> viewModel.clearTestHistory(uid) },
                 onRequireRegistration = { viewModel.navigateToHomeAuth() },
               )
             AppDestination.PORTAL ->
@@ -745,57 +825,300 @@ fun KuikenApp(
                 onResetFacebookConfig = { viewModel.resetFacebookConfig() },
                 isNonAdminSignedIn = isNonAdminSignedIn,
                 isVerifiedCloudAdmin = isVerifiedCloudAdmin,
-                onOpenUsersDatabase = { showUsersDatabaseDialog = true },
+                onOpenUsersDatabase = { pushPage(FullScreenPage.UsersDatabase) },
+                onOpenFullMap = {
+                  pushPage(
+                    FullScreenPage.MapViewer(
+                      schoolTitle = uiState.schoolFacts.shortName.get(uiState.language),
+                      schoolAddress = uiState.schoolFacts.address.get(uiState.language),
+                      geoUri = uiState.schoolFacts.geoUri,
+                      pins = emptyList(),
+                      focusLat = KuikenGeoDefaults.SCHOOL_LAT,
+                      focusLng = KuikenGeoDefaults.SCHOOL_LNG,
+                    )
+                  )
+                },
               )
           }
         }
       }
     }
 
-    if (showProfileDialog && isRegisteredUser) {
-      UserProfileDialog(
-        uiState = uiState,
-        currentUser = signedInGoogleUser,
-        cloudProfile = cloudProfile,
-        strings = strings,
-        activeUserId = activeUserId,
-        passwordChangeState = passwordChangeState,
-        onChangeLocalPassword = { uid, cur, newP, confP ->
-          viewModel.changeLocalPassword(uid, cur, newP, confP)
-        },
-        onResetPasswordChangeState = { viewModel.resetPasswordChangeState() },
-        onClearTestHistory = { uid -> viewModel.clearTestHistory(uid) },
-        onSignOut = signOutAll,
-        onDismiss = { showProfileDialog = false },
-      )
-    }
-
-    if (showUsersDatabaseDialog && canAccessUsersDatabase) {
-      UsersDatabaseDialog(
-        strings = strings,
-        localUsers = uiState.adminRegisteredUsers,
-        cloudDirectory = cloudDirectory,
-        cloudPins = cloudPins,
-        isDeletingUsers = isDeletingAllUsers,
-        onDeleteAllNonAdminUsers = {
-          viewModel.deleteAllNonAdminLocalAccounts()
-          if (isVerifiedCloudAdmin && sharedCommunityVm != null) {
-            isDeletingAllUsers = true
-            sharedCommunityVm.deleteAllNonAdminCloudUsers { res ->
-              isDeletingAllUsers = false
-              if (res.isSuccess) {
-                viewModel.markCloudNonAdminPurgeDone()
-                Toast.makeText(context, strings.usersDbDeletedAllMsg, Toast.LENGTH_SHORT).show()
-              } else {
-                Toast.makeText(context, strings.usersDbExportErrorMsg, Toast.LENGTH_SHORT).show()
-              }
+    fullScreenStack.lastOrNull()?.let { activePage ->
+      val pageContainerModifier =
+        if (activePage is FullScreenPage.PhotoViewer) {
+          Modifier.fillMaxSize().pointerInput(Unit) {}
+        } else {
+          Modifier.fillMaxSize().pointerInput(Unit) {}
+        }
+      KazakhOrnamentBackground(
+        isDark = isDark,
+        modifier = pageContainerModifier,
+      ) {
+        when (activePage) {
+          FullScreenPage.Profile -> {
+            if (isRegisteredUser) {
+              UserProfileScreen(
+                uiState = uiState,
+                currentUser = signedInGoogleUser,
+                cloudProfile = cloudProfile,
+                strings = strings,
+                activeUserId = activeUserId,
+                passwordChangeState = passwordChangeState,
+                onChangeLocalPassword = { uid, cur, newP, confP ->
+                  viewModel.changeLocalPassword(uid, cur, newP, confP)
+                },
+                onResetPasswordChangeState = { viewModel.resetPasswordChangeState() },
+                onClearTestHistory = { uid -> viewModel.clearTestHistory(uid) },
+                onSignOut = signOutAll,
+                onOpenTeacherProfile = { tid -> pushPage(FullScreenPage.TeacherProfile(tid)) },
+                onDismiss = ::popPage,
+              )
             }
-          } else {
-            Toast.makeText(context, strings.usersDbDeletedAllMsg, Toast.LENGTH_SHORT).show()
           }
-        },
-        onDismiss = { showUsersDatabaseDialog = false },
-      )
+          FullScreenPage.UsersDatabase -> {
+            if (canAccessUsersDatabase) {
+              UsersDatabaseScreen(
+                strings = strings,
+                localUsers = uiState.adminRegisteredUsers,
+                cloudDirectory = cloudDirectory,
+                cloudPins = cloudPins,
+                isDeletingUsers = isDeletingAllUsers,
+                onDeleteAllNonAdminUsers = {
+                  viewModel.deleteAllNonAdminLocalAccounts()
+                  if (isVerifiedCloudAdmin && sharedCommunityVm != null) {
+                    isDeletingAllUsers = true
+                    sharedCommunityVm.deleteAllNonAdminCloudUsers { res ->
+                      isDeletingAllUsers = false
+                      if (res.isSuccess) {
+                        viewModel.markCloudNonAdminPurgeDone()
+                        Toast.makeText(context, strings.usersDbDeletedAllMsg, Toast.LENGTH_SHORT).show()
+                      } else {
+                        Toast.makeText(context, strings.usersDbExportErrorMsg, Toast.LENGTH_SHORT).show()
+                      }
+                    }
+                  } else {
+                    Toast.makeText(context, strings.usersDbDeletedAllMsg, Toast.LENGTH_SHORT).show()
+                  }
+                },
+                onDismiss = ::popPage,
+              )
+            }
+          }
+          is FullScreenPage.TeacherProfile -> {
+            val teacher =
+              uiState.teacherSchedules.firstOrNull { it.teacherId == activePage.teacherId }
+            if (teacher != null) {
+              val canEditTeacher = viewModel.canEditTeacherProfile(teacher, activeUserId)
+              TeacherProfileScreen(
+                teacher = teacher,
+                uiState = uiState,
+                strings = strings,
+                canEditTeacher = canEditTeacher,
+                selectedWeekdayIndex = teacherWeekdayIndex,
+                isFullWeekMode = isTeacherFullWeekMode,
+                onBack = ::popPage,
+                onToggleScheduleMode = { full -> isTeacherFullWeekMode = full },
+                onSelectWeekday = { idx -> teacherWeekdayIndex = idx },
+                onSelectWidgetTeacher = { tid -> viewModel.selectWidgetTeacher(tid) },
+                onEditTeacherProfile = { t ->
+                  pushPage(FullScreenPage.EditTeacher(t.teacherId))
+                },
+                onUpsertTeacherLesson = { tid, day, lesson ->
+                  viewModel.upsertTeacherLesson(tid, day, lesson)
+                },
+                onDeleteTeacherLesson = { tid, day, lessonId ->
+                  viewModel.deleteTeacherLesson(tid, day, lessonId)
+                },
+              )
+            } else {
+              LaunchedEffect(activePage) { popPage() }
+            }
+          }
+          is FullScreenPage.EditTeacher -> {
+            val initialTeacher =
+              activePage.teacherId?.let { tid ->
+                uiState.teacherSchedules.firstOrNull { it.teacherId == tid }
+              }
+            val authorized =
+              uiState.isAdmin ||
+                (initialTeacher != null &&
+                  viewModel.canEditTeacherProfile(initialTeacher, activeUserId))
+            if (authorized) {
+              EditTeacherProfileScreen(
+                initial = initialTeacher,
+                strings = strings,
+                onBack = ::popPage,
+                onSave = { name, room, hr, phone, email, bio, fullName, experienceYears, iin ->
+                  viewModel.upsertTeacher(
+                    teacherId = initialTeacher?.teacherId,
+                    name = name,
+                    defaultRoom = room,
+                    homeroomClass = hr,
+                    phone = phone,
+                    email = email,
+                    biography = bio,
+                    fullName = fullName,
+                    experienceYears = experienceYears,
+                    iin = iin,
+                    activeUserId = activeUserId,
+                  )
+                  popPage()
+                },
+              )
+            } else {
+              LaunchedEffect(activePage) { popPage() }
+            }
+          }
+          is FullScreenPage.SchoolSearch -> {
+            SchoolSearchScreen(
+              initialQuery = activePage.initialQuery,
+              sections = uiState.schoolLifeSections,
+              teachers = uiState.teacherSchedules,
+              language = uiState.language,
+              strings = strings,
+              onSelectTeachersCategory = {
+                popPage()
+                viewModel.selectSchoolLifeCategory(SchoolLifeCategory.ALL)
+                viewModel.updateSchoolLifeQuery("")
+                showTeachersTab = true
+              },
+              onSelectSection = { sec ->
+                popPage()
+                showTeachersTab = false
+                viewModel.updateSchoolLifeQuery("")
+                viewModel.selectSchoolLifeCategory(sec.category)
+              },
+              onSelectTeacher = { teacher ->
+                popPage()
+                showTeachersTab = true
+                pushPage(FullScreenPage.TeacherProfile(teacher.teacherId))
+              },
+              onBack = ::popPage,
+            )
+          }
+          is FullScreenPage.ClubsModule -> {
+            ClubsModuleScreen(
+              moduleType = activePage.moduleType,
+              language = uiState.language,
+              strings = strings,
+              isRegistered = isRegisteredUser,
+              activeUserId = activeUserId,
+              testHistory = uiState.testHistory,
+              pdfCacheRefreshNonce = pdfCacheRefreshNonce,
+              onSaveTestAttempt = { attempt -> viewModel.saveTestAttempt(attempt) },
+              onClearTestHistory = { uid -> viewModel.clearTestHistory(uid) },
+              onOpenPdfResource = { res -> pushPage(FullScreenPage.PdfViewer(res)) },
+              onRequireRegistration = {
+                fullScreenStack.clear()
+                viewModel.navigateToHomeAuth()
+              },
+              onDismiss = ::popPage,
+            )
+          }
+          is FullScreenPage.PdfViewer -> {
+            InAppPdfViewerScreen(
+              resource = activePage.resource,
+              language = uiState.language,
+              strings = strings,
+              onCachedReady = { pdfCacheRefreshNonce++ },
+              onBack = ::popPage,
+            )
+          }
+          is FullScreenPage.NewsDetail -> {
+            val newsKey =
+              remember(activePage.item.id, activePage.item.articleUrl) {
+                NewsSocialRepository.newsKeyFor(activePage.item)
+              }
+            val summary = sharedSocialMap[newsKey] ?: com.example.model.NewsSocialSummary()
+            NewsPostDetailScreen(
+              item = activePage.item,
+              newsKey = newsKey,
+              schoolName = uiState.schoolFacts.shortName.get(uiState.language),
+              language = uiState.language,
+              strings = strings,
+              currentUser = signedInGoogleUser,
+              socialSummary = summary,
+              isBusyLike = sharedBusyKeys.contains(newsKey),
+              isSubmittingComment = sharedIsSubmittingComment,
+              socialError = sharedSocialError,
+              onToggleLike = { currentlyLiked ->
+                sharedNewsSocialVm?.toggleLike(newsKey, currentlyLiked, resolvedNewsDisplayName)
+              },
+              onAddComment = { text, onSuccess ->
+                sharedNewsSocialVm?.addComment(
+                  newsKey = newsKey,
+                  text = text,
+                  fallbackDisplayName = resolvedNewsDisplayName,
+                  fallbackRoleLabel = resolvedNewsRoleLabel,
+                  onSuccess = onSuccess,
+                )
+              },
+              onUpdateComment = { commentId, newText, onSuccess ->
+                sharedNewsSocialVm?.updateComment(commentId, newText, onSuccess)
+              },
+              onDeleteComment = { commentId -> sharedNewsSocialVm?.deleteComment(commentId) },
+              onDismissSocialError = { sharedNewsSocialVm?.clearActionError() },
+              onOpenPhotoViewer = { photos, idx, photoTitle ->
+                pushPage(FullScreenPage.PhotoViewer(photos, idx, photoTitle))
+              },
+              onBack = ::popPage,
+            )
+          }
+          is FullScreenPage.PhotoViewer -> {
+            FullScreenPhotoViewerScreen(
+              photos = activePage.photos,
+              initialIndex = activePage.initialIndex,
+              title = activePage.title,
+              closeLabel = strings.closePostBtn,
+              onDismiss = ::popPage,
+            )
+          }
+          is FullScreenPage.MapViewer -> {
+            FullScreenMapScreen(
+              schoolTitle = activePage.schoolTitle,
+              schoolAddress = activePage.schoolAddress,
+              pins = activePage.pins,
+              focusLat = activePage.focusLat,
+              focusLng = activePage.focusLng,
+              strings = strings,
+              onOpenExternalMap = {
+                IntentHelpers.openGeoMap(context, activePage.geoUri, strings.noAppError)
+              },
+              onBack = ::popPage,
+            )
+          }
+          FullScreenPage.FacebookConfig -> {
+            if (uiState.isAdmin) {
+              FacebookAutoConfigScreen(
+                uiState = uiState,
+                strings = strings,
+                onSaveConfig = { pid, tok -> viewModel.saveFacebookConfig(pid, tok) },
+                onResetConfig = { viewModel.resetFacebookConfig() },
+                onBack = ::popPage,
+              )
+            } else {
+              LaunchedEffect(activePage) { popPage() }
+            }
+          }
+          is FullScreenPage.PasswordRecovery -> {
+            PasswordRecoveryScreen(
+              initialIdentifier = activePage.initialIdentifier,
+              recoveryState = recoveryState,
+              strings = strings,
+              onStartRecovery = { id, ch -> viewModel.startPasswordRecovery(id, ch) },
+              onSwitchChannel = { ch -> viewModel.switchRecoveryChannel(ch) },
+              onResendCode = { viewModel.resendRecoveryOtp() },
+              onVerifyCode = { code -> viewModel.verifyRecoveryOtp(code) },
+              onCompleteReset = { p1, p2 -> viewModel.completePasswordRecovery(p1, p2) },
+              onBack = {
+                viewModel.resetPasswordRecoveryState()
+                popPage()
+              },
+            )
+          }
+        }
+      }
     }
   }
 }

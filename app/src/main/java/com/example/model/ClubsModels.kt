@@ -32,6 +32,12 @@ data class EntBankQuestion(
   val question: String,
   val options: List<String>,
   val correctIndex: Int,
+  val correctIndices: List<Int> = listOf(correctIndex),
+  val isMultipleChoice: Boolean = false,
+  val points: Int = 1,
+  val subjectId: String = "",
+  val subjectTitleKk: String = "",
+  val subjectTitleRu: String = "",
 )
 
 @Immutable
@@ -47,6 +53,19 @@ data class EntBankSection(
   val subtitle: LocalizedText,
   val isGeneral: Boolean,
   val variants: List<EntBankVariant>,
+)
+
+enum class EntGeneralTrack {
+  STANDARD,
+  CREATIVE,
+}
+
+@Immutable
+data class EntProfilePair(
+  val id: String,
+  val firstSubjectId: String,
+  val secondSubjectId: String,
+  val title: LocalizedText,
 )
 
 @Immutable
@@ -115,6 +134,10 @@ data class TestWrongQuestionRecord(
   val selectedOptionText: String,
   val correctOptionIndex: Int,
   val correctOptionText: String,
+  val selectedSummaryText: String = "",
+  val correctSummaryText: String = "",
+  val earnedPoints: Int = 0,
+  val maxPoints: Int = 1,
 )
 
 @Immutable
@@ -131,5 +154,7 @@ data class TestAttemptRecord(
   val wrongQuestions: List<TestWrongQuestionRecord>,
   val durationSeconds: Int,
   val submittedAtMillis: Long,
+  val earnedScore: Int = correctCount,
+  val maxScore: Int = totalQuestions,
 )
 

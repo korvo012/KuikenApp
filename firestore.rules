@@ -42,7 +42,10 @@ service cloud.firestore {
               (!('birthDate' in data) || (data.birthDate is string && data.birthDate.size() <= 20)) &&
               (!('gender' in data) || (data.gender is string && data.gender.size() <= 20)) &&
               (!('schoolClass' in data) || (data.schoolClass is string && data.schoolClass.size() <= 20)) &&
-              (!('teachingSubject' in data) || (data.teachingSubject is string && data.teachingSubject.size() <= 60));
+              (!('teachingSubject' in data) || (data.teachingSubject is string && data.teachingSubject.size() <= 60)) &&
+              (!('iin' in data) || (data.iin is string && data.iin.size() <= 12)) &&
+              (!('experienceYears' in data) || (data.experienceYears is string && data.experienceYears.size() <= 20)) &&
+              (!('linkedTeacherId' in data) || (data.linkedTeacherId is int && data.linkedTeacherId >= 0));
     }
 
     function isValidUserDirectoryEntry(data, userId) {
@@ -58,7 +61,10 @@ service cloud.firestore {
              (!('birthDate' in data) || (data.birthDate is string && data.birthDate.size() <= 20)) &&
              (!('gender' in data) || (data.gender is string && data.gender.size() <= 20)) &&
              (!('schoolClass' in data) || (data.schoolClass is string && data.schoolClass.size() <= 20)) &&
-             (!('teachingSubject' in data) || (data.teachingSubject is string && data.teachingSubject.size() <= 60));
+             (!('teachingSubject' in data) || (data.teachingSubject is string && data.teachingSubject.size() <= 60)) &&
+             (!('iin' in data) || (data.iin is string && data.iin.size() <= 12)) &&
+             (!('experienceYears' in data) || (data.experienceYears is string && data.experienceYears.size() <= 20)) &&
+             (!('linkedTeacherId' in data) || (data.linkedTeacherId is int && data.linkedTeacherId >= 0));
     }
 
     function isValidMapPin(data, userId) {
@@ -106,6 +112,7 @@ service cloud.firestore {
                          'userId', 'fullName', 'login', 'phone', 'email',
                          'passwordHash', 'roleLabel', 'areaName', 'latitude', 'longitude',
                          'birthDate', 'gender', 'schoolClass', 'teachingSubject',
+                         'iin', 'experienceYears', 'linkedTeacherId',
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp &&
@@ -126,6 +133,7 @@ service cloud.firestore {
                          'fullName', 'login', 'phone', 'email', 'passwordHash',
                          'roleLabel', 'areaName', 'latitude', 'longitude',
                          'birthDate', 'gender', 'schoolClass', 'teachingSubject',
+                         'iin', 'experienceYears', 'linkedTeacherId',
                          'updatedAt'
                        ]);
 
@@ -155,6 +163,7 @@ service cloud.firestore {
                          'userId', 'fullName', 'login', 'phone', 'email',
                          'roleLabel', 'areaName', 'schoolCode', 'authMethod',
                          'birthDate', 'gender', 'schoolClass', 'teachingSubject',
+                         'iin', 'experienceYears', 'linkedTeacherId',
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().createdAt is timestamp &&
@@ -176,6 +185,7 @@ service cloud.firestore {
                          'fullName', 'login', 'phone', 'email', 'roleLabel',
                          'areaName', 'authMethod',
                          'birthDate', 'gender', 'schoolClass', 'teachingSubject',
+                         'iin', 'experienceYears', 'linkedTeacherId',
                          'updatedAt'
                        ]);
 

@@ -422,7 +422,7 @@ test("User directory: strict owner & verified admin access, email spoof & passwo
     })
   );
 
-  // Alice can read & update her own directory entry
+  // Alice can read & update her own directory entry including teacher IIN & experience
   await assertSucceeds(aliceDb.collection("user_directory").doc(ALICE_UID).get());
   await assertSucceeds(
     aliceDb.collection("user_directory").doc(ALICE_UID).update({
@@ -430,6 +430,16 @@ test("User directory: strict owner & verified admin access, email spoof & passwo
       roleLabel: "Мұғалім",
       schoolClass: "",
       teachingSubject: "Математика",
+      iin: "900101300112",
+      experienceYears: "12",
+      linkedTeacherId: 5,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  // Reject oversized IIN (>12 chars)
+  await assertFails(
+    aliceDb.collection("user_directory").doc(ALICE_UID).update({
+      iin: "90010130011299",
       updatedAt: new Date(Date.now() - 1000),
     })
   );

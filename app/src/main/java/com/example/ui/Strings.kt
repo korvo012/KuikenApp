@@ -414,6 +414,32 @@ data class AppStrings(
   val usersDbDeleteConfirmMsg: String get() = extended.usersDbDeleteConfirmMsg
   val usersDbDeleteConfirmAction: String get() = extended.usersDbDeleteConfirmAction
   val usersDbDeletedAllMsg: String get() = extended.usersDbDeletedAllMsg
+  val iinLabel: String get() = extended.iinLabel
+  val regIinError: String get() = extended.regIinError
+  val teacherExperienceLabel: String get() = extended.teacherExperienceLabel
+  val teacherExperiencePlaceholder: String get() = extended.teacherExperiencePlaceholder
+  val teacherFullNameLabel: String get() = extended.teacherFullNameLabel
+  val teacherIinLabel: String get() = extended.teacherIinLabel
+  val fillOrEditTeacherProfileBtn: String get() = extended.fillOrEditTeacherProfileBtn
+  val openMyTeacherProfileBtn: String get() = extended.openMyTeacherProfileBtn
+  val iinMergedBadge: String get() = extended.iinMergedBadge
+  val iinMergedSuccessMsg: String get() = extended.iinMergedSuccessMsg
+  val profileTeacherDetailsTitle: String get() = extended.profileTeacherDetailsTitle
+  val entTrackStandardLabel: String get() = extended.entTrackStandardLabel
+  val entTrackCreativeLabel: String get() = extended.entTrackCreativeLabel
+  val entCoreSubjectsTitle: String get() = extended.entCoreSubjectsTitle
+  val entProfilePairSelectTitle: String get() = extended.entProfilePairSelectTitle
+  val entCreativeSubjectsNote: String get() = extended.entCreativeSubjectsNote
+  val entCoreStandardSummary: String get() = extended.entCoreStandardSummary
+  val entMultiChoiceBadge: String get() = extended.entMultiChoiceBadge
+  val entScorePointsLabel: (Int, Int) -> String get() = extended.entScorePointsLabel
+  val entFinishAndCheckBtn: String get() = extended.entFinishAndCheckBtn
+  val entFinishIncompleteTitle: String get() = extended.entFinishIncompleteTitle
+  val entFinishIncompleteMsg: (Int, Int) -> String get() = extended.entFinishIncompleteMsg
+  val entContinueTestBtn: String get() = extended.entContinueTestBtn
+  val entAnsweredCheckPendingNote: String get() = extended.entAnsweredCheckPendingNote
+  val entBottomSheetShowLabel: String get() = extended.entBottomSheetShowLabel
+  val entAllSubjectsChip: String get() = extended.entAllSubjectsChip
 }
 
 data class AppExtendedStrings(
@@ -623,6 +649,32 @@ data class AppExtendedStrings(
   val usersDbDeleteConfirmMsg: String,
   val usersDbDeleteConfirmAction: String,
   val usersDbDeletedAllMsg: String,
+  val iinLabel: String,
+  val regIinError: String,
+  val teacherExperienceLabel: String,
+  val teacherExperiencePlaceholder: String,
+  val teacherFullNameLabel: String,
+  val teacherIinLabel: String,
+  val fillOrEditTeacherProfileBtn: String,
+  val openMyTeacherProfileBtn: String,
+  val iinMergedBadge: String,
+  val iinMergedSuccessMsg: String,
+  val profileTeacherDetailsTitle: String,
+  val entTrackStandardLabel: String,
+  val entTrackCreativeLabel: String,
+  val entCoreSubjectsTitle: String,
+  val entProfilePairSelectTitle: String,
+  val entCreativeSubjectsNote: String,
+  val entCoreStandardSummary: String,
+  val entMultiChoiceBadge: String,
+  val entScorePointsLabel: (Int, Int) -> String,
+  val entFinishAndCheckBtn: String,
+  val entFinishIncompleteTitle: String,
+  val entFinishIncompleteMsg: (Int, Int) -> String,
+  val entContinueTestBtn: String,
+  val entAnsweredCheckPendingNote: String,
+  val entBottomSheetShowLabel: String,
+  val entAllSubjectsChip: String,
 )
 
 fun stringsFor(language: AppLanguage): AppStrings =
@@ -1040,6 +1092,32 @@ fun stringsFor(language: AppLanguage): AppStrings =
             usersDbDeleteConfirmMsg = "Бұрын тіркелген барлық қолданушы аккаунттары жойылады. Тек әкімші (admin) логині сақталады.",
             usersDbDeleteConfirmAction = "Барлығын жою",
             usersDbDeletedAllMsg = "Барлық қолданушы логиндері жойылды — тек әкімші қалды.",
+            iinLabel = "ЖСН (12 сан)",
+            regIinError = "ЖСН 12 саннан тұруы тиіс",
+            teacherExperienceLabel = "Педагогикалық өтілі (стаж)",
+            teacherExperiencePlaceholder = "Мыс: 10 жыл",
+            teacherFullNameLabel = "Толық аты-жөні",
+            teacherIinLabel = "ЖСН (ИИН)",
+            fillOrEditTeacherProfileBtn = "Профильді толтыру / өңдеу",
+            openMyTeacherProfileBtn = "Менің мұғалім профилім",
+            iinMergedBadge = "ЖСН бойынша біріктірілген профиль",
+            iinMergedSuccessMsg = "ЖСН сәйкес келгендіктен екі аккаунт сәтті біріктірілді!",
+            profileTeacherDetailsTitle = "Мұғалім профилі және стаж",
+            entTrackStandardLabel = "Стандартты ҰБТ (120 сұрақ)",
+            entTrackCreativeLabel = "Шығармашылық (30 сұрақ)",
+            entCoreSubjectsTitle = "Міндетті негізгі пәндер (автоматты таңдалды)",
+            entProfilePairSelectTitle = "Бейіндік пәндер жұбын таңдаңыз (40 + 40 сұрақ)",
+            entCreativeSubjectsNote = "Шығармашылық бағытта тек Оқу сауаттылығы (10) және Қазақстан тарихы (20) тапсырылады.",
+            entCoreStandardSummary = "Оқу сауаттылығы (10) • Матем. сауаттылық (10) • Қазақстан тарихы (20)",
+            entMultiChoiceBadge = "2 балл • Бір немесе бірнеше дұрыс жауап",
+            entScorePointsLabel = { earned, max -> "Ұпай: $earned / $max балл" },
+            entFinishAndCheckBtn = "Тексеру және аяқтау",
+            entFinishIncompleteTitle = "Тестті аяқтау керек пе?",
+            entFinishIncompleteMsg = { a, t -> "Барлығы $t сұрақтың $a-і белгіленді. Қалған сұрақтар белгіленбей тексерілсін бе?" },
+            entContinueTestBtn = "Жалғастыру",
+            entAnsweredCheckPendingNote = "Жауаптар төменгі жауап парағында «Тексеру және аяқтау» басқаннан кейін көрсетіледі",
+            entBottomSheetShowLabel = "Жауап парағы",
+            entAllSubjectsChip = "Барлығы",
           ),
       )
     AppLanguage.RU ->
@@ -1455,6 +1533,32 @@ fun stringsFor(language: AppLanguage): AppStrings =
             usersDbDeleteConfirmMsg = "Все ранее зарегистрированные аккаунты пользователей будут удалены. Останется только вход администратора.",
             usersDbDeleteConfirmAction = "Удалить все",
             usersDbDeletedAllMsg = "Все пользовательские логины удалены — остался только администратор.",
+            iinLabel = "ИИН (12 цифр)",
+            regIinError = "ИИН должен содержать 12 цифр",
+            teacherExperienceLabel = "Педагогический стаж",
+            teacherExperiencePlaceholder = "Напр.: 10 лет",
+            teacherFullNameLabel = "Полное ФИО",
+            teacherIinLabel = "ИИН",
+            fillOrEditTeacherProfileBtn = "Заполнить / редактировать профиль",
+            openMyTeacherProfileBtn = "Мой профиль учителя",
+            iinMergedBadge = "Аккаунты объединены по ИИН",
+            iinMergedSuccessMsg = "Аккаунты с совпадающим ИИН успешно объединены!",
+            profileTeacherDetailsTitle = "Профиль учителя и стаж",
+            entTrackStandardLabel = "Стандартный ЕНТ (120 вопр.)",
+            entTrackCreativeLabel = "Творческий (30 вопр.)",
+            entCoreSubjectsTitle = "Обязательные предметы (выбраны автоматически)",
+            entProfilePairSelectTitle = "Выберите пару профильных предметов (40 + 40 вопр.)",
+            entCreativeSubjectsNote = "По творческому направлению сдаются только Грамотность чтения (10) и История Казахстана (20).",
+            entCoreStandardSummary = "Грамотность чтения (10) • Матем. грамотность (10) • История Казахстана (20)",
+            entMultiChoiceBadge = "2 балла • Один или несколько правильных ответов",
+            entScorePointsLabel = { earned, max -> "Баллы: $earned / $max" },
+            entFinishAndCheckBtn = "Проверить и завершить",
+            entFinishIncompleteTitle = "Завершить тест?",
+            entFinishIncompleteMsg = { a, t -> "Отмечено $a из $t вопросов. Проверить тест с текущими ответами?" },
+            entContinueTestBtn = "Продолжить",
+            entAnsweredCheckPendingNote = "Правильные ответы откроются после нажатия «Проверить и завершить» в нижнем листе ответов",
+            entBottomSheetShowLabel = "Лист ответов",
+            entAllSubjectsChip = "Все",
           ),
       )
   }

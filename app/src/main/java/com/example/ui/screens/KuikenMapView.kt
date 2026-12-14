@@ -70,8 +70,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.model.KuikenGeoDefaults
 import com.example.model.MapPin
@@ -804,7 +802,7 @@ private fun DrawScope.drawBeyneuVectorBackdrop(
 }
 
 @Composable
-fun FullScreenMapDialog(
+fun FullScreenMapScreen(
   schoolTitle: String,
   schoolAddress: String,
   pins: List<MapPin>,
@@ -812,63 +810,41 @@ fun FullScreenMapDialog(
   focusLng: Double,
   strings: AppStrings,
   onOpenExternalMap: (() -> Unit)? = null,
-  onDismiss: () -> Unit,
+  onBack: () -> Unit,
 ) {
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
-  ) {
-    Surface(modifier = Modifier.fillMaxSize()) {
-      Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
+  FullScreenPageScaffold(
+    title = strings.mapSectionTitle,
+    subtitle = schoolTitle,
+    backContentDescription = strings.closeMap,
+    onBack = onBack,
+    screenTestTag = "fullscreen_map_screen",
+    backButtonTestTag = "fullscreen_map_back_btn",
+    constrainMaxWidth = false,
+    actions = {
+      if (onOpenExternalMap != null) {
+        IconButton(
+          onClick = onOpenExternalMap,
+          modifier =
+            Modifier.minimumInteractiveComponentSize().testTag("fullscreen_external_map_btn"),
         ) {
-          Text(
-            text = strings.mapSectionTitle,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.weight(1f).padding(end = 8.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+          Icon(
+            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+            contentDescription = strings.openInGoogleMaps,
+            tint = MaterialTheme.colorScheme.primary,
           )
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            if (onOpenExternalMap != null) {
-              IconButton(
-                onClick = onOpenExternalMap,
-                modifier = Modifier.minimumInteractiveComponentSize().testTag("fullscreen_external_map_btn"),
-              ) {
-                Icon(
-                  imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                  contentDescription = strings.openInGoogleMaps,
-                  tint = MaterialTheme.colorScheme.primary,
-                )
-              }
-            }
-            OutlinedButton(
-              onClick = onDismiss,
-              modifier = Modifier.minimumInteractiveComponentSize(),
-            ) {
-              Icon(Icons.Filled.Close, contentDescription = strings.closeMap, modifier = Modifier.size(18.dp))
-              Spacer(modifier = Modifier.width(6.dp))
-              Text(text = strings.closeMap)
-            }
-          }
         }
-        SafeMapCard(
-          schoolTitle = schoolTitle,
-          schoolAddress = schoolAddress,
-          pins = pins,
-          focusLat = focusLat,
-          focusLng = focusLng,
-          focusNonce = 1L,
-          strings = strings,
-          modifier = Modifier.weight(1f).fillMaxWidth().padding(12.dp),
-        )
       }
-    }
+    },
+  ) {
+    SafeMapCard(
+      schoolTitle = schoolTitle,
+      schoolAddress = schoolAddress,
+      pins = pins,
+      focusLat = focusLat,
+      focusLng = focusLng,
+      focusNonce = 1L,
+      strings = strings,
+      modifier = Modifier.fillMaxSize().padding(12.dp),
+    )
   }
 }

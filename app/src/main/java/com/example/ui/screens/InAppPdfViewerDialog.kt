@@ -64,8 +64,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.data.PdfCacheManager
 import com.example.model.AppLanguage
 import com.example.model.OlympiadPdfResource
@@ -79,15 +77,13 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun InAppPdfViewerDialog(
+internal fun InAppPdfViewerScreen(
   resource: OlympiadPdfResource,
   language: AppLanguage,
   strings: AppStrings,
   onCachedReady: () -> Unit,
-  onDismiss: () -> Unit,
+  onBack: () -> Unit,
 ) {
-  BackHandler(onBack = onDismiss)
-
   val context = LocalContext.current
   var retryNonce by remember { mutableIntStateOf(0) }
   var pdfFile by remember(resource.id) { mutableStateOf<File?>(null) }
@@ -110,141 +106,104 @@ internal fun InAppPdfViewerDialog(
     }
   }
 
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
+  FullScreenPageScaffold(
+    title = resource.title.get(language),
+    subtitle = "${resource.gradeLabel.get(language)} • ${resource.sourceLabel}",
+    backContentDescription = strings.closePostBtn,
+    onBack = onBack,
+    screenTestTag = "in_app_pdf_viewer_dialog",
+    backButtonTestTag = "pdf_viewer_close_btn",
+    constrainMaxWidth = false,
+    actions = {
+      IconButton(
+        onClick = { zoomScale = (zoomScale - 0.3f).coerceAtLeast(1f) },
+        enabled = zoomScale > 1f,
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("pdf_zoom_out_btn"),
+      ) {
+        Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
+      }
+      IconButton(
+        onClick = { zoomScale = (zoomScale + 0.3f).coerceAtMost(2.2f) },
+        enabled = zoomScale < 2.2f,
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("pdf_zoom_in_btn"),
+      ) {
+        Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
+      }
+    },
   ) {
-    Surface(
-      modifier = Modifier.fillMaxSize().testTag("in_app_pdf_viewer_dialog"),
-      color = MaterialTheme.colorScheme.surface,
-    ) {
-      Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.PictureAsPdf,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(24.dp),
-          )
-          Column(modifier = Modifier.weight(1f)) {
+    Box(modifier = Modifier.fillMaxSize()) {
+      when {
+        isLoading -> {
+          Column(
+            modifier = Modifier.align(Alignment.Center).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            CircularProgressIndicator()
             Text(
-              text = resource.title.get(language),
+              text = strings.olympiadPdfDownloadingMsg,
               style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Bold,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
+              fontWeight = FontWeight.SemiBold,
             )
             Text(
-              text = "${resource.gradeLabel.get(language)} • ${resource.sourceLabel}",
-              style = MaterialTheme.typography.labelSmall,
+              text = "${resource.fileSizeLabel} • ${resource.sourceLabel}",
+              style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
             )
-          }
-          IconButton(
-            onClick = { zoomScale = (zoomScale - 0.3f).coerceAtLeast(1f) },
-            enabled = zoomScale > 1f,
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("pdf_zoom_out_btn"),
-          ) {
-            Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
-          }
-          IconButton(
-            onClick = { zoomScale = (zoomScale + 0.3f).coerceAtMost(2.2f) },
-            enabled = zoomScale < 2.2f,
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("pdf_zoom_in_btn"),
-          ) {
-            Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
-          }
-          IconButton(
-            onClick = onDismiss,
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("pdf_viewer_close_btn"),
-          ) {
-            Icon(Icons.Filled.Close, contentDescription = strings.closePostBtn)
           }
         }
-
-        HorizontalDivider()
-
-        Box(modifier = Modifier.fillMaxSize()) {
-          when {
-            isLoading -> {
-              Column(
-                modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+        loadError != null -> {
+          Column(
+            modifier = Modifier.align(Alignment.Center).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Text(
+              text = strings.olympiadPdfErrorMsg,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+              text = loadError ?: "",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Button(
+                onClick = { retryNonce++ },
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("pdf_retry_btn"),
               ) {
-                CircularProgressIndicator()
-                Text(
-                  text = strings.olympiadPdfDownloadingMsg,
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                  text = "${resource.fileSizeLabel} • ${resource.sourceLabel}",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(strings.retry)
               }
-            }
-            loadError != null -> {
-              Column(
-                modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+              OutlinedButton(
+                onClick = {
+                  IntentHelpers.openUrlExternal(context, resource.pdfUrl, strings.noAppError)
+                },
+                modifier =
+                  Modifier.minimumInteractiveComponentSize().testTag("pdf_open_browser_btn"),
               ) {
-                Text(
-                  text = strings.olympiadPdfErrorMsg,
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.SemiBold,
+                Icon(
+                  Icons.AutoMirrored.Filled.OpenInNew,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
                 )
-                Text(
-                  text = loadError ?: "",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                  horizontalArrangement = Arrangement.spacedBy(10.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Button(
-                    onClick = { retryNonce++ },
-                    modifier = Modifier.minimumInteractiveComponentSize().testTag("pdf_retry_btn"),
-                  ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(strings.retry)
-                  }
-                  OutlinedButton(
-                    onClick = {
-                      IntentHelpers.openUrlExternal(context, resource.pdfUrl, strings.noAppError)
-                    },
-                    modifier =
-                      Modifier.minimumInteractiveComponentSize().testTag("pdf_open_browser_btn"),
-                  ) {
-                    Icon(
-                      Icons.AutoMirrored.Filled.OpenInNew,
-                      contentDescription = null,
-                      modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(strings.openExternalBrowser)
-                  }
-                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(strings.openExternalBrowser)
               }
-            }
-            pdfFile != null -> {
-              PdfPagesBody(
-                file = pdfFile!!,
-                zoomScale = zoomScale,
-                strings = strings,
-              )
             }
           }
+        }
+        pdfFile != null -> {
+          PdfPagesBody(
+            file = pdfFile!!,
+            zoomScale = zoomScale,
+            strings = strings,
+          )
         }
       }
     }

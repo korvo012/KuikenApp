@@ -15,6 +15,31 @@ object TeacherProfileHelper {
     }
   }
 
+  fun resolvedFullName(teacher: TeacherSchedule): String =
+    teacher.fullName?.takeIf { it.isNotBlank() } ?: teacher.teacherName
+
+  fun normalizeIin(raw: String): String = raw.filter { it.isDigit() }.take(12)
+
+  fun isValidIin(raw: String): Boolean = normalizeIin(raw).length == 12
+
+  fun maskIin(raw: String): String {
+    val clean = normalizeIin(raw)
+    return if (clean.length == 12) "${clean.take(6)}••••••" else ""
+  }
+
+  fun resolvedExperience(teacher: TeacherSchedule, language: AppLanguage): String? {
+    val raw = teacher.experienceYears?.trim()?.takeIf { it.isNotBlank() } ?: return null
+    val digitsOnly = raw.all { it.isDigit() }
+    return if (digitsOnly) {
+      when (language) {
+        AppLanguage.KK -> "$raw жыл"
+        AppLanguage.RU -> "$raw лет"
+      }
+    } else {
+      raw
+    }
+  }
+
   fun resolvedPhone(teacher: TeacherSchedule, facts: SchoolFacts): String =
     teacher.phone?.takeIf { it.isNotBlank() } ?: facts.phoneDisplay
 
@@ -27,6 +52,8 @@ object TeacherProfileHelper {
   fun hasDirectPhone(teacher: TeacherSchedule): Boolean = !teacher.phone.isNullOrBlank()
 
   fun hasDirectEmail(teacher: TeacherSchedule): Boolean = !teacher.email.isNullOrBlank()
+
+  fun hasDirectIin(teacher: TeacherSchedule): Boolean = normalizeIin(teacher.iin.orEmpty()).length == 12
 
   fun resolvedBiography(teacher: TeacherSchedule, language: AppLanguage): String {
     teacher.biography?.takeIf { it.isNotBlank() }?.let { return it.trim() }
