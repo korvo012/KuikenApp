@@ -612,7 +612,12 @@ internal fun KmzhPlansTabContent(
         .entries
         .sortedByDescending { entry -> entry.value.maxOfOrNull { it.updatedAtMillis } ?: 0L }
         .map { (key, rows) ->
-          val sortedRows = rows.sortedWith(compareBy<ShortTermPlanItem> { it.dateIso }.thenBy { it.id })
+          val sortedRows =
+            rows.sortedWith(
+              compareBy<ShortTermPlanItem> { PersonalScheduleHelper.extractPlanRowOrder(it) }
+                .thenBy { it.dateIso.ifBlank { "9999-99-99" } }
+                .thenBy { it.id }
+            )
           val first = sortedRows.first()
           val chapter =
             sortedRows.firstOrNull { it.chapter.isNotBlank() }?.chapter.orEmpty()
@@ -880,12 +885,31 @@ internal fun KmzhPlansTabContent(
             }
 
             if (group.subject.isNotBlank() || group.className.isNotBlank()) {
-              Text(
-                text = listOf(group.subject, group.className).filter { it.isNotBlank() }.joinToString(" • "),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-              )
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = listOf(group.subject, group.className).filter { it.isNotBlank() }.joinToString(" • "),
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.weight(1f),
+                )
+                Surface(
+                  color = MaterialTheme.colorScheme.secondaryContainer,
+                  shape = RoundedCornerShape(8.dp),
+                ) {
+                  Text(
+                    text = "${group.rows.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                  )
+                }
+              }
             }
 
             // Table column header
@@ -917,6 +941,22 @@ internal fun KmzhPlansTabContent(
             }
 
             group.rows.forEachIndexed { idx, plan ->
+              val prevChapter = if (idx == 0) group.chapterTitle else group.rows[idx - 1].chapter
+              if (plan.chapter.isNotBlank() && idx > 0 && !plan.chapter.equals(prevChapter, ignoreCase = true)) {
+                Surface(
+                  color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                  shape = RoundedCornerShape(8.dp),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Text(
+                    text = "${strings.kmzhChapterLabel}: ${plan.chapter}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                  )
+                }
+              }
               val isToday = plan.dateIso == todayIso
               Surface(
                 color =

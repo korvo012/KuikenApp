@@ -1519,10 +1519,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           throw e
         } catch (e: Exception) {
           if (copiedFilePath.isNotBlank()) runCatching { File(copiedFilePath).delete() }
-          Log.e("MainViewModel", "KMZH PDF AI scan failed", e)
+          Log.e(
+            "MainViewModel",
+            "KMZH PDF AI scan failed: ${KmzhPdfAiAnalyzer.describeCauseChain(e)}",
+            e,
+          )
           _kmzhScanState.value =
             KmzhAiScanState.Error(
-              e.localizedMessage ?: stringsFor(uiState.value.language).kmzhAiEmptyError
+              KmzhPdfAiAnalyzer.toUserFriendlyErrorMessage(
+                e = e,
+                fallbackMessage = stringsFor(uiState.value.language).kmzhAiEmptyError,
+              )
             )
         }
       }

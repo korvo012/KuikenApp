@@ -88,6 +88,7 @@ object PersonalScheduleHelper {
   }
 
   fun formatDisplayDate(iso: String): String {
+    if (iso.isBlank()) return "—"
     val parts = parseIsoParts(iso) ?: return iso
     return "%02d.%02d.%04d".format(Locale.US, parts.third, parts.second, parts.first)
   }
@@ -464,30 +465,183 @@ object PersonalScheduleHelper {
     }
   }
 
-  fun normalizeDateIsoOrFallback(
-    raw: String,
-    fallbackIso: String = todayIso(),
-  ): String {
-    val clean = raw.trim()
-    if (clean.isEmpty()) return fallbackIso
-    parseIsoParts(clean)?.let { (y, m, d) ->
-      return "%04d-%02d-%02d".format(Locale.US, y, m, d)
+  private val YEAR_FOUR_DIGIT_REGEX = Regex("\\b(20\\d{2})\\b")
+  private val ISO_IN_TEXT_REGEX = Regex("\\b(20\\d{2})-(\\d{1,2})-(\\d{1,2})\\b")
+  private val DAY_RANGE_SAME_MONTH_REGEX =
+    Regex("^\\s*(\\d{1,2})\\s*[-–—]\\s*\\d{1,2}\\s*[./]\\s*(\\d{1,2})(?:\\s*[./]\\s*(\\d{2,4}))?")
+  private val DMY_NUMERIC_REGEX =
+    Regex("\\b(\\d{1,2})\\s*([./-])\\s*(\\d{1,2})\\s*\\2\\s*(\\d{2,4})\\b")
+  private val DM_NO_YEAR_REGEX =
+    Regex("\\b(\\d{1,2})\\s*[./]\\s*(\\d{1,2})(?!\\s*[./\\-]\\s*\\d)")
+  private val TEXT_MONTH_DATE_REGEX =
+    Regex(
+      "(?i)(?:^|[\\s,(])(\\d{1,2})(?:\\s*[-–—]\\s*\\d{1,2})?[\\s.]+([а-яәіңғүұқөһёa-z]{3,})(?:[\\s.,]+(\\d{2,4}))?"
+    )
+  private val TRAILING_ROW_INDEX_REGEX = Regex("_(\\d{1,6})$")
+
+  fun inferAcademicYearPair(
+    academicYearHint: String,
+    referenceIso: String = todayIso(),
+  ): Pair<Int, Int> {
+    val years =
+      YEAR_FOUR_DIGIT_REGEX.findAll(academicYearHint)
+        .mapNotNull { it.groupValues[1].toIntOrNull() }
+        .filter { it in 2000..2100 }
+        .toList()
+    if (years.size >= 2 && years[1] >= years[0]) {
+      return years[0] to years[1]
     }
-    val tokens = clean.split(".", "/", "-")
-    if (tokens.size == 3) {
-      val a = tokens[0].trim().toIntOrNull()
-      val b = tokens[1].trim().toIntOrNull()
-      val c = tokens[2].trim().toIntOrNull()
-      if (a != null && b != null && c != null) {
-        if (a in 2000..2100 && b in 1..12 && c in 1..31) {
-          return "%04d-%02d-%02d".format(Locale.US, a, b, c)
-        }
-        if (c in 2000..2100 && b in 1..12 && a in 1..31) {
-          return "%04d-%02d-%02d".format(Locale.US, c, b, a)
+    if (years.size == 1) {
+      return years[0] to years[0]
+    }
+    val refParts = parseIsoParts(referenceIso)
+    if (refParts != null) {
+      val (refY, refM, _) = refParts
+      return if (refM >= 9) refY to (refY + 1) else (refY - 1) to refY
+    }
+    val curY = Calendar.getInstance().get(Calendar.YEAR)
+    return curY to curY
+  }
+
+  private fun resolveAcademicYearForMonth(
+    month: Int,
+    academicYearHint: String,
+    referenceIso: String,
+  ): Int {
+    val (yStart, yEnd) = inferAcademicYearPair(academicYearHint, referenceIso)
+    return if (month >= 9) yStart else yEnd
+  }
+
+  private fun resolveTwoOrFourDigitYear(rawYear: Int): Int? =
+    when (rawYear) {
+      in 2000..2100 -> rawYear
+      in 0..99 -> 2000 + rawYear
+      else -> null
+    }
+
+  private fun monthNumberFromText(token: String): Int? {
+    val low = token.trim().lowercase(Locale.ROOT)
+    return when {
+      low.startsWith("қаң") || low.startsWith("янв") -> 1
+      low.startsWith("ақп") || low.startsWith("фев") -> 2
+      low.startsWith("нау") || low.startsWith("мар") -> 3
+      low.startsWith("сәу") || low.startsWith("апр") -> 4
+      low.startsWith("мам") || low == "май" || low == "мая" || low.startsWith("мае") -> 5
+      low.startsWith("мау") || low.startsWith("июн") -> 6
+      low.startsWith("шіл") || low.startsWith("июл") -> 7
+      low.startsWith("там") || low.startsWith("авг") -> 8
+      low.startsWith("қыр") || low.startsWith("сен") -> 9
+      low.startsWith("қаз") || low.startsWith("окт") -> 10
+      low.startsWith("қар") || low.startsWith("ноя") -> 11
+      low.startsWith("жел") || low.startsWith("дек") -> 12
+      else -> null
+    }
+  }
+
+  private fun formatValidatedIso(year: Int, month: Int, day: Int): String? {
+    if (year !in 2000..2100 || month !in 1..12 || day !in 1..31) return null
+    val maxDay =
+      when (month) {
+        2 -> if (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) 29 else 28
+        4, 6, 9, 11 -> 30
+        else -> 31
+      }
+    if (day > maxDay) return null
+    return "%04d-%02d-%02d".format(Locale.US, year, month, day)
+  }
+
+  fun parseTableDateIsoOrNull(
+    raw: String,
+    academicYearHint: String = "",
+    referenceIso: String = todayIso(),
+  ): String? {
+    val clean =
+      raw
+        .trim()
+        .replace('\u00A0', ' ')
+        .replace(Regex("(?i)\\s*(жыл|ж\\.|год|г\\.)"), "")
+        .trim()
+    if (clean.isEmpty() || clean in setOf("-", "—", "–", "жоқ", "нет", "n/a")) return null
+
+    parseIsoParts(clean)?.let { (y, m, d) ->
+      formatValidatedIso(y, m, d)?.let { return it }
+    }
+
+    ISO_IN_TEXT_REGEX.find(clean)?.let { match ->
+      val y = match.groupValues[1].toIntOrNull()
+      val m = match.groupValues[2].toIntOrNull()
+      val d = match.groupValues[3].toIntOrNull()
+      if (y != null && m != null && d != null) {
+        formatValidatedIso(y, m, d)?.let { return it }
+      }
+    }
+
+    DAY_RANGE_SAME_MONTH_REGEX.find(clean)?.let { match ->
+      val d = match.groupValues[1].toIntOrNull()
+      val m = match.groupValues[2].toIntOrNull()
+      val yRaw = match.groupValues[3].toIntOrNull()
+      if (d != null && m != null && m in 1..12) {
+        val y =
+          if (yRaw != null) resolveTwoOrFourDigitYear(yRaw)
+          else resolveAcademicYearForMonth(m, academicYearHint, referenceIso)
+        if (y != null) {
+          formatValidatedIso(y, m, d)?.let { return it }
         }
       }
     }
-    return fallbackIso
+
+    DMY_NUMERIC_REGEX.find(clean)?.let { match ->
+      val d = match.groupValues[1].toIntOrNull()
+      val m = match.groupValues[3].toIntOrNull()
+      val yRaw = match.groupValues[4].toIntOrNull()
+      if (d != null && m != null && yRaw != null) {
+        val y = resolveTwoOrFourDigitYear(yRaw)
+        if (y != null) {
+          formatValidatedIso(y, m, d)?.let { return it }
+        }
+      }
+    }
+
+    DM_NO_YEAR_REGEX.find(clean)?.let { match ->
+      val d = match.groupValues[1].toIntOrNull()
+      val m = match.groupValues[2].toIntOrNull()
+      if (d != null && m != null && m in 1..12) {
+        val y = resolveAcademicYearForMonth(m, academicYearHint, referenceIso)
+        formatValidatedIso(y, m, d)?.let { return it }
+      }
+    }
+
+    TEXT_MONTH_DATE_REGEX.find(clean)?.let { match ->
+      val d = match.groupValues[1].toIntOrNull()
+      val m = monthNumberFromText(match.groupValues[2])
+      val yRaw = match.groupValues[3].toIntOrNull()
+      if (d != null && m != null) {
+        val y =
+          if (yRaw != null) resolveTwoOrFourDigitYear(yRaw)
+          else resolveAcademicYearForMonth(m, academicYearHint, referenceIso)
+        if (y != null) {
+          formatValidatedIso(y, m, d)?.let { return it }
+        }
+      }
+    }
+
+    return null
+  }
+
+  fun normalizeDateIsoOrFallback(
+    raw: String,
+    fallbackIso: String = todayIso(),
+  ): String = parseTableDateIsoOrNull(raw, academicYearHint = "", referenceIso = fallbackIso) ?: fallbackIso
+
+  fun normalizeTableDateIso(
+    raw: String,
+    academicYearHint: String = "",
+    referenceIso: String = todayIso(),
+  ): String = parseTableDateIsoOrNull(raw, academicYearHint = academicYearHint, referenceIso = referenceIso).orEmpty()
+
+  fun extractPlanRowOrder(plan: ShortTermPlanItem): Int {
+    val match = TRAILING_ROW_INDEX_REGEX.find(plan.id) ?: return Int.MAX_VALUE
+    return match.groupValues[1].toIntOrNull() ?: Int.MAX_VALUE
   }
 
   fun orderedKmzhPlansForWidget(
@@ -499,7 +653,8 @@ object PersonalScheduleHelper {
       .filter { it.userId == userId }
       .sortedWith(
         compareBy<ShortTermPlanItem> { it.dateIso.ifBlank { "9999-99-99" } }
-          .thenBy { it.chapter }
+          .thenBy { extractPlanRowOrder(it) }
+          .thenBy { it.id }
           .thenByDescending { it.updatedAtMillis }
       )
   }
@@ -509,8 +664,10 @@ object PersonalScheduleHelper {
     todayIso: String = todayIso(),
   ): Int {
     if (orderedPlans.isEmpty()) return 0
-    val firstUpcoming = orderedPlans.indexOfFirst { it.dateIso >= todayIso }
-    return if (firstUpcoming >= 0) firstUpcoming else (orderedPlans.size - 1).coerceAtLeast(0)
+    val firstUpcoming = orderedPlans.indexOfFirst { it.dateIso.isNotBlank() && it.dateIso >= todayIso }
+    if (firstUpcoming >= 0) return firstUpcoming
+    val lastDated = orderedPlans.indexOfLast { it.dateIso.isNotBlank() }
+    return if (lastDated >= 0) lastDated else 0
   }
 
   fun formatReadableTodayHeader(language: AppLanguage, dateIso: String = todayIso()): String {

@@ -1784,4 +1784,138 @@ class SchoolLogicTest {
     assertEquals(1, com.example.data.PersonalScheduleHelper.defaultKmzhWidgetIndex(ordered, "2026-12-14"))
     assertEquals(2, com.example.data.PersonalScheduleHelper.defaultKmzhWidgetIndex(ordered, "2026-12-25"))
   }
+
+  @Test
+  fun `kmzh analyzer classifies UnknownException causes validates PDF header and formats user errors`() {
+    assertTrue(com.example.data.KmzhPdfAiAnalyzer.hasPdfHeader("%PDF-1.7\n...".toByteArray()))
+    assertTrue(com.example.data.KmzhPdfAiAnalyzer.hasPdfHeader("  \n%PDF-1.4".toByteArray()))
+    assertFalse(com.example.data.KmzhPdfAiAnalyzer.hasPdfHeader("<html>not a pdf</html>".toByteArray()))
+
+    fun makeUnknownException(cause: Throwable): com.google.firebase.ai.type.UnknownException {
+      val ctor =
+        com.google.firebase.ai.type.UnknownException::class.java.getConstructor(
+          String::class.java,
+          Throwable::class.java,
+        )
+      return ctor.newInstance("Something unexpected happened.", cause)
+    }
+
+    fun makeServerException(message: String): com.google.firebase.ai.type.ServerException {
+      val ctor =
+        com.google.firebase.ai.type.ServerException::class.java.getConstructor(
+          String::class.java,
+          Throwable::class.java,
+        )
+      return ctor.newInstance(message, null)
+    }
+
+    val streamErr = makeUnknownException(java.io.IOException("stream was reset: CANCEL"))
+    assertTrue(com.example.data.KmzhPdfAiAnalyzer.isTransientAiFailure(streamErr))
+    val friendlyStreamMsg =
+      com.example.data.KmzhPdfAiAnalyzer.toUserFriendlyErrorMessage(streamErr, "fallback")
+    assertFalse(friendlyStreamMsg.contains("Something unexpected happened"))
+    assertTrue(friendlyStreamMsg.contains("IOException"))
+
+    val offlineErr =
+      makeUnknownException(java.net.UnknownHostException("generativelanguage.googleapis.com"))
+    assertFalse(com.example.data.KmzhPdfAiAnalyzer.isTransientAiFailure(offlineErr))
+    val offlineMsg =
+      com.example.data.KmzhPdfAiAnalyzer.toUserFriendlyErrorMessage(offlineErr, "fallback")
+    assertTrue(offlineMsg.contains("Интернет байланысы жоқ"))
+
+    val socketTimeoutErr = makeUnknownException(java.net.SocketTimeoutException("timeout"))
+    assertTrue(com.example.data.KmzhPdfAiAnalyzer.isTransientAiFailure(socketTimeoutErr))
+    val timeoutMsg =
+      com.example.data.KmzhPdfAiAnalyzer.toUserFriendlyErrorMessage(socketTimeoutErr, "fallback")
+    assertTrue(timeoutMsg.contains("Уақыт асып кетті"))
+
+    val appCheckErr = makeServerException("HTTP 403 App Check token invalid")
+    assertFalse(com.example.data.KmzhPdfAiAnalyzer.isTransientAiFailure(appCheckErr))
+    assertTrue(com.example.data.KmzhPdfAiAnalyzer.isAppCheckOrAuthFailure(appCheckErr))
+  }
+
+  @Test
+  fun `ktzh table parser carries chapters parses diverse dates and preserves exact row ordering`() {
+    val kk = stringsFor(AppLanguage.KK)
+    val ru = stringsFor(AppLanguage.RU)
+    assertEquals("КТЖ", kk.profileTabKmzh)
+    assertTrue(kk.kmzhTitle.contains("КТЖ"))
+    assertEquals("КТП", ru.profileTabKmzh)
+
+    assertEquals(
+      "2026-09-02",
+      com.example.data.PersonalScheduleHelper.normalizeTableDateIso("02.09.2026 ж.", "2026-2027"),
+    )
+    assertEquals(
+      "2026-09-02",
+      com.example.data.PersonalScheduleHelper.normalizeTableDateIso("02.09.26", "2026-2027"),
+    )
+    assertEquals(
+      "2026-09-02",
+      com.example.data.PersonalScheduleHelper.normalizeTableDateIso("02.09", "2026-2027"),
+    )
+    assertEquals(
+      "2027-01-14",
+      com.example.data.PersonalScheduleHelper.normalizeTableDateIso("14.01", "2026-2027"),
+    )
+    assertEquals(
+      "2026-09-05",
+      com.example.data.PersonalScheduleHelper.normalizeTableDateIso("5 қыркүйек 2026", "2026-2027"),
+    )
+    assertEquals(
+      "2026-10-10",
+      com.example.data.PersonalScheduleHelper.normalizeTableDateIso("10.10.2026 - 12.10.2026", "2026-2027"),
+    )
+    assertEquals(
+      "2026-09-02",
+      com.example.data.PersonalScheduleHelper.normalizeTableDateIso("02-06.09.2026", "2026-2027"),
+    )
+    assertEquals(
+      "",
+      com.example.data.PersonalScheduleHelper.normalizeTableDateIso("", "2026-2027"),
+    )
+    assertEquals("—", com.example.data.PersonalScheduleHelper.formatDisplayDate(""))
+
+    val sampleJson =
+      """
+      {
+        "academicYear": "2026-2027",
+        "chapter": "1-тарау. Кинематика",
+        "subject": "Физика",
+        "className": "9 «А»",
+        "lessons": [
+          {"rowNumber": 1, "dateIso": "02.09", "topic": "Сабақ 1", "objective": "Мақсат 1"},
+          {"rowNumber": 2, "dateIso": "04.09.2026 ж.", "topic": "Сабақ 2", "objective": "Мақсат 2"},
+          {"rowNumber": 3, "chapter": "2-тарау. Динамика", "dateIso": "12.01", "topic": "Сабақ 3", "objective": "Мақсат 3"},
+          {"rowNumber": 4, "dateIso": "", "topic": "Сабақ 4", "objective": "Мақсат 4"}
+        ]
+      }
+      """.trimIndent()
+
+    val parsed =
+      com.example.data.KmzhPdfAiAnalyzer.parseKmzhJsonResponse(
+        jsonString = sampleJson,
+        userId = "u_ktzh",
+        pdfFileName = "ktzh_9a.pdf",
+        pdfInternalPath = "/tmp/ktzh_9a.pdf",
+        defaultSubject = "Физика",
+        defaultTodayIso = "2026-12-15",
+        nowMillis = 1000L,
+      )
+
+    assertEquals(4, parsed.size)
+    assertEquals("ktzh_ai_1000_0000", parsed[0].id)
+    assertEquals("ktzh_ai_1000_0003", parsed[3].id)
+    assertEquals("2026-09-02", parsed[0].dateIso)
+    assertEquals("2026-09-04", parsed[1].dateIso)
+    assertEquals("2027-01-12", parsed[2].dateIso)
+    assertEquals("", parsed[3].dateIso)
+    assertEquals("1-тарау. Кинематика", parsed[1].chapter)
+    assertEquals("2-тарау. Динамика", parsed[2].chapter)
+    assertEquals("2-тарау. Динамика", parsed[3].chapter)
+
+    val orderedForWidget =
+      com.example.data.PersonalScheduleHelper.orderedKmzhPlansForWidget(parsed.reversed(), "u_ktzh")
+    assertEquals(listOf(0, 1, 2, 3), orderedForWidget.map { com.example.data.PersonalScheduleHelper.extractPlanRowOrder(it) })
+  }
 }
