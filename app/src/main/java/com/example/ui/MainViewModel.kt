@@ -6,7 +6,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -17,7 +19,11 @@ import com.example.data.ClassScheduleBundle
 import com.example.data.ClassScheduleRepository
 import com.example.data.DeviceRuntimeEnv
 import com.example.data.FacebookWebViewExtractor
+import com.example.data.KmzhAiScanState
+import com.example.data.KmzhPdfAiAnalyzer
 import com.example.data.LocalRegistrationRecord
+import com.example.data.MergedPersonalLesson
+import com.example.data.PersonalScheduleHelper
 import com.example.data.ScheduleMutationHelper
 import com.example.data.SchoolRepository
 import com.example.data.TeacherProfileHelper
@@ -27,26 +33,33 @@ import com.example.model.BellPeriod
 import com.example.model.ClassLessonItem
 import com.example.model.ClassSchedule
 import com.example.model.LiveBellSummary
+import com.example.model.PersonalLessonSwapOverride
+import com.example.model.PersonalTempLesson
 import com.example.model.PortalQuickLink
 import com.example.model.SchoolFacts
 import com.example.model.SchoolLifeCategory
 import com.example.model.SchoolLifeSection
 import com.example.model.SchoolNewsItem
 import com.example.model.SchoolShift
+import com.example.model.ShortTermPlanItem
 import com.example.model.TeacherLessonItem
 import com.example.model.TeacherSchedule
 import com.example.model.TestAttemptRecord
 import com.example.model.ThemePreference
 import com.example.notifications.LessonReminderScheduler
 import com.example.notifications.LockScreenScheduleNotifier
+import com.example.widget.KuikenKmzhWidget
 import com.example.widget.KuikenScheduleWidget
 import com.example.widget.KuikenTeacherWidget
+import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Calendar
 import java.util.Collections
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -177,6 +190,9 @@ data class MainUiState(
   val nextReminderText: String? = null,
   val testHistory: List<TestAttemptRecord> = emptyList(),
   val authFocusNonce: Long = 0L,
+  val personalTempLessons: List<PersonalTempLesson> = emptyList(),
+  val personalSwaps: List<PersonalLessonSwapOverride> = emptyList(),
+  val shortTermPlans: List<ShortTermPlanItem> = emptyList(),
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -221,6 +237,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val passwordChangeState: StateFlow<PasswordChangeUiState> = _passwordChangeStateFlow.asStateFlow()
   private val _iinMergeMessageFlow = MutableStateFlow<String?>(null)
   val iinMergeMessage: StateFlow<String?> = _iinMergeMessageFlow.asStateFlow()
+  private val _requestedProfileTabFlow = MutableStateFlow<Int?>(null)
+  val requestedProfileTab: StateFlow<Int?> = _requestedProfileTabFlow.asStateFlow()
+  private val _kmzhScanState = MutableStateFlow<KmzhAiScanState>(KmzhAiScanState.Idle)
+  val kmzhScanState: StateFlow<KmzhAiScanState> = _kmzhScanState.asStateFlow()
+  private var kmzhScanJob: Job? = null
   private var activeOtpHash: String? = null
   private var activeOtpSalt: String? = null
   private val otpSecureRandom = SecureRandom()
@@ -392,6 +413,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       pageId to token
     }
 
+  private val personalPlannerFlow =
+    combine(
+      prefsRepository.personalTempLessonsFlow,
+      prefsRepository.personalLessonSwapsFlow,
+      prefsRepository.shortTermPlansFlow,
+    ) { temps, swaps, plans ->
+      Triple(temps, swaps, plans)
+    }
+
   val uiState: StateFlow<MainUiState> =
     combine(
         prefAndClockFlow,
@@ -405,6 +435,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         facebookConfigFlow,
         prefsRepository.testHistoryFlow,
         authFocusNonceFlow,
+        personalPlannerFlow,
       ) { values ->
         @Suppress("UNCHECKED_CAST")
         val prefClock = values[0] as Quad<AppLanguage, ThemePreference, LiveBellSummary, SchoolShift>
@@ -421,6 +452,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         @Suppress("UNCHECKED_CAST")
         val testHistory = values[9] as List<TestAttemptRecord>
         val authFocusNonce = values[10] as Long
+        @Suppress("UNCHECKED_CAST")
+        val personalPlanner =
+          values[11]
+            as Triple<List<PersonalTempLesson>, List<PersonalLessonSwapOverride>, List<ShortTermPlanItem>>
 
         val (lang, theme, bell, shift) = prefClock
         latestFirstShift = schedData.firstShift
@@ -499,6 +534,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           nextReminderText = schedData.nextReminderText,
           testHistory = testHistory,
           authFocusNonce = authFocusNonce,
+          personalTempLessons =
+            personalPlanner.first.filterNot {
+              PersonalScheduleHelper.isExpiredBefore(PersonalScheduleHelper.todayIso(), it.endDateIso)
+            },
+          personalSwaps = personalPlanner.second,
+          shortTermPlans = personalPlanner.third,
         )
       }
       .stateIn(
@@ -526,6 +567,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   init {
     viewModelScope.launch {
       prefsRepository.purgeNonAdminAccountsOnUpgradeIfNeeded()
+      if (prefsRepository.pruneExpiredPersonalTempLessons(PersonalScheduleHelper.todayIso())) {
+        KuikenTeacherWidget.updateAllWidgets(getApplication())
+      }
     }
     refreshNews(AppLanguage.KK)
     syncOnlineTime()
@@ -840,6 +884,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       refreshNews(language)
       KuikenScheduleWidget.updateAllWidgets(getApplication())
       KuikenTeacherWidget.updateAllWidgets(getApplication())
+      KuikenKmzhWidget.updateAllWidgets(getApplication())
       LessonReminderScheduler.scheduleFromPrefs(getApplication())
       LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
     }
@@ -1190,6 +1235,280 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       localLoginErrorFlow.value = false
       localRegErrorFlow.value = null
       prefsRepository.logoutLocal()
+      prefsRepository.setLockScreenWidgetEnabled(false)
+      LockScreenScheduleNotifier.cancel(getApplication())
+      KuikenScheduleWidget.updateAllWidgets(getApplication())
+      KuikenTeacherWidget.updateAllWidgets(getApplication())
+      KuikenKmzhWidget.updateAllWidgets(getApplication())
+    }
+  }
+
+  fun syncActiveWidgetUserId(userId: String?) {
+    viewModelScope.launch {
+      prefsRepository.setActiveWidgetUserId(userId)
+      if (userId.isNullOrBlank()) {
+        prefsRepository.setLockScreenWidgetEnabled(false)
+        LockScreenScheduleNotifier.cancel(getApplication())
+      }
+      KuikenScheduleWidget.updateAllWidgets(getApplication())
+      KuikenTeacherWidget.updateAllWidgets(getApplication())
+      KuikenKmzhWidget.updateAllWidgets(getApplication())
+    }
+  }
+
+  fun requestOpenProfileTab(tabIndex: Int) {
+    _requestedProfileTabFlow.value = tabIndex.coerceIn(0, 3)
+  }
+
+  fun consumeRequestedProfileTab() {
+    _requestedProfileTabFlow.value = null
+  }
+
+  fun upsertPersonalTempLesson(
+    userId: String,
+    existingId: String?,
+    startDateIso: String,
+    endDateIso: String,
+    dayIndex: Int,
+    lessonNumber: Int,
+    shift: Int,
+    subject: String,
+    className: String,
+    room: String,
+  ) {
+    val cleanUid = userId.trim()
+    val cleanSubject = subject.trim()
+    val cleanClass = className.trim()
+    if (cleanUid.isBlank() || cleanSubject.isBlank() || cleanClass.isBlank()) return
+
+    val cleanShift = if (shift == 2) 2 else 1
+    val cleanNum = lessonNumber.coerceIn(1, 10)
+    val cleanDay = dayIndex.coerceIn(0, 4)
+    val range =
+      PersonalScheduleHelper.resolvePeriodRange(
+        shift = cleanShift,
+        lessonNumber = cleanNum,
+        firstShift = latestFirstShift,
+        secondShift = latestSecondShift,
+      )
+    val itemId = existingId?.takeIf { it.isNotBlank() } ?: "tmp_${System.currentTimeMillis()}"
+    val item =
+      PersonalTempLesson(
+        id = itemId,
+        userId = cleanUid,
+        startDateIso = startDateIso.trim().ifBlank { PersonalScheduleHelper.todayIso() },
+        endDateIso = endDateIso.trim().ifBlank { PersonalScheduleHelper.todayIso() },
+        dayIndex = cleanDay,
+        lessonNumber = cleanNum,
+        shift = cleanShift,
+        timeRange = range,
+        subject = cleanSubject,
+        className = cleanClass,
+        room = room.trim(),
+      )
+    viewModelScope.launch {
+      prefsRepository.upsertPersonalTempLesson(item)
+      KuikenTeacherWidget.updateAllWidgets(getApplication())
+    }
+  }
+
+  fun importTempTeacherClassSchedule(
+    userId: String,
+    teacherId: Int,
+    className: String,
+    startDateIso: String,
+    endDateIso: String,
+  ) {
+    val cleanUid = userId.trim()
+    val cleanClass = className.trim()
+    if (cleanUid.isBlank() || cleanClass.isBlank()) return
+    val teacher = uiState.value.teacherSchedules.firstOrNull { it.teacherId == teacherId } ?: return
+    val normalizedStart = startDateIso.trim().ifBlank { PersonalScheduleHelper.todayIso() }
+    val normalizedEnd = endDateIso.trim().ifBlank { normalizedStart }
+    val builtLessons =
+      PersonalScheduleHelper.buildTempLessonsFromTeacherClass(
+        userId = cleanUid,
+        teacher = teacher,
+        className = cleanClass,
+        startDateIso = normalizedStart,
+        endDateIso = normalizedEnd,
+        firstShiftPeriods = latestFirstShift,
+        secondShiftPeriods = latestSecondShift,
+      )
+    if (builtLessons.isEmpty()) return
+    viewModelScope.launch {
+      prefsRepository.pruneExpiredPersonalTempLessons(PersonalScheduleHelper.todayIso())
+      prefsRepository.upsertPersonalTempLessonsBatch(builtLessons)
+      KuikenTeacherWidget.updateAllWidgets(getApplication())
+    }
+  }
+
+  fun deletePersonalTempLesson(id: String) {
+    if (id.isBlank()) return
+    viewModelScope.launch {
+      prefsRepository.deletePersonalTempLesson(id)
+      KuikenTeacherWidget.updateAllWidgets(getApplication())
+    }
+  }
+
+  fun moveOrSwapPersonalLesson(
+    userId: String,
+    sourceItem: MergedPersonalLesson,
+    targetDayIndex: Int,
+    targetLessonNumber: Int,
+    targetShift: Int,
+    occupyingItem: MergedPersonalLesson?,
+  ) {
+    if (userId.isBlank()) return
+    viewModelScope.launch {
+      val currentUserSwaps = uiState.value.personalSwaps.filter { it.userId == userId }
+      val updated =
+        PersonalScheduleHelper.applyMoveOrSwap(
+          userId = userId,
+          currentSwaps = currentUserSwaps,
+          sourceItem = sourceItem,
+          targetDayIndex = targetDayIndex,
+          targetLessonNumber = targetLessonNumber,
+          targetShift = targetShift,
+          occupyingItem = occupyingItem,
+        )
+      prefsRepository.savePersonalSwaps(userId, updated)
+      KuikenTeacherWidget.updateAllWidgets(getApplication())
+    }
+  }
+
+  fun resetPersonalSwaps(userId: String) {
+    if (userId.isBlank()) return
+    viewModelScope.launch {
+      prefsRepository.resetPersonalSwapsForUser(userId)
+      KuikenTeacherWidget.updateAllWidgets(getApplication())
+    }
+  }
+
+  fun clearKmzhScanState() {
+    _kmzhScanState.value = KmzhAiScanState.Idle
+  }
+
+  fun scanAndSaveKmzhPdf(
+    userId: String,
+    sourcePdfUri: Uri,
+    defaultSubject: String,
+  ) {
+    val cleanUid = userId.trim()
+    if (cleanUid.isBlank()) return
+    kmzhScanJob?.cancel()
+    kmzhScanJob =
+      viewModelScope.launch {
+        var copiedFilePath = ""
+        try {
+          val copyRes =
+            prefsRepository.copyPdfToInternalStorage(
+              planId = "kmzh_ai_${System.currentTimeMillis()}",
+              sourceUri = sourcePdfUri,
+            )
+          if (copyRes.isFailure) {
+            _kmzhScanState.value =
+              KmzhAiScanState.Error(stringsFor(uiState.value.language).kmzhPdfReadError)
+            return@launch
+          }
+          val (pdfName, pdfPath) = copyRes.getOrThrow()
+          copiedFilePath = pdfPath
+          _kmzhScanState.value = KmzhAiScanState.Scanning(pdfName)
+
+          val extractedPlans =
+            KmzhPdfAiAnalyzer.analyzePdf(
+              userId = cleanUid,
+              pdfFileName = pdfName,
+              pdfInternalPath = pdfPath,
+              defaultSubject = defaultSubject.trim(),
+            )
+
+          prefsRepository.upsertShortTermPlansBatch(extractedPlans)
+          KuikenKmzhWidget.updateAllWidgets(getApplication())
+          _kmzhScanState.value = KmzhAiScanState.Success(extractedPlans.size, pdfName)
+        } catch (e: TimeoutCancellationException) {
+          if (copiedFilePath.isNotBlank()) runCatching { File(copiedFilePath).delete() }
+          Log.e("MainViewModel", "KMZH PDF AI scan timed out", e)
+          _kmzhScanState.value =
+            KmzhAiScanState.Error("Уақыт асып кетті. Интернетті тексеріп қайта көріңіз.")
+        } catch (e: CancellationException) {
+          if (copiedFilePath.isNotBlank()) runCatching { File(copiedFilePath).delete() }
+          throw e
+        } catch (e: Exception) {
+          if (copiedFilePath.isNotBlank()) runCatching { File(copiedFilePath).delete() }
+          Log.e("MainViewModel", "KMZH PDF AI scan failed", e)
+          _kmzhScanState.value =
+            KmzhAiScanState.Error(
+              e.localizedMessage ?: stringsFor(uiState.value.language).kmzhAiEmptyError
+            )
+        }
+      }
+  }
+
+  fun upsertShortTermPlan(
+    userId: String,
+    existingId: String?,
+    dateIso: String,
+    subject: String,
+    className: String,
+    topic: String,
+    objective: String,
+    sourcePdfUri: Uri?,
+    existingPdfFileName: String,
+    existingPdfInternalPath: String,
+    removePdf: Boolean,
+    onError: () -> Unit = {},
+    onSuccess: () -> Unit = {},
+  ) {
+    val cleanUid = userId.trim()
+    val cleanSubject = subject.trim()
+    val cleanTopic = topic.trim()
+    if (cleanUid.isBlank() || cleanSubject.isBlank() || cleanTopic.isBlank()) return
+
+    val planId = existingId?.takeIf { it.isNotBlank() } ?: "kmzh_${System.currentTimeMillis()}"
+    viewModelScope.launch {
+      var finalPdfName = if (removePdf) "" else existingPdfFileName
+      var finalPdfPath = if (removePdf) "" else existingPdfInternalPath
+
+      if (sourcePdfUri != null) {
+        val copyRes = prefsRepository.copyPdfToInternalStorage(planId, sourcePdfUri)
+        if (copyRes.isFailure) {
+          onError()
+          return@launch
+        }
+        val (name, path) = copyRes.getOrThrow()
+        finalPdfName = name
+        finalPdfPath = path
+      }
+
+      if (removePdf && existingPdfInternalPath.isNotBlank()) {
+        runCatching { File(existingPdfInternalPath).delete() }
+      }
+
+      val plan =
+        ShortTermPlanItem(
+          id = planId,
+          userId = cleanUid,
+          dateIso = dateIso.trim().ifBlank { PersonalScheduleHelper.todayIso() },
+          subject = cleanSubject,
+          className = className.trim(),
+          topic = cleanTopic,
+          objective = objective.trim(),
+          pdfFileName = finalPdfName,
+          pdfInternalPath = finalPdfPath,
+          updatedAtMillis = System.currentTimeMillis(),
+        )
+      prefsRepository.upsertShortTermPlan(plan)
+      KuikenKmzhWidget.updateAllWidgets(getApplication())
+      onSuccess()
+    }
+  }
+
+  fun deleteShortTermPlan(id: String) {
+    if (id.isBlank()) return
+    viewModelScope.launch {
+      prefsRepository.deleteShortTermPlan(id)
+      KuikenKmzhWidget.updateAllWidgets(getApplication())
     }
   }
 
@@ -1784,6 +2103,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private suspend fun refreshWidgetsAndAlarms() {
     KuikenScheduleWidget.updateAllWidgets(getApplication())
     KuikenTeacherWidget.updateAllWidgets(getApplication())
+    KuikenKmzhWidget.updateAllWidgets(getApplication())
     LessonReminderScheduler.scheduleFromPrefs(getApplication())
     LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
   }

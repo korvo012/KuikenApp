@@ -33,12 +33,15 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Weekend
 import androidx.compose.material.icons.filled.WorkHistory
 import androidx.compose.material3.CardDefaults
@@ -73,6 +76,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.MergedPersonalLesson
+import com.example.data.PersonalScheduleHelper
 import com.example.data.TeacherProfileHelper
 import com.example.model.BellStatus
 import com.example.model.SchoolFacts
@@ -91,6 +96,18 @@ fun TeacherProfileScreen(
   canEditTeacher: Boolean,
   selectedWeekdayIndex: Int,
   isFullWeekMode: Boolean,
+  isRegistered: Boolean = false,
+  isOwnTeacherProfile: Boolean = false,
+  activeUserId: String = "",
+  onRequireAuth: () -> Unit = {},
+  onMoveOrSwapPersonalLesson: (
+    sourceItem: MergedPersonalLesson,
+    targetDayIndex: Int,
+    targetLessonNumber: Int,
+    targetShift: Int,
+    occupying: MergedPersonalLesson?,
+  ) -> Unit = { _, _, _, _, _ -> },
+  onResetPersonalSwaps: () -> Unit = {},
   onBack: () -> Unit,
   onToggleScheduleMode: (Boolean) -> Unit,
   onSelectWeekday: (Int) -> Unit,
@@ -102,6 +119,30 @@ fun TeacherProfileScreen(
   var showEditLessonDialog by remember { mutableStateOf(false) }
   var editingLessonDayIndex by remember { mutableIntStateOf(0) }
   var editingLessonItem by remember { mutableStateOf<TeacherLessonItem?>(null) }
+  var slotPickerSource by remember { mutableStateOf<MergedPersonalLesson?>(null) }
+
+  val personalMerged =
+    remember(
+      isOwnTeacherProfile,
+      activeUserId,
+      teacher,
+      uiState.personalTempLessons,
+      uiState.personalSwaps,
+      uiState.firstShiftPeriods,
+      uiState.secondShiftPeriods,
+    ) {
+      if (isOwnTeacherProfile && activeUserId.isNotBlank()) {
+        PersonalScheduleHelper.buildMergedPersonalSchedule(
+          teacher = teacher,
+          userTempLessons = uiState.personalTempLessons.filter { it.userId == activeUserId },
+          userSwaps = uiState.personalSwaps.filter { it.userId == activeUserId },
+          firstShiftPeriods = uiState.firstShiftPeriods,
+          secondShiftPeriods = uiState.secondShiftPeriods,
+        )
+      } else {
+        null
+      }
+    }
 
   val displayFullName = TeacherProfileHelper.resolvedFullName(teacher)
   val roomSubtitle =
@@ -140,8 +181,10 @@ fun TeacherProfileScreen(
           teacher = teacher,
           uiState = uiState,
           isSelectedForWidget = uiState.selectedTeacherId == teacher.teacherId,
+          isRegistered = isRegistered,
           canEditTeacher = canEditTeacher,
           strings = strings,
+          onRequireAuth = onRequireAuth,
           onPinToWidgetAndReminder = { onSelectWidgetTeacher(teacher.teacherId) },
           onEditTeacher = { onEditTeacherProfile(teacher) },
         )
@@ -173,6 +216,58 @@ fun TeacherProfileScreen(
           isFullWeekMode = isFullWeekMode,
           onToggleScheduleMode = onToggleScheduleMode,
         )
+      }
+
+      if (personalMerged != null && personalMerged.conflictCount > 0) {
+        item(key = "teacher_personal_conflict_${teacher.teacherId}") {
+          ElevatedCard(
+            modifier = Modifier.fillMaxWidth().testTag("teacher_personal_conflict_card"),
+            colors =
+              CardDefaults.elevatedCardColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer
+              ),
+            shape = MaterialTheme.shapes.medium,
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(12.dp),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              verticalAlignment = Alignment.Top,
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Warning,
+                contentDescription = strings.tempConflictBannerTitle,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(22.dp),
+              )
+              Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                  text = strings.tempConflictBannerTitle,
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                Text(
+                  text = strings.tempConflictBannerMsg(personalMerged.conflictCount),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      if (personalMerged != null && personalMerged.hasPersonalMoves) {
+        item(key = "teacher_personal_reset_${teacher.teacherId}") {
+          OutlinedButton(
+            onClick = onResetPersonalSwaps,
+            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("teacher_reset_swaps_btn"),
+          ) {
+            Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(strings.tempResetMovesBtn)
+          }
+        }
       }
 
   if (isFullWeekMode) {
@@ -219,7 +314,9 @@ fun TeacherProfileScreen(
 
     for (dayIndex in 0..4) {
       val dayName = strings.weekdayFullNames.getOrElse(dayIndex) { "" }
+      val mergedDayLessons = personalMerged?.days?.getOrElse(dayIndex) { emptyList() }
       val dayLessons = teacher.days.getOrElse(dayIndex) { emptyList() }
+      val countForHeader = mergedDayLessons?.size ?: dayLessons.size
       val isTodayHighlight =
         uiState.liveBell.status != BellStatus.WEEKEND && selectedWeekdayIndex == dayIndex
 
@@ -227,7 +324,7 @@ fun TeacherProfileScreen(
         TeacherWeekDayHeaderBar(
           dayIndex = dayIndex,
           dayName = dayName,
-          lessonCount = dayLessons.size,
+          lessonCount = countForHeader,
           isHighlighted = isTodayHighlight,
           isAdmin = uiState.isAdmin,
           strings = strings,
@@ -239,7 +336,7 @@ fun TeacherProfileScreen(
         )
       }
 
-      if (dayLessons.isEmpty()) {
+      if (countForHeader == 0) {
         item(key = "teacher_week_day_empty_${teacher.teacherId}_$dayIndex") {
           Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -253,6 +350,14 @@ fun TeacherProfileScreen(
               modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             )
           }
+        }
+      } else if (mergedDayLessons != null) {
+        items(mergedDayLessons, key = { "pm_full_${dayIndex}_${it.key}_${it.lesson.shift}_${it.lesson.lessonNumber}" }) { item ->
+          MergedPersonalLessonCard(
+            item = item,
+            strings = strings,
+            onMoveOrSwap = { slotPickerSource = item },
+          )
         }
       } else {
         items(dayLessons, key = { "full_${dayIndex}_${it.id}" }) { lesson ->
@@ -273,8 +378,12 @@ fun TeacherProfileScreen(
   } else {
     val safeWeekday = selectedWeekdayIndex.coerceIn(0, 6)
     val isWeekendDay = safeWeekday >= 5
+    val mergedDayLessons =
+      if (!isWeekendDay && personalMerged != null) personalMerged.days.getOrElse(safeWeekday) { emptyList() }
+      else null
     val dayLessons =
       if (!isWeekendDay) teacher.days.getOrElse(safeWeekday) { emptyList() } else emptyList()
+    val effectiveDayCount = mergedDayLessons?.size ?: dayLessons.size
 
     item(key = "teacher_detail_weekdays") {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -332,7 +441,7 @@ fun TeacherProfileScreen(
             Text(
               text =
                 if (isWeekendDay) strings.weekendShortBadge
-                else strings.lessonCountLabel(dayLessons.size),
+                else strings.lessonCountLabel(effectiveDayCount),
               style = MaterialTheme.typography.labelMedium,
               color =
                 if (isWeekendDay) MaterialTheme.colorScheme.onTertiaryContainer
@@ -418,7 +527,7 @@ fun TeacherProfileScreen(
           }
         }
       }
-    } else if (dayLessons.isEmpty()) {
+    } else if (effectiveDayCount == 0) {
       item(key = "teacher_empty_day") {
         ElevatedCard(
           modifier = Modifier.fillMaxWidth(),
@@ -434,6 +543,14 @@ fun TeacherProfileScreen(
             modifier = Modifier.padding(16.dp),
           )
         }
+      }
+    } else if (mergedDayLessons != null) {
+      items(mergedDayLessons, key = { "pm_day_${it.key}_${it.lesson.shift}_${it.lesson.lessonNumber}" }) { item ->
+        MergedPersonalLessonCard(
+          item = item,
+          strings = strings,
+          onMoveOrSwap = { slotPickerSource = item },
+        )
       }
     } else {
       items(dayLessons, key = { it.id }) { lesson ->
@@ -468,6 +585,22 @@ fun TeacherProfileScreen(
       },
     )
   }
+
+  val pickingSource = slotPickerSource
+  if (pickingSource != null && personalMerged != null) {
+    PersonalSlotPickerDialog(
+      sourceItem = pickingSource,
+      mergedSchedule = personalMerged,
+      firstShiftPeriods = uiState.firstShiftPeriods,
+      secondShiftPeriods = uiState.secondShiftPeriods,
+      strings = strings,
+      onPickSlot = { targetDay, targetNum, targetShift, occupying ->
+        onMoveOrSwapPersonalLesson(pickingSource, targetDay, targetNum, targetShift, occupying)
+        slotPickerSource = null
+      },
+      onDismiss = { slotPickerSource = null },
+    )
+  }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -476,8 +609,10 @@ private fun TeacherProfileHeroCard(
   teacher: TeacherSchedule,
   uiState: MainUiState,
   isSelectedForWidget: Boolean,
+  isRegistered: Boolean,
   canEditTeacher: Boolean,
   strings: AppStrings,
+  onRequireAuth: () -> Unit,
   onPinToWidgetAndReminder: () -> Unit,
   onEditTeacher: () -> Unit,
 ) {
@@ -651,30 +786,48 @@ private fun TeacherProfileHeroCard(
         }
       }
 
-      FilledTonalButton(
-        onClick = onPinToWidgetAndReminder,
-        modifier =
-          Modifier.fillMaxWidth()
-            .minimumInteractiveComponentSize()
-            .testTag("select_teacher_for_widget_btn"),
-      ) {
-        if (isSelectedForWidget) {
-          Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+      if (isRegistered) {
+        FilledTonalButton(
+          onClick = onPinToWidgetAndReminder,
+          modifier =
+            Modifier.fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .testTag("select_teacher_for_widget_btn"),
+        ) {
+          if (isSelectedForWidget) {
+            Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = strings.activeWidgetTeacherBadge,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          } else {
+            Icon(
+              Icons.Filled.NotificationsActive,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = strings.setForWidgetReminderBtn,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      } else {
+        OutlinedButton(
+          onClick = onRequireAuth,
+          modifier =
+            Modifier.fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .testTag("select_teacher_for_widget_locked_btn"),
+        ) {
+          Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(6.dp))
           Text(
-            text = strings.activeWidgetTeacherBadge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        } else {
-          Icon(
-            Icons.Filled.NotificationsActive,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = strings.setForWidgetReminderBtn,
+            text = strings.lockedGoToAuthBtn,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )

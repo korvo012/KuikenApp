@@ -19,15 +19,22 @@ import com.example.model.SchoolNewsItem
 import com.example.model.SchoolShift
 import com.example.model.TeacherLessonItem
 import com.example.model.TeacherSchedule
+import android.net.Uri
+import android.provider.OpenableColumns
+import com.example.model.PersonalLessonSwapOverride
+import com.example.model.PersonalTempLesson
+import com.example.model.ShortTermPlanItem
 import com.example.model.TestAttemptRecord
 import com.example.model.TestWrongQuestionRecord
 import com.example.model.ThemePreference
+import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -298,6 +305,10 @@ class UserPrefsRepository(private val context: Context) {
     val TEST_HISTORY_JSON = stringPreferencesKey("test_history_json")
     val NON_ADMIN_PURGE_V1 = booleanPreferencesKey("non_admin_purge_v1_done")
     val CLOUD_NON_ADMIN_PURGE_V1 = booleanPreferencesKey("cloud_non_admin_purge_v1_done")
+    val ACTIVE_WIDGET_USER_ID = stringPreferencesKey("active_widget_user_id")
+    val PERSONAL_TEMP_LESSONS_JSON = stringPreferencesKey("personal_temp_lessons_json")
+    val PERSONAL_SWAPS_JSON = stringPreferencesKey("personal_swaps_json")
+    val KMZH_PLANS_JSON = stringPreferencesKey("kmzh_plans_json")
   }
 
   val languageFlow: Flow<AppLanguage> =
@@ -402,6 +413,27 @@ class UserPrefsRepository(private val context: Context) {
   val testHistoryFlow: Flow<List<TestAttemptRecord>> =
     context.dataStore.data
       .map { prefs -> parseTestHistory(prefs[Keys.TEST_HISTORY_JSON]) }
+      .flowOn(Dispatchers.Default)
+
+  val activeWidgetUserIdFlow: Flow<String?> =
+    context.dataStore.data.map { prefs ->
+      prefs[Keys.ACTIVE_WIDGET_USER_ID]?.takeIf { it.isNotBlank() }
+        ?: prefs[Keys.ACTIVE_LOCAL_UID]?.takeIf { it.isNotBlank() }
+    }
+
+  val personalTempLessonsFlow: Flow<List<PersonalTempLesson>> =
+    context.dataStore.data
+      .map { prefs -> PersonalScheduleHelper.parseTempLessons(prefs[Keys.PERSONAL_TEMP_LESSONS_JSON]) }
+      .flowOn(Dispatchers.Default)
+
+  val personalLessonSwapsFlow: Flow<List<PersonalLessonSwapOverride>> =
+    context.dataStore.data
+      .map { prefs -> PersonalScheduleHelper.parsePersonalSwaps(prefs[Keys.PERSONAL_SWAPS_JSON]) }
+      .flowOn(Dispatchers.Default)
+
+  val shortTermPlansFlow: Flow<List<ShortTermPlanItem>> =
+    context.dataStore.data
+      .map { prefs -> PersonalScheduleHelper.parseShortTermPlans(prefs[Keys.KMZH_PLANS_JSON]) }
       .flowOn(Dispatchers.Default)
 
   suspend fun setLanguage(language: AppLanguage) {
@@ -833,9 +865,181 @@ class UserPrefsRepository(private val context: Context) {
     }
   }
 
+  suspend fun setActiveWidgetUserId(userId: String?) {
+    context.dataStore.edit { prefs ->
+      val clean = userId?.trim()?.takeIf { it.isNotBlank() }
+      if (clean == null) prefs.remove(Keys.ACTIVE_WIDGET_USER_ID)
+      else prefs[Keys.ACTIVE_WIDGET_USER_ID] = clean
+    }
+  }
+
+  suspend fun upsertPersonalTempLesson(lesson: PersonalTempLesson) {
+    context.dataStore.edit { prefs ->
+      val list = PersonalScheduleHelper.parseTempLessons(prefs[Keys.PERSONAL_TEMP_LESSONS_JSON]).toMutableList()
+      val idx = list.indexOfFirst { it.id == lesson.id }
+      if (idx >= 0) list[idx] = lesson else list.add(0, lesson)
+      prefs[Keys.PERSONAL_TEMP_LESSONS_JSON] = PersonalScheduleHelper.serializeTempLessons(list)
+    }
+  }
+
+  suspend fun upsertPersonalTempLessonsBatch(lessons: List<PersonalTempLesson>) {
+    if (lessons.isEmpty()) return
+    context.dataStore.edit { prefs ->
+      val list = PersonalScheduleHelper.parseTempLessons(prefs[Keys.PERSONAL_TEMP_LESSONS_JSON]).toMutableList()
+      lessons.forEach { incoming ->
+        val existingIdx =
+          list.indexOfFirst {
+            it.id == incoming.id ||
+              (it.userId == incoming.userId &&
+                it.dayIndex == incoming.dayIndex &&
+                it.lessonNumber == incoming.lessonNumber &&
+                it.shift == incoming.shift &&
+                it.subject.equals(incoming.subject, ignoreCase = true) &&
+                it.className.equals(incoming.className, ignoreCase = true))
+          }
+        if (existingIdx >= 0) {
+          list[existingIdx] = incoming.copy(id = list[existingIdx].id)
+        } else {
+          list.add(0, incoming)
+        }
+      }
+      prefs[Keys.PERSONAL_TEMP_LESSONS_JSON] = PersonalScheduleHelper.serializeTempLessons(list)
+    }
+  }
+
+  suspend fun pruneExpiredPersonalTempLessons(
+    todayIso: String = PersonalScheduleHelper.todayIso(),
+  ): Boolean {
+    var removedAny = false
+    context.dataStore.edit { prefs ->
+      val current = PersonalScheduleHelper.parseTempLessons(prefs[Keys.PERSONAL_TEMP_LESSONS_JSON])
+      if (current.isEmpty()) return@edit
+      val (kept, expiredIds) = PersonalScheduleHelper.pruneExpiredTempLessons(current, todayIso)
+      if (expiredIds.isNotEmpty()) {
+        removedAny = true
+        prefs[Keys.PERSONAL_TEMP_LESSONS_JSON] = PersonalScheduleHelper.serializeTempLessons(kept)
+        val expiredTempKeys = expiredIds.map { PersonalScheduleHelper.tempLessonKey(it) }.toSet()
+        val remainingSwaps =
+          PersonalScheduleHelper.parsePersonalSwaps(prefs[Keys.PERSONAL_SWAPS_JSON])
+            .filterNot { it.targetKey in expiredTempKeys }
+        prefs[Keys.PERSONAL_SWAPS_JSON] = PersonalScheduleHelper.serializePersonalSwaps(remainingSwaps)
+      }
+    }
+    return removedAny
+  }
+
+  suspend fun deletePersonalTempLesson(id: String) {
+    context.dataStore.edit { prefs ->
+      val list =
+        PersonalScheduleHelper.parseTempLessons(prefs[Keys.PERSONAL_TEMP_LESSONS_JSON])
+          .filterNot { it.id == id }
+      prefs[Keys.PERSONAL_TEMP_LESSONS_JSON] = PersonalScheduleHelper.serializeTempLessons(list)
+
+      val tempKey = PersonalScheduleHelper.tempLessonKey(id)
+      val remainingSwaps =
+        PersonalScheduleHelper.parsePersonalSwaps(prefs[Keys.PERSONAL_SWAPS_JSON])
+          .filterNot { it.targetKey == tempKey }
+      prefs[Keys.PERSONAL_SWAPS_JSON] = PersonalScheduleHelper.serializePersonalSwaps(remainingSwaps)
+    }
+  }
+
+  suspend fun savePersonalSwaps(userId: String, userSwaps: List<PersonalLessonSwapOverride>) {
+    context.dataStore.edit { prefs ->
+      val others =
+        PersonalScheduleHelper.parsePersonalSwaps(prefs[Keys.PERSONAL_SWAPS_JSON])
+          .filterNot { it.userId == userId }
+      prefs[Keys.PERSONAL_SWAPS_JSON] =
+        PersonalScheduleHelper.serializePersonalSwaps(others + userSwaps)
+    }
+  }
+
+  suspend fun resetPersonalSwapsForUser(userId: String) {
+    context.dataStore.edit { prefs ->
+      val remaining =
+        PersonalScheduleHelper.parsePersonalSwaps(prefs[Keys.PERSONAL_SWAPS_JSON])
+          .filterNot { it.userId == userId }
+      prefs[Keys.PERSONAL_SWAPS_JSON] = PersonalScheduleHelper.serializePersonalSwaps(remaining)
+    }
+  }
+
+  suspend fun upsertShortTermPlan(plan: ShortTermPlanItem) {
+    context.dataStore.edit { prefs ->
+      val list = PersonalScheduleHelper.parseShortTermPlans(prefs[Keys.KMZH_PLANS_JSON]).toMutableList()
+      val idx = list.indexOfFirst { it.id == plan.id }
+      if (idx >= 0) {
+        val oldPath = list[idx].pdfInternalPath
+        if (oldPath.isNotBlank() && oldPath != plan.pdfInternalPath) {
+          runCatching { File(oldPath).delete() }
+        }
+        list[idx] = plan
+      } else {
+        list.add(0, plan)
+      }
+      prefs[Keys.KMZH_PLANS_JSON] = PersonalScheduleHelper.serializeShortTermPlans(list)
+    }
+  }
+
+  suspend fun upsertShortTermPlansBatch(plans: List<ShortTermPlanItem>) {
+    if (plans.isEmpty()) return
+    context.dataStore.edit { prefs ->
+      val list = PersonalScheduleHelper.parseShortTermPlans(prefs[Keys.KMZH_PLANS_JSON]).toMutableList()
+      plans.reversed().forEach { plan ->
+        val idx = list.indexOfFirst { it.id == plan.id }
+        if (idx >= 0) list[idx] = plan else list.add(0, plan)
+      }
+      prefs[Keys.KMZH_PLANS_JSON] = PersonalScheduleHelper.serializeShortTermPlans(list)
+    }
+  }
+
+  suspend fun deleteShortTermPlan(id: String) {
+    context.dataStore.edit { prefs ->
+      val list = PersonalScheduleHelper.parseShortTermPlans(prefs[Keys.KMZH_PLANS_JSON])
+      val target = list.firstOrNull { it.id == id }
+      val remaining = list.filterNot { it.id == id }
+      val pathToCheck = target?.pdfInternalPath.orEmpty()
+      if (pathToCheck.isNotBlank() && remaining.none { it.pdfInternalPath == pathToCheck }) {
+        runCatching { File(pathToCheck).delete() }
+      }
+      prefs[Keys.KMZH_PLANS_JSON] = PersonalScheduleHelper.serializeShortTermPlans(remaining)
+    }
+  }
+
+  suspend fun copyPdfToInternalStorage(planId: String, sourceUri: Uri): Result<Pair<String, String>> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val cr = context.contentResolver
+        var displayName = "kmzh_${planId}.pdf"
+        cr.query(sourceUri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+          if (cursor.moveToFirst()) {
+            val colIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (colIdx >= 0) {
+              val rawName = cursor.getString(colIdx)?.trim()
+              if (!rawName.isNullOrBlank()) {
+                displayName = if (rawName.lowercase().endsWith(".pdf")) rawName else "$rawName.pdf"
+              }
+            }
+          }
+        }
+        val dir = File(context.filesDir, "kmzh_pdfs").apply { mkdirs() }
+        val safeId = planId.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.ifBlank {
+          "kmzh_${System.currentTimeMillis()}"
+        }
+        val outFile = File(dir, "${safeId}_${System.currentTimeMillis()}.pdf")
+        cr.openInputStream(sourceUri)?.use { input ->
+          outFile.outputStream().use { output -> input.copyTo(output) }
+        } ?: error("Cannot open selected PDF stream")
+        if (!outFile.exists() || outFile.length() == 0L) {
+          runCatching { outFile.delete() }
+          error("Empty PDF file")
+        }
+        displayName to outFile.absolutePath
+      }
+    }
+
   suspend fun logoutLocal() {
     context.dataStore.edit { prefs ->
       prefs.remove(Keys.ACTIVE_LOCAL_UID)
+      prefs.remove(Keys.ACTIVE_WIDGET_USER_ID)
       val legacy = prefs[Keys.LOCAL_REG]?.let { parseRecord(it) }
       if (legacy != null) {
         prefs[Keys.LOCAL_REG] = serializeRecord(legacy.copy(isLoggedIn = false))

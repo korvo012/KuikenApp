@@ -56,12 +56,14 @@ import androidx.glance.text.TextStyle
 import com.example.MainActivity
 import com.example.R
 import com.example.data.ClassScheduleRepository
+import com.example.data.PersonalScheduleHelper
 import com.example.data.SchoolRepository
 import com.example.data.UserPrefsRepository
 import com.example.model.AppLanguage
 import com.example.model.TeacherLessonItem
 import com.example.model.TeacherSchedule
 import com.example.ui.AppDestination
+import com.example.ui.stringsFor
 import java.util.Calendar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -82,10 +84,13 @@ class KuikenTeacherWidget : GlanceAppWidget() {
     val classRepo = ClassScheduleRepository()
 
     val initialLang = withContext(Dispatchers.IO) { prefsRepo.languageFlow.first() }
+    val initialActiveUid = withContext(Dispatchers.IO) { prefsRepo.activeWidgetUserIdFlow.first() }
     val initialFirst = withContext(Dispatchers.IO) { prefsRepo.customFirstShiftFlow.first() }
     val initialSecond = withContext(Dispatchers.IO) { prefsRepo.customSecondShiftFlow.first() }
     val initialCustomTeachers = withContext(Dispatchers.IO) { prefsRepo.customTeachersFlow.first() }
     val initialSelectedTeacherId = withContext(Dispatchers.IO) { prefsRepo.selectedTeacherIdFlow.first() }
+    val initialTempLessons = withContext(Dispatchers.IO) { prefsRepo.personalTempLessonsFlow.first() }
+    val initialSwaps = withContext(Dispatchers.IO) { prefsRepo.personalLessonSwapsFlow.first() }
 
     val baseBundle = withContext(Dispatchers.IO) {
       runCatching { classRepo.loadBundleFromAssets(appContext) }.getOrNull()
@@ -97,11 +102,14 @@ class KuikenTeacherWidget : GlanceAppWidget() {
       val widgetTeacherOverride = widgetPrefs[KEY_TEACHER_ID]
 
       val language by prefsRepo.languageFlow.collectAsState(initial = initialLang)
+      val activeWidgetUid by prefsRepo.activeWidgetUserIdFlow.collectAsState(initial = initialActiveUid)
       val customFirst by prefsRepo.customFirstShiftFlow.collectAsState(initial = initialFirst)
       val customSecond by prefsRepo.customSecondShiftFlow.collectAsState(initial = initialSecond)
       val customTeachers by prefsRepo.customTeachersFlow.collectAsState(initial = initialCustomTeachers)
       val appSelectedTeacherId by
         prefsRepo.selectedTeacherIdFlow.collectAsState(initial = initialSelectedTeacherId)
+      val allTempLessons by prefsRepo.personalTempLessonsFlow.collectAsState(initial = initialTempLessons)
+      val allSwaps by prefsRepo.personalLessonSwapsFlow.collectAsState(initial = initialSwaps)
 
       val firstShift = customFirst ?: schoolRepo.firstShiftPeriods
       val secondShift = customSecond ?: schoolRepo.secondShiftPeriods
@@ -116,23 +124,74 @@ class KuikenTeacherWidget : GlanceAppWidget() {
         }
 
       val targetId = widgetTeacherOverride ?: appSelectedTeacherId
-      val activeTeacher = targetId?.let { tid -> teachers.firstOrNull { it.teacherId == tid } }
+      val rawTeacher = targetId?.let { tid -> teachers.firstOrNull { it.teacherId == tid } }
+      val uid = activeWidgetUid?.trim().orEmpty()
+      val effectiveTeacher =
+        remember(rawTeacher, uid, allTempLessons, allSwaps, firstShift, secondShift, revision) {
+          if (rawTeacher != null && uid.isNotBlank() && rawTeacher.linkedUserId == uid) {
+            val merged =
+              PersonalScheduleHelper.buildMergedPersonalSchedule(
+                teacher = rawTeacher,
+                userTempLessons = allTempLessons.filter { it.userId == uid },
+                userSwaps = allSwaps.filter { it.userId == uid },
+                firstShiftPeriods = firstShift,
+                secondShiftPeriods = secondShift,
+              )
+            rawTeacher.copy(days = merged.days.map { dayList -> dayList.map { it.lesson } })
+          } else {
+            rawTeacher
+          }
+        }
 
       val calendar = remember(revision) { Calendar.getInstance() }
       val openTeachersIntent =
         Intent(context, MainActivity::class.java).apply {
-          putExtra(MainActivity.EXTRA_START_DESTINATION, AppDestination.SCHOOL_LIFE.route)
+          putExtra(
+            MainActivity.EXTRA_START_DESTINATION,
+            if (uid.isEmpty()) AppDestination.HOME.route else AppDestination.SCHOOL_LIFE.route,
+          )
           flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
 
       GlanceTheme {
-        TeacherWidgetContent(
-          size = LocalSize.current,
-          language = language,
-          calendar = calendar,
-          teacher = activeTeacher,
-          openAppIntent = openTeachersIntent,
-        )
+        if (uid.isEmpty()) {
+          val strings = stringsFor(language)
+          Column(
+            modifier =
+              GlanceModifier.fillMaxSize()
+                .appWidgetBackground()
+                .background(GlanceTheme.colors.widgetBackground)
+                .cornerRadius(20.dp)
+                .clickable(actionStartActivity(openTeachersIntent))
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = strings.widgetAuthRequiredTitle,
+              style =
+                TextStyle(
+                  color = GlanceTheme.colors.onSurface,
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.Bold,
+                ),
+              maxLines = 2,
+            )
+            Spacer(modifier = GlanceModifier.height(6.dp))
+            Text(
+              text = strings.widgetAuthRequiredMsg,
+              style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp),
+              maxLines = 3,
+            )
+          }
+        } else {
+          TeacherWidgetContent(
+            size = LocalSize.current,
+            language = language,
+            calendar = calendar,
+            teacher = effectiveTeacher,
+            openAppIntent = openTeachersIntent,
+          )
+        }
       }
     }
   }

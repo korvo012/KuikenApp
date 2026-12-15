@@ -91,6 +91,8 @@ fun ScheduleScreen(
   onDeleteClassLesson: (String, Int, Int) -> Unit,
   onResetClassSchedules: () -> Unit,
   onSetLockScreenWidgetEnabled: (Boolean) -> Unit = {},
+  isRegistered: Boolean = false,
+  onRequireAuth: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val currentLessonNum =
@@ -118,31 +120,10 @@ fun ScheduleScreen(
     }
 
   var showClassTimetable by remember { mutableStateOf(true) }
-  var selectedGradeFilter by remember { mutableStateOf<Int?>(null) }
   var showClassPickerDialog by remember { mutableStateOf(false) }
   var editingPeriod by remember { mutableStateOf<BellPeriod?>(null) }
   var showEditDialog by remember { mutableStateOf(false) }
   var editingClassLessonTarget by remember { mutableStateOf<Triple<String, Int, ClassLessonItem?>?>(null) }
-
-  val grades =
-    remember(uiState.classSchedules) {
-      uiState.classSchedules.map { it.gradeNumber }.filter { it > 0 }.distinct().sorted()
-    }
-  val filteredClasses =
-    remember(uiState.classSchedules, selectedGradeFilter) {
-      if (selectedGradeFilter == null) uiState.classSchedules
-      else uiState.classSchedules.filter { it.gradeNumber == selectedGradeFilter }
-    }
-
-  LaunchedEffect(uiState.selectedClassName, uiState.classSchedules) {
-    val targetGrade =
-      uiState.classSchedules
-        .firstOrNull { it.className == uiState.selectedClassName }
-        ?.gradeNumber
-    if (selectedGradeFilter != null && targetGrade != null && selectedGradeFilter != targetGrade) {
-      selectedGradeFilter = targetGrade
-    }
-  }
 
   val spec = LocalResponsiveUiSpec.current
 
@@ -209,17 +190,12 @@ fun ScheduleScreen(
       if (showClassTimetable && uiState.classSchedules.isNotEmpty()) {
         classTimetableItems(
           classSchedules = uiState.classSchedules,
-          grades = grades,
-          filteredClasses = filteredClasses,
           selectedClassName = uiState.selectedClassName,
-          selectedGradeFilter = selectedGradeFilter,
           selectedWeekdayIndex = uiState.selectedWeekdayIndex,
           liveBell = uiState.liveBell,
           isAdmin = uiState.isAdmin,
           hasCustomClassSchedule = uiState.hasCustomClassSchedule,
           strings = strings,
-          onSelectGradeFilter = { selectedGradeFilter = it },
-          onSelectClass = onSelectClass,
           onOpenClassPickerDialog = { showClassPickerDialog = true },
           onSelectWeekday = onSelectWeekday,
           onOpenEditClassLesson = { clsName, shiftInt, lesson ->
@@ -381,106 +357,73 @@ fun ScheduleScreen(
         }
       }
 
-      item {
-        ElevatedCard(
-          modifier = Modifier.fillMaxWidth().testTag("lock_screen_widget_card"),
-          colors =
-            CardDefaults.elevatedCardColors(
-              containerColor =
-                if (uiState.lockScreenWidgetEnabled) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-            ),
-          shape = MaterialTheme.shapes.medium,
-        ) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+      if (!isRegistered) {
+        item {
+          ElevatedCard(
+            modifier = Modifier.fillMaxWidth().testTag("schedule_widget_auth_locked_card"),
+            colors =
+              CardDefaults.elevatedCardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+              ),
+            shape = MaterialTheme.shapes.medium,
           ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
               Row(
-                modifier = Modifier.weight(1f).padding(end = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
               ) {
                 Surface(
-                  color =
-                    if (uiState.lockScreenWidgetEnabled) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.secondaryContainer,
+                  color = MaterialTheme.colorScheme.primaryContainer,
                   shape = CircleShape,
                   modifier = Modifier.size(36.dp),
                 ) {
                   Box(contentAlignment = Alignment.Center) {
                     Icon(
                       imageVector = Icons.Filled.Lock,
-                      contentDescription = null,
-                      tint =
-                        if (uiState.lockScreenWidgetEnabled) MaterialTheme.colorScheme.onPrimary
-                        else MaterialTheme.colorScheme.onSecondaryContainer,
+                      contentDescription = strings.widgetAuthRequiredTitle,
+                      tint = MaterialTheme.colorScheme.primary,
                       modifier = Modifier.size(18.dp),
                     )
                   }
                 }
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                   Text(
-                    text = strings.lockScreenWidgetTitle,
+                    text = strings.widgetAuthRequiredTitle,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                   )
                   Text(
-                    text = strings.lockScreenWidgetSubtitle,
+                    text = strings.widgetAuthRequiredMsg,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                 }
               }
-              Switch(
-                checked = uiState.lockScreenWidgetEnabled,
-                onCheckedChange = { wantEnable ->
-                  if (!wantEnable) {
-                    onSetLockScreenWidgetEnabled(false)
-                  } else if (
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                      ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.POST_NOTIFICATIONS,
-                      ) != PackageManager.PERMISSION_GRANTED
-                  ) {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                  } else {
-                    onSetLockScreenWidgetEnabled(true)
-                  }
-                },
-                modifier = Modifier.testTag("lock_screen_widget_switch"),
-              )
+              FilledTonalButton(
+                onClick = onRequireAuth,
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("schedule_widget_auth_btn"),
+              ) {
+                Text(text = strings.lockedGoToAuthBtn, style = MaterialTheme.typography.labelLarge)
+              }
             }
-            Text(
-              text =
-                if (uiState.lockScreenWidgetEnabled) {
-                  strings.lockScreenWidgetActiveNote(uiState.selectedClassName)
-                } else {
-                  strings.lockScreenWidgetPermissionNote
-                },
-              style = MaterialTheme.typography.labelSmall,
-              color =
-                if (uiState.lockScreenWidgetEnabled) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
           }
         }
-      }
-
-      if (canPinWidget && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      } else {
         item {
           ElevatedCard(
-            modifier = Modifier.fillMaxWidth().testTag("schedule_pin_widget_card"),
+            modifier = Modifier.fillMaxWidth().testTag("lock_screen_widget_card"),
             colors =
               CardDefaults.elevatedCardColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                containerColor =
+                  if (uiState.lockScreenWidgetEnabled) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                  else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
               ),
             shape = MaterialTheme.shapes.medium,
           ) {
@@ -488,29 +431,122 @@ fun ScheduleScreen(
               modifier = Modifier.fillMaxWidth().padding(14.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Text(
-                text = strings.pinWidgetHint,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-              )
-              FilledTonalButton(
-                onClick = {
-                  val manager = AppWidgetManager.getInstance(context)
-                  val provider = ComponentName(context, KuikenScheduleWidgetReceiver::class.java)
-                  manager.requestPinAppWidget(provider, null, null)
-                },
-                modifier =
-                  Modifier.fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("pin_schedule_widget_btn"),
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
               ) {
-                Icon(
-                  imageVector = Icons.Filled.Widgets,
-                  contentDescription = null,
-                  modifier = Modifier.size(18.dp),
+                Row(
+                  modifier = Modifier.weight(1f).padding(end = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Surface(
+                    color =
+                      if (uiState.lockScreenWidgetEnabled) MaterialTheme.colorScheme.primary
+                      else MaterialTheme.colorScheme.secondaryContainer,
+                    shape = CircleShape,
+                    modifier = Modifier.size(36.dp),
+                  ) {
+                    Box(contentAlignment = Alignment.Center) {
+                      Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint =
+                          if (uiState.lockScreenWidgetEnabled) MaterialTheme.colorScheme.onPrimary
+                          else MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(18.dp),
+                      )
+                    }
+                  }
+                  Column {
+                    Text(
+                      text = strings.lockScreenWidgetTitle,
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.SemiBold,
+                      color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                      text = strings.lockScreenWidgetSubtitle,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+                Switch(
+                  checked = uiState.lockScreenWidgetEnabled,
+                  onCheckedChange = { wantEnable ->
+                    if (!wantEnable) {
+                      onSetLockScreenWidgetEnabled(false)
+                    } else if (
+                      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(
+                          context,
+                          Manifest.permission.POST_NOTIFICATIONS,
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                      notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                      onSetLockScreenWidgetEnabled(true)
+                    }
+                  },
+                  modifier = Modifier.testTag("lock_screen_widget_switch"),
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(text = strings.pinWidgetBtn, style = MaterialTheme.typography.labelLarge)
+              }
+              Text(
+                text =
+                  if (uiState.lockScreenWidgetEnabled) {
+                    strings.lockScreenWidgetActiveNote(uiState.selectedClassName)
+                  } else {
+                    strings.lockScreenWidgetPermissionNote
+                  },
+                style = MaterialTheme.typography.labelSmall,
+                color =
+                  if (uiState.lockScreenWidgetEnabled) MaterialTheme.colorScheme.primary
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+
+        if (canPinWidget && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          item {
+            ElevatedCard(
+              modifier = Modifier.fillMaxWidth().testTag("schedule_pin_widget_card"),
+              colors =
+                CardDefaults.elevatedCardColors(
+                  containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                ),
+              shape = MaterialTheme.shapes.medium,
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Text(
+                  text = strings.pinWidgetHint,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                FilledTonalButton(
+                  onClick = {
+                    val manager = AppWidgetManager.getInstance(context)
+                    val provider = ComponentName(context, KuikenScheduleWidgetReceiver::class.java)
+                    manager.requestPinAppWidget(provider, null, null)
+                  },
+                  modifier =
+                    Modifier.fillMaxWidth()
+                      .minimumInteractiveComponentSize()
+                      .testTag("pin_schedule_widget_btn"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Widgets,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Spacer(modifier = Modifier.width(8.dp))
+                  Text(text = strings.pinWidgetBtn, style = MaterialTheme.typography.labelLarge)
+                }
               }
             }
           }
@@ -526,13 +562,7 @@ fun ScheduleScreen(
       classSchedules = uiState.classSchedules,
       selectedClassName = uiState.selectedClassName,
       strings = strings,
-      onSelectClass = { clsName ->
-        val picked = uiState.classSchedules.firstOrNull { it.className == clsName }
-        if (picked != null && selectedGradeFilter != null) {
-          selectedGradeFilter = picked.gradeNumber
-        }
-        onSelectClass(clsName)
-      },
+      onSelectClass = onSelectClass,
       onDismiss = { showClassPickerDialog = false },
     )
   }

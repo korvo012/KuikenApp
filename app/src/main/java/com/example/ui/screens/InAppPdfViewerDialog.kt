@@ -211,6 +211,61 @@ internal fun InAppPdfViewerScreen(
 }
 
 @Composable
+internal fun LocalPdfFileViewerScreen(
+  filePath: String,
+  title: String,
+  subtitle: String?,
+  strings: AppStrings,
+  onBack: () -> Unit,
+) {
+  var zoomScale by remember { mutableFloatStateOf(1f) }
+  val file = remember(filePath) { File(filePath) }
+  val exists = file.exists() && file.length() > 0L
+
+  FullScreenPageScaffold(
+    title = title,
+    subtitle = subtitle?.takeIf { it.isNotBlank() },
+    backContentDescription = strings.closePostBtn,
+    onBack = onBack,
+    screenTestTag = "local_pdf_viewer_screen",
+    backButtonTestTag = "local_pdf_viewer_close_btn",
+    constrainMaxWidth = false,
+    actions = {
+      IconButton(
+        onClick = { zoomScale = (zoomScale - 0.3f).coerceAtLeast(1f) },
+        enabled = zoomScale > 1f,
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("local_pdf_zoom_out_btn"),
+      ) {
+        Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom out")
+      }
+      IconButton(
+        onClick = { zoomScale = (zoomScale + 0.3f).coerceAtMost(2.2f) },
+        enabled = zoomScale < 2.2f,
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("local_pdf_zoom_in_btn"),
+      ) {
+        Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom in")
+      }
+    },
+  ) {
+    if (!exists) {
+      Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Text(
+          text = strings.kmzhPdfReadError,
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.error,
+        )
+      }
+    } else {
+      PdfPagesBody(
+        file = file,
+        zoomScale = zoomScale,
+        strings = strings,
+      )
+    }
+  }
+}
+
+@Composable
 private fun PdfPagesBody(
   file: File,
   zoomScale: Float,

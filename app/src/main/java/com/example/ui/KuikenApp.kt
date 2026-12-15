@@ -81,6 +81,7 @@ import com.example.R
 import com.example.data.CommunityRepository
 import com.example.data.GoogleAuthHelper
 import com.example.data.NewsSocialRepository
+import com.example.data.TeacherProfileHelper
 import com.example.model.KuikenGeoDefaults
 import com.example.model.MapPin
 import com.example.model.SchoolLifeCategory
@@ -99,6 +100,7 @@ import com.example.ui.screens.FullScreenPage
 import com.example.ui.screens.FullScreenPhotoViewerScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InAppPdfViewerScreen
+import com.example.ui.screens.LocalPdfFileViewerScreen
 import com.example.ui.screens.NewsFeedScreen
 import com.example.ui.screens.NewsPostDetailScreen
 import com.example.ui.screens.PasswordRecoveryScreen
@@ -167,6 +169,7 @@ fun KuikenApp(
   val passwordChangeState by viewModel.passwordChangeState.collectAsStateWithLifecycle()
   val cloudNonAdminPurgeDone by viewModel.cloudNonAdminPurgeDone.collectAsStateWithLifecycle()
   val iinMergeMessage by viewModel.iinMergeMessage.collectAsStateWithLifecycle()
+  val kmzhScanState by viewModel.kmzhScanState.collectAsStateWithLifecycle()
   val strings = stringsFor(uiState.language)
   val isRegisteredUser =
     currentUser != null || uiState.isAdmin || uiState.localRegistration?.isLoggedIn == true
@@ -272,9 +275,31 @@ fun KuikenApp(
     }
   }
 
+  val requestedProfileTab by viewModel.requestedProfileTab.collectAsStateWithLifecycle()
+
+  LaunchedEffect(activeUserId, isRegisteredUser) {
+    val widgetUid =
+      if (isRegisteredUser) activeUserId.ifBlank { if (uiState.isAdmin) "local_admin" else "" }
+      else ""
+    viewModel.syncActiveWidgetUserId(widgetUid.takeIf { it.isNotBlank() })
+  }
+
+  LaunchedEffect(requestedProfileTab, isRegisteredUser) {
+    val tab = requestedProfileTab ?: return@LaunchedEffect
+    viewModel.consumeRequestedProfileTab()
+    if (isRegisteredUser) {
+      fullScreenStack.removeAll { it is FullScreenPage.Profile }
+      pushPage(FullScreenPage.Profile(tab))
+    } else {
+      viewModel.navigateToHomeAuth()
+    }
+  }
+
   LaunchedEffect(isRegisteredUser, canAccessUsersDatabase) {
     if (!isRegisteredUser) {
-      fullScreenStack.removeAll { it is FullScreenPage.Profile }
+      fullScreenStack.removeAll {
+        it is FullScreenPage.Profile || it is FullScreenPage.LocalPdfViewer
+      }
     }
     if (!canAccessUsersDatabase) {
       fullScreenStack.removeAll {
@@ -499,7 +524,7 @@ fun KuikenApp(
                     Modifier.padding(end = if (spec.isNarrowPhone) 8.dp else 12.dp)
                       .minimumInteractiveComponentSize()
                       .clip(RoundedCornerShape(50))
-                      .clickable { pushPage(FullScreenPage.Profile) }
+                      .clickable { pushPage(FullScreenPage.Profile()) }
                       .testTag("top_profile_btn"),
                   color = MaterialTheme.colorScheme.primary,
                   shape = RoundedCornerShape(50),
@@ -761,6 +786,8 @@ fun KuikenApp(
                 uiState = uiState,
                 periods = viewModel.getPeriodsForShift(uiState.selectedShift),
                 strings = strings,
+                isRegistered = isRegisteredUser,
+                onRequireAuth = { viewModel.navigateToHomeAuth() },
                 onSelectShift = { shift -> viewModel.selectShift(shift) },
                 onSelectClass = { className -> viewModel.selectClass(className) },
                 onSelectWeekday = { idx -> viewModel.selectWeekday(idx) },
@@ -856,15 +883,18 @@ fun KuikenApp(
         modifier = pageContainerModifier,
       ) {
         when (activePage) {
-          FullScreenPage.Profile -> {
+          is FullScreenPage.Profile -> {
             if (isRegisteredUser) {
+              val effectiveUid = activeUserId.ifBlank { if (uiState.isAdmin) "local_admin" else "" }
               UserProfileScreen(
                 uiState = uiState,
                 currentUser = signedInGoogleUser,
                 cloudProfile = cloudProfile,
                 strings = strings,
-                activeUserId = activeUserId,
+                activeUserId = effectiveUid,
                 passwordChangeState = passwordChangeState,
+                kmzhScanState = kmzhScanState,
+                initialTab = activePage.initialTab,
                 onChangeLocalPassword = { uid, cur, newP, confP ->
                   viewModel.changeLocalPassword(uid, cur, newP, confP)
                 },
@@ -872,6 +902,53 @@ fun KuikenApp(
                 onClearTestHistory = { uid -> viewModel.clearTestHistory(uid) },
                 onSignOut = signOutAll,
                 onOpenTeacherProfile = { tid -> pushPage(FullScreenPage.TeacherProfile(tid)) },
+                onUpsertTempLesson = { existingId, startIso, endIso, dayIdx, num, shiftInt, subj, cls, rm ->
+                  viewModel.upsertPersonalTempLesson(
+                    userId = effectiveUid,
+                    existingId = existingId,
+                    startDateIso = startIso,
+                    endDateIso = endIso,
+                    dayIndex = dayIdx,
+                    lessonNumber = num,
+                    shift = shiftInt,
+                    subject = subj,
+                    className = cls,
+                    room = rm,
+                  )
+                },
+                onImportTempTeacherClass = { teacherId, className, startIso, endIso ->
+                  viewModel.importTempTeacherClassSchedule(
+                    userId = effectiveUid,
+                    teacherId = teacherId,
+                    className = className,
+                    startDateIso = startIso,
+                    endDateIso = endIso,
+                  )
+                },
+                onDeleteTempLesson = { id -> viewModel.deletePersonalTempLesson(id) },
+                onMoveOrSwapPersonalLesson = { src, dayIdx, num, shiftInt, occ ->
+                  viewModel.moveOrSwapPersonalLesson(
+                    userId = effectiveUid,
+                    sourceItem = src,
+                    targetDayIndex = dayIdx,
+                    targetLessonNumber = num,
+                    targetShift = shiftInt,
+                    occupyingItem = occ,
+                  )
+                },
+                onResetPersonalSwaps = { viewModel.resetPersonalSwaps(effectiveUid) },
+                onUploadKmzhPdf = { pdfUri, defaultSubject ->
+                  viewModel.scanAndSaveKmzhPdf(
+                    userId = effectiveUid,
+                    sourcePdfUri = pdfUri,
+                    defaultSubject = defaultSubject,
+                  )
+                },
+                onDismissKmzhScanState = { viewModel.clearKmzhScanState() },
+                onDeleteKmzhPlan = { id -> viewModel.deleteShortTermPlan(id) },
+                onOpenLocalPdf = { path, title, sub ->
+                  pushPage(FullScreenPage.LocalPdfViewer(path, title, sub))
+                },
                 onDismiss = ::popPage,
               )
             }
@@ -910,6 +987,18 @@ fun KuikenApp(
               uiState.teacherSchedules.firstOrNull { it.teacherId == activePage.teacherId }
             if (teacher != null) {
               val canEditTeacher = viewModel.canEditTeacherProfile(teacher, activeUserId)
+              val normalizedAccountIin =
+                TeacherProfileHelper.normalizeIin(
+                  cloudProfile?.iin ?: uiState.localRegistration?.iin.orEmpty()
+                )
+              val isOwnTeacher =
+                isRegisteredUser &&
+                  activeUserId.isNotBlank() &&
+                  (teacher.linkedUserId == activeUserId ||
+                    uiState.localRegistration?.linkedTeacherId == teacher.teacherId ||
+                    cloudProfile?.linkedTeacherId == teacher.teacherId ||
+                    (normalizedAccountIin.length == 12 &&
+                      TeacherProfileHelper.normalizeIin(teacher.iin.orEmpty()) == normalizedAccountIin))
               TeacherProfileScreen(
                 teacher = teacher,
                 uiState = uiState,
@@ -917,6 +1006,24 @@ fun KuikenApp(
                 canEditTeacher = canEditTeacher,
                 selectedWeekdayIndex = teacherWeekdayIndex,
                 isFullWeekMode = isTeacherFullWeekMode,
+                isRegistered = isRegisteredUser,
+                isOwnTeacherProfile = isOwnTeacher,
+                activeUserId = activeUserId,
+                onRequireAuth = {
+                  fullScreenStack.clear()
+                  viewModel.navigateToHomeAuth()
+                },
+                onMoveOrSwapPersonalLesson = { src, dayIdx, num, shiftInt, occ ->
+                  viewModel.moveOrSwapPersonalLesson(
+                    userId = activeUserId,
+                    sourceItem = src,
+                    targetDayIndex = dayIdx,
+                    targetLessonNumber = num,
+                    targetShift = shiftInt,
+                    occupyingItem = occ,
+                  )
+                },
+                onResetPersonalSwaps = { viewModel.resetPersonalSwaps(activeUserId) },
                 onBack = ::popPage,
                 onToggleScheduleMode = { full -> isTeacherFullWeekMode = full },
                 onSelectWeekday = { idx -> teacherWeekdayIndex = idx },
@@ -1022,6 +1129,15 @@ fun KuikenApp(
               language = uiState.language,
               strings = strings,
               onCachedReady = { pdfCacheRefreshNonce++ },
+              onBack = ::popPage,
+            )
+          }
+          is FullScreenPage.LocalPdfViewer -> {
+            LocalPdfFileViewerScreen(
+              filePath = activePage.filePath,
+              title = activePage.title,
+              subtitle = activePage.subtitle,
+              strings = strings,
               onBack = ::popPage,
             )
           }

@@ -36,7 +36,7 @@ import com.example.model.OlympiadPdfResource
 import com.example.model.SchoolNewsItem
 
 sealed interface FullScreenPage {
-  data object Profile : FullScreenPage
+  data class Profile(val initialTab: Int = 0) : FullScreenPage
 
   data object UsersDatabase : FullScreenPage
 
@@ -49,6 +49,12 @@ sealed interface FullScreenPage {
   data class ClubsModule(val moduleType: ClubsModuleType) : FullScreenPage
 
   data class PdfViewer(val resource: OlympiadPdfResource) : FullScreenPage
+
+  data class LocalPdfViewer(
+    val filePath: String,
+    val title: String,
+    val subtitle: String = "",
+  ) : FullScreenPage
 
   data class NewsDetail(val item: SchoolNewsItem) : FullScreenPage
 

@@ -631,4 +631,102 @@ class ExampleRobolectricTest {
     assertEquals("5 «А»", com.example.ui.MainViewModel.findMatchingScheduleClassName(" 5 а ", classes))
     assertEquals(null, com.example.ui.MainViewModel.findMatchingScheduleClassName("2 «А»", classes))
   }
+
+  @Test
+  fun `kmzh ai json parsing and chapter datastore persistence preserve fields safely`() =
+    kotlinx.coroutines.runBlocking {
+      val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+      val prefsRepo = UserPrefsRepository(context)
+      val uid = "teacher_kmzh_ai_test"
+      val samplePdf = java.io.File(context.filesDir, "shared_plan.pdf").apply {
+        writeText("%PDF-1.4 sample")
+      }
+
+      val rawAiJson =
+        """
+        {
+          "chapter": "3-тарау. Кинематика негіздері",
+          "subject": "Физика",
+          "className": "9 «А»",
+          "lessons": [
+            {
+              "dateIso": "15.12.2026",
+              "topic": "Түзусызықты теңайнымалы қозғалыс",
+              "objective": "9.2.1.5 үдеу формуласын қолдану"
+            },
+            {
+              "chapter": "3-тарау. Қайталау",
+              "dateIso": "2026-12-17",
+              "topic": "Еркін түсу үдеуі",
+              "objective": "9.2.1.6 еркін түсу есептерін шығару"
+            }
+          ]
+        }
+        """.trimIndent()
+
+      val parsedPlans =
+        com.example.data.KmzhPdfAiAnalyzer.parseKmzhJsonResponse(
+          jsonString = rawAiJson,
+          userId = uid,
+          pdfFileName = "physics_9a.pdf",
+          pdfInternalPath = samplePdf.absolutePath,
+          defaultSubject = "Физика",
+          defaultTodayIso = "2026-12-14",
+          nowMillis = 12345L,
+        )
+      assertEquals(2, parsedPlans.size)
+      assertEquals("3-тарау. Кинематика негіздері", parsedPlans[0].chapter)
+      assertEquals("2026-12-15", parsedPlans[0].dateIso)
+      assertEquals("Түзусызықты теңайнымалы қозғалыс", parsedPlans[0].topic)
+      assertEquals("9.2.1.5 үдеу формуласын қолдану", parsedPlans[0].objective)
+      assertEquals("3-тарау. Қайталау", parsedPlans[1].chapter)
+
+      prefsRepo.upsertShortTermPlansBatch(parsedPlans)
+      val saved = prefsRepo.shortTermPlansFlow.first().filter { it.userId == uid }
+      assertEquals(2, saved.size)
+
+      // Deleting one row from a multi-row PDF must NOT delete the shared PDF file on disk
+      prefsRepo.deleteShortTermPlan(parsedPlans[0].id)
+      assertTrue(samplePdf.exists())
+
+      // Deleting the last row referencing the PDF cleans up the file
+      prefsRepo.deleteShortTermPlan(parsedPlans[1].id)
+      assertFalse(samplePdf.exists())
+    }
+
+  @Test
+  fun `expired temporary lessons and orphan swaps are pruned from datastore`() =
+    kotlinx.coroutines.runBlocking {
+      val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+      val prefsRepo = UserPrefsRepository(context)
+      val uid = "teacher_prune_test"
+      val expired =
+        com.example.model.PersonalTempLesson(
+          id = "tmp_old",
+          userId = uid,
+          startDateIso = "2026-12-01",
+          endDateIso = "2026-12-07",
+          dayIndex = 0,
+          lessonNumber = 1,
+          shift = 1,
+          timeRange = "08:00 – 08:40",
+          subject = "Тарих",
+          className = "7 «А»",
+        )
+      val active = expired.copy(id = "tmp_active", startDateIso = "2026-12-10", endDateIso = "2026-12-20", dayIndex = 1)
+      prefsRepo.upsertPersonalTempLessonsBatch(listOf(expired, active))
+      prefsRepo.savePersonalSwaps(
+        uid,
+        listOf(
+          com.example.model.PersonalLessonSwapOverride("swap_old", uid, "temp_tmp_old", 2, 3, 1)
+        ),
+      )
+
+      val removed = prefsRepo.pruneExpiredPersonalTempLessons("2026-12-14")
+      assertTrue(removed)
+      val remainingTemps = prefsRepo.personalTempLessonsFlow.first().filter { it.userId == uid }
+      assertEquals(listOf("tmp_active"), remainingTemps.map { it.id })
+      val remainingSwaps = prefsRepo.personalLessonSwapsFlow.first().filter { it.userId == uid }
+      assertTrue(remainingSwaps.isEmpty())
+    }
 }

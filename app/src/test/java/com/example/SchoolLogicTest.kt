@@ -1548,4 +1548,240 @@ class SchoolLogicTest {
     assertEquals("950318300456", createdTeacher.iin)
     assertEquals("local_teacher_new", createdTeacher.linkedUserId)
   }
+
+  @Test
+  fun personalScheduleAndKmzh_testsTempIsolationConflictSwapsAndDailyFiltering() {
+    val schoolRepo = SchoolRepository()
+    val classRepo = ClassScheduleRepository()
+    val jsonFile =
+      listOf(
+          File("src/main/assets/class_schedules.json"),
+          File("app/src/main/assets/class_schedules.json"),
+        )
+        .first { it.exists() }
+    val bundle = classRepo.parseClassScheduleBundle(jsonFile.readText(Charsets.UTF_8))
+    val baseTeachers =
+      classRepo.buildTeacherSchedules(bundle, schoolRepo.firstShiftPeriods, schoolRepo.secondShiftPeriods)
+    val teacher29 = baseTeachers.first { it.teacherId == 29 }
+    val monFirst = teacher29.days[0].first()
+    val originalTeacherMonIds = teacher29.days[0].map { it.id to it.lessonNumber }
+    val originalClass11A = bundle.classes.first { it.className == "11 «А»" }.days[0].toList()
+
+    val uid = "teacher_uid_29"
+    val activeTemp =
+      com.example.model.PersonalTempLesson(
+        id = "tmp_active",
+        userId = uid,
+        startDateIso = "2026-12-10",
+        endDateIso = "2026-12-20",
+        dayIndex = 0,
+        lessonNumber = monFirst.lessonNumber,
+        shift = monFirst.shift,
+        timeRange = monFirst.timeRange,
+        subject = "Ауысым сабағы (Физика)",
+        className = "9 «Ә»",
+        room = "№12",
+      )
+    val expiredTemp =
+      com.example.model.PersonalTempLesson(
+        id = "tmp_expired",
+        userId = uid,
+        startDateIso = "2026-12-01",
+        endDateIso = "2026-12-05",
+        dayIndex = 0,
+        lessonNumber = 5,
+        shift = 1,
+        timeRange = "11:45–12:30",
+        subject = "Ескі ауысым",
+        className = "7 «А»",
+        room = "№5",
+      )
+
+    val mergedWithConflict =
+      com.example.data.PersonalScheduleHelper.buildMergedPersonalSchedule(
+        teacher = teacher29,
+        userTempLessons = listOf(activeTemp, expiredTemp),
+        userSwaps = emptyList(),
+        firstShiftPeriods = schoolRepo.firstShiftPeriods,
+        secondShiftPeriods = schoolRepo.secondShiftPeriods,
+        referenceDateIso = "2026-12-14",
+      )
+    assertEquals(1, mergedWithConflict.activeTempCount)
+    assertTrue(mergedWithConflict.conflictCount >= 2)
+    val mondayMerged = mergedWithConflict.days[0]
+    assertTrue(mondayMerged.any { it.isTemporary && it.hasConflict })
+    assertFalse(mondayMerged.any { it.key.contains("tmp_expired") })
+
+    // Move colliding temp lesson to slot 6 on Tuesday (dayIndex = 1) -> zero conflicts & base untouched
+    val collidingTempItem = mondayMerged.first { it.isTemporary }
+    val swapsAfterMove =
+      com.example.data.PersonalScheduleHelper.applyMoveOrSwap(
+        userId = uid,
+        currentSwaps = emptyList(),
+        sourceItem = collidingTempItem,
+        targetDayIndex = 1,
+        targetLessonNumber = 6,
+        targetShift = 1,
+        occupyingItem = null,
+      )
+    val mergedAfterMove =
+      com.example.data.PersonalScheduleHelper.buildMergedPersonalSchedule(
+        teacher = teacher29,
+        userTempLessons = listOf(activeTemp),
+        userSwaps = swapsAfterMove,
+        firstShiftPeriods = schoolRepo.firstShiftPeriods,
+        secondShiftPeriods = schoolRepo.secondShiftPeriods,
+        referenceDateIso = "2026-12-14",
+      )
+    assertEquals(0, mergedAfterMove.conflictCount)
+    assertTrue(mergedAfterMove.hasPersonalMoves)
+    assertTrue(
+      mergedAfterMove.days[1].any {
+        it.isTemporary && it.isPersonallyMoved && it.lesson.lessonNumber == 6
+      }
+    )
+    // Shared teacher & class schedules remain 100% untouched
+    assertEquals(originalTeacherMonIds, teacher29.days[0].map { it.id to it.lessonNumber })
+    assertEquals(originalClass11A, bundle.classes.first { it.className == "11 «А»" }.days[0])
+
+    // Swapping two lessons from different slots trades slots cleanly for that user only
+    val otherDayItem = mergedWithConflict.days.drop(1).flatten().first { !it.isTemporary }
+    val swapsTrade =
+      com.example.data.PersonalScheduleHelper.applyMoveOrSwap(
+        userId = uid,
+        currentSwaps = emptyList(),
+        sourceItem = collidingTempItem,
+        targetDayIndex = otherDayItem.dayIndex,
+        targetLessonNumber = otherDayItem.lesson.lessonNumber,
+        targetShift = otherDayItem.lesson.shift,
+        occupyingItem = otherDayItem,
+      )
+    assertEquals(2, swapsTrade.size)
+
+    // Date range boundary & readable formatting checks
+    assertTrue(com.example.data.PersonalScheduleHelper.isDateInRange("2026-12-10", "2026-12-10", "2026-12-20"))
+    assertFalse(com.example.data.PersonalScheduleHelper.isDateInRange("2026-12-21", "2026-12-10", "2026-12-20"))
+    assertEquals("14.12.2026", com.example.data.PersonalScheduleHelper.formatDisplayDate("2026-12-14"))
+
+    val planToday =
+      com.example.model.ShortTermPlanItem(
+        id = "kmzh_1",
+        userId = uid,
+        dateIso = "2026-12-14",
+        subject = "Математика",
+        className = "11 «А»",
+        topic = "Интегралдарды қолдану",
+        objective = "Аудан есептеу",
+        pdfFileName = "kmzh_11a.pdf",
+        pdfInternalPath = "/tmp/kmzh_1.pdf",
+        updatedAtMillis = 1000L,
+      )
+    val planTomorrow = planToday.copy(id = "kmzh_2", dateIso = "2026-12-15")
+    val planOtherUser = planToday.copy(id = "kmzh_3", userId = "other_user")
+    val allPlans = listOf(planToday, planTomorrow, planOtherUser)
+    val todayFiltered =
+      com.example.data.PersonalScheduleHelper.filterTodayKmzhPlans(allPlans, uid, "2026-12-14")
+    assertEquals(listOf("kmzh_1"), todayFiltered.map { it.id })
+    val upcomingFiltered =
+      com.example.data.PersonalScheduleHelper.filterUpcomingKmzhPlans(allPlans, uid, "2026-12-14")
+    assertEquals(listOf("kmzh_1", "kmzh_2"), upcomingFiltered.map { it.id })
+    assertTrue(
+      com.example.data.PersonalScheduleHelper.formatReadableTodayHeader(AppLanguage.KK, "2026-12-14")
+        .contains("14.12.2026")
+    )
+  }
+
+  @Test
+  fun `teacher plus class substitution builder copies weekly lessons and auto-expires past range`() {
+    val schoolRepo = SchoolRepository()
+    val teacher =
+      com.example.model.TeacherSchedule(
+        teacherId = 77,
+        teacherName = "Ахметов Б.",
+        defaultRoom = "№21",
+        homeroomClass = "8 «А»",
+        days =
+          listOf(
+            listOf(
+              com.example.model.TeacherLessonItem("t1", 2, "", 1, "8 «А»", "Алгебра", "№21"),
+              com.example.model.TeacherLessonItem("t2", 3, "", 1, "9 «Б»", "Геометрия", "№21"),
+            ),
+            emptyList(),
+            listOf(
+              com.example.model.TeacherLessonItem("t3", 4, "", 1, "8 «А»", "Алгебра", "№21"),
+            ),
+            emptyList(),
+            emptyList(),
+          ),
+      )
+
+    val imported =
+      com.example.data.PersonalScheduleHelper.buildTempLessonsFromTeacherClass(
+        userId = "user_sub",
+        teacher = teacher,
+        className = "8 «А»",
+        startDateIso = "2026-12-10",
+        endDateIso = "2026-12-16",
+        firstShiftPeriods = schoolRepo.firstShiftPeriods,
+        secondShiftPeriods = schoolRepo.secondShiftPeriods,
+        idPrefix = "test_imp",
+      )
+    assertEquals(2, imported.size)
+    assertTrue(imported.all { it.className == "8 «А»" && it.subject == "Алгебра" })
+    assertEquals(listOf(0, 2), imported.map { it.dayIndex })
+    assertTrue(imported.all { it.timeRange.contains(":") })
+
+    val (keptOn16, expiredOn16) =
+      com.example.data.PersonalScheduleHelper.pruneExpiredTempLessons(imported, "2026-12-16")
+    assertEquals(2, keptOn16.size)
+    assertTrue(expiredOn16.isEmpty())
+
+    val (keptOn17, expiredOn17) =
+      com.example.data.PersonalScheduleHelper.pruneExpiredTempLessons(imported, "2026-12-17")
+    assertTrue(keptOn17.isEmpty())
+    assertEquals(2, expiredOn17.size)
+  }
+
+  @Test
+  fun `kmzh date normalization and widget plan ordering prev next bounds work accurately`() {
+    assertEquals(
+      "2026-04-15",
+      com.example.data.PersonalScheduleHelper.normalizeDateIsoOrFallback("2026-04-15", "2026-12-14"),
+    )
+    assertEquals(
+      "2026-04-15",
+      com.example.data.PersonalScheduleHelper.normalizeDateIsoOrFallback("15.04.2026", "2026-12-14"),
+    )
+    assertEquals(
+      "2026-04-15",
+      com.example.data.PersonalScheduleHelper.normalizeDateIsoOrFallback("15/04/2026", "2026-12-14"),
+    )
+    assertEquals(
+      "2026-12-14",
+      com.example.data.PersonalScheduleHelper.normalizeDateIsoOrFallback("not-a-date", "2026-12-14"),
+    )
+
+    val p1 =
+      com.example.model.ShortTermPlanItem(
+        id = "p1",
+        userId = "u1",
+        dateIso = "2026-12-10",
+        subject = "Физика",
+        className = "8 «А»",
+        topic = "Жылу мөлшері",
+        chapter = "Термодинамика",
+      )
+    val p2 = p1.copy(id = "p2", dateIso = "2026-12-14", topic = "Меншікті жылу сыйымдылығы")
+    val p3 = p1.copy(id = "p3", dateIso = "2026-12-18", topic = "Отын энергиясы")
+    val other = p1.copy(id = "other", userId = "u2", dateIso = "2026-12-14")
+
+    val ordered =
+      com.example.data.PersonalScheduleHelper.orderedKmzhPlansForWidget(
+        listOf(p3, p1, other, p2),
+        "u1",
+      )
+    assertEquals(listOf("p1", "p2", "p3"), ordered.map { it.id })
+    assertEquals(1, com.example.data.PersonalScheduleHelper.defaultKmzhWidgetIndex(ordered, "2026-12-14"))
+    assertEquals(2, com.example.data.PersonalScheduleHelper.defaultKmzhWidgetIndex(ordered, "2026-12-25"))
+  }
 }

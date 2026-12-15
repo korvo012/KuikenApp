@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Restore
@@ -70,6 +71,8 @@ fun LazyListScope.teachersDirectoryItems(
   filteredTeachers: List<TeacherSchedule>,
   strings: AppStrings,
   teacherQuery: String,
+  isRegistered: Boolean = false,
+  onRequireRegistration: () -> Unit = {},
   onQueryChange: (String) -> Unit,
   onOpenTeacherProfile: (Int) -> Unit,
   onSelectWidgetTeacher: (Int?) -> Unit,
@@ -82,6 +85,8 @@ fun LazyListScope.teachersDirectoryItems(
     TeacherWidgetAndReminderCard(
       uiState = uiState,
       strings = strings,
+      isRegistered = isRegistered,
+      onRequireRegistration = onRequireRegistration,
       onSelectWidgetTeacher = onSelectWidgetTeacher,
       onSetRemindersEnabled = onSetRemindersEnabled,
     )
@@ -192,6 +197,8 @@ private enum class PendingTeacherPickAction {
 private fun TeacherWidgetAndReminderCard(
   uiState: MainUiState,
   strings: AppStrings,
+  isRegistered: Boolean,
+  onRequireRegistration: () -> Unit,
   onSelectWidgetTeacher: (Int?) -> Unit,
   onSetRemindersEnabled: (Boolean) -> Unit,
 ) {
@@ -361,23 +368,41 @@ private fun TeacherWidgetAndReminderCard(
       }
 
       if (canPinWidget && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        FilledTonalButton(
-          onClick = {
-            if (activeTeacher == null) {
-              pendingAction = PendingTeacherPickAction.PIN_WIDGET
-              showTeacherPicker = true
-            } else {
-              launchPinTeacherWidget()
-            }
-          },
-          modifier =
-            Modifier.fillMaxWidth()
-              .minimumInteractiveComponentSize()
-              .testTag("pin_teacher_widget_btn"),
-        ) {
-          Icon(Icons.Filled.Widgets, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(8.dp))
-          Text(strings.pinTeacherWidgetBtn)
+        if (isRegistered) {
+          FilledTonalButton(
+            onClick = {
+              if (activeTeacher == null) {
+                pendingAction = PendingTeacherPickAction.PIN_WIDGET
+                showTeacherPicker = true
+              } else {
+                launchPinTeacherWidget()
+              }
+            },
+            modifier =
+              Modifier.fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("pin_teacher_widget_btn"),
+          ) {
+            Icon(Icons.Filled.Widgets, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(strings.pinTeacherWidgetBtn)
+          }
+        } else {
+          OutlinedButton(
+            onClick = onRequireRegistration,
+            modifier =
+              Modifier.fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("pin_teacher_widget_locked_btn"),
+          ) {
+            Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = "${strings.widgetAuthRequiredTitle} • ${strings.lockedGoToAuthBtn}",
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
         }
       }
     }

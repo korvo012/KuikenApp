@@ -23,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Class
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -33,11 +32,7 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Weekend
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -45,21 +40,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,17 +62,12 @@ import com.example.ui.AppStrings
 
 fun LazyListScope.classTimetableItems(
   classSchedules: List<ClassSchedule>,
-  grades: List<Int>,
-  filteredClasses: List<ClassSchedule>,
   selectedClassName: String,
-  selectedGradeFilter: Int?,
   selectedWeekdayIndex: Int,
   liveBell: LiveBellSummary,
   isAdmin: Boolean,
   hasCustomClassSchedule: Boolean,
   strings: AppStrings,
-  onSelectGradeFilter: (Int?) -> Unit,
-  onSelectClass: (String) -> Unit,
   onOpenClassPickerDialog: () -> Unit,
   onSelectWeekday: (Int) -> Unit,
   onOpenEditClassLesson: (String, Int, ClassLessonItem?) -> Unit,
@@ -102,80 +83,6 @@ fun LazyListScope.classTimetableItems(
   val isWeekendDay = safeWeekday >= 5
   val lessons = if (!isWeekendDay) activeSchedule.days.getOrElse(safeWeekday) { emptyList() } else emptyList()
   val activeShiftEnum = if (activeSchedule.shift == 1) SchoolShift.FIRST else SchoolShift.SECOND
-
-  item(key = "top_class_dropdown_selector") {
-    TopClassDropdownSelector(
-      activeSchedule = activeSchedule,
-      classesForDropdown = classSchedules,
-      strings = strings,
-      onSelectClass = { pickedClass ->
-        val pickedGrade = classSchedules.firstOrNull { it.className == pickedClass }?.gradeNumber
-        if (selectedGradeFilter != null && pickedGrade != selectedGradeFilter) {
-          onSelectGradeFilter(pickedGrade)
-        }
-        onSelectClass(pickedClass)
-      },
-    )
-  }
-
-  item(key = "grade_filter_row") {
-    LazyRow(
-      modifier = Modifier.fillMaxWidth().testTag("grade_filter_row"),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      contentPadding = PaddingValues(vertical = 2.dp),
-    ) {
-      item {
-        FilterChip(
-          selected = selectedGradeFilter == null,
-          onClick = { onSelectGradeFilter(null) },
-          label = { Text(strings.allGradesLabel) },
-          modifier = Modifier.minimumInteractiveComponentSize().testTag("grade_chip_all"),
-        )
-      }
-      items(grades, key = { "grade_$it" }) { grade ->
-        FilterChip(
-          selected = selectedGradeFilter == grade,
-          onClick = {
-            onSelectGradeFilter(grade)
-            val firstInGrade = classSchedules.firstOrNull { it.gradeNumber == grade }
-            if (firstInGrade != null && activeSchedule.gradeNumber != grade) {
-              onSelectClass(firstInGrade.className)
-            }
-          },
-          label = { Text("$grade${strings.gradeShortSuffix}") },
-          modifier = Modifier.minimumInteractiveComponentSize().testTag("grade_chip_$grade"),
-        )
-      }
-    }
-  }
-
-  item(key = "class_chips_row") {
-    LazyRow(
-      modifier = Modifier.fillMaxWidth().testTag("class_chips_row"),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      items(filteredClasses, key = { it.className }) { cls ->
-        val isSelected = cls.className == activeSchedule.className
-        FilterChip(
-          selected = isSelected,
-          onClick = { onSelectClass(cls.className) },
-          label = {
-            Text(
-              text = cls.className,
-              fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-            )
-          },
-          colors =
-            FilterChipDefaults.filterChipColors(
-              selectedContainerColor = MaterialTheme.colorScheme.primary,
-              selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-            ),
-          modifier =
-            Modifier.minimumInteractiveComponentSize().testTag("class_chip_${cls.className}"),
-        )
-      }
-    }
-  }
 
   item(key = "class_and_homeroom_card") {
     ClassAndHomeroomHeaderCard(
@@ -380,87 +287,6 @@ fun LazyListScope.classTimetableItems(
         onEdit = { onOpenEditClassLesson(activeSchedule.className, activeSchedule.shift, lesson) },
         onDelete = { onDeleteClassLesson(activeSchedule.className, safeWeekday, lesson.lessonNumber) },
       )
-    }
-  }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun TopClassDropdownSelector(
-  activeSchedule: ClassSchedule,
-  classesForDropdown: List<ClassSchedule>,
-  strings: AppStrings,
-  onSelectClass: (String) -> Unit,
-) {
-  var expanded by remember { mutableStateOf(false) }
-
-  ExposedDropdownMenuBox(
-    expanded = expanded,
-    onExpandedChange = { expanded = !expanded },
-    modifier = Modifier.fillMaxWidth().testTag("class_dropdown_box"),
-  ) {
-    OutlinedTextField(
-      value = "${activeSchedule.className}  •  ${activeSchedule.homeroomTeacher}",
-      onValueChange = {},
-      readOnly = true,
-      singleLine = true,
-      label = { Text(strings.selectClassLabel) },
-      leadingIcon = {
-        Icon(
-          imageVector = Icons.Filled.Class,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.primary,
-        )
-      },
-      trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-      colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
-      modifier =
-        Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)
-          .fillMaxWidth()
-          .testTag("class_dropdown_field"),
-    )
-
-    ExposedDropdownMenu(
-      expanded = expanded,
-      onDismissRequest = { expanded = false },
-      modifier = Modifier.heightIn(max = 360.dp).testTag("class_dropdown_menu"),
-    ) {
-      classesForDropdown.forEach { cls ->
-        val isSelected = cls.className == activeSchedule.className
-        val shiftText = if (cls.shift == 1) strings.shiftFirst else strings.shiftSecond
-        DropdownMenuItem(
-          text = {
-            Column {
-              Text(
-                text = "${cls.className} ($shiftText)",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-              )
-              Text(
-                text = "${cls.homeroomTeacher} • ${cls.homeroomRoom}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          },
-          trailingIcon = {
-            if (isSelected) {
-              Icon(
-                imageVector = Icons.Filled.Check,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-              )
-            }
-          },
-          onClick = {
-            onSelectClass(cls.className)
-            expanded = false
-          },
-          modifier = Modifier.testTag("dropdown_class_${cls.className}"),
-        )
-      }
     }
   }
 }

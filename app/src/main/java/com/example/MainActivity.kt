@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    configureAppCheck(this, intent)
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
@@ -55,12 +56,21 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun handleNavigationIntent(intent: Intent?) {
-    val route = intent?.getStringExtra(EXTRA_START_DESTINATION) ?: return
-    val target = AppDestination.entries.firstOrNull { it.route == route } ?: return
-    viewModel.selectDestination(target)
+    val route = intent?.getStringExtra(EXTRA_START_DESTINATION)
+    if (route != null) {
+      val target = AppDestination.entries.firstOrNull { it.route == route }
+      if (target != null) {
+        viewModel.selectDestination(target)
+      }
+    }
+    val openProfileTab = intent?.getIntExtra(EXTRA_OPEN_PROFILE_TAB, -1) ?: -1
+    if (openProfileTab >= 0) {
+      viewModel.requestOpenProfileTab(openProfileTab)
+    }
   }
 
   companion object {
     const val EXTRA_START_DESTINATION = "extra_start_destination"
+    const val EXTRA_OPEN_PROFILE_TAB = "extra_open_profile_tab"
   }
 }

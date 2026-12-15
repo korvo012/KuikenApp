@@ -84,6 +84,7 @@ class KuikenScheduleWidget : GlanceAppWidget() {
     val schoolRepo = SchoolRepository()
 
     val initialLang = withContext(Dispatchers.IO) { prefsRepo.languageFlow.first() }
+    val initialActiveUid = withContext(Dispatchers.IO) { prefsRepo.activeWidgetUserIdFlow.first() }
     val initialFirst = withContext(Dispatchers.IO) { prefsRepo.customFirstShiftFlow.first() }
     val initialSecond = withContext(Dispatchers.IO) { prefsRepo.customSecondShiftFlow.first() }
 
@@ -93,6 +94,7 @@ class KuikenScheduleWidget : GlanceAppWidget() {
       val shiftOverride = widgetPrefs[KEY_SHIFT_MODE]
 
       val language by prefsRepo.languageFlow.collectAsState(initial = initialLang)
+      val activeWidgetUid by prefsRepo.activeWidgetUserIdFlow.collectAsState(initial = initialActiveUid)
       val customFirst by prefsRepo.customFirstShiftFlow.collectAsState(initial = initialFirst)
       val customSecond by prefsRepo.customSecondShiftFlow.collectAsState(initial = initialSecond)
 
@@ -122,20 +124,55 @@ class KuikenScheduleWidget : GlanceAppWidget() {
 
       val openScheduleIntent =
         Intent(context, MainActivity::class.java).apply {
-          putExtra(MainActivity.EXTRA_START_DESTINATION, AppDestination.SCHEDULE.route)
+          putExtra(
+            MainActivity.EXTRA_START_DESTINATION,
+            if (activeWidgetUid.isNullOrBlank()) AppDestination.HOME.route
+            else AppDestination.SCHEDULE.route,
+          )
           flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
 
       GlanceTheme {
-        ScheduleWidgetContent(
-          size = LocalSize.current,
-          language = language,
-          calendar = calendar,
-          liveBell = liveBell,
-          displayedShift = displayedShift,
-          periods = displayedPeriods,
-          openScheduleIntent = openScheduleIntent,
-        )
+        if (activeWidgetUid.isNullOrBlank()) {
+          val strings = stringsFor(language)
+          Column(
+            modifier =
+              GlanceModifier.fillMaxSize()
+                .appWidgetBackground()
+                .background(GlanceTheme.colors.widgetBackground)
+                .cornerRadius(20.dp)
+                .clickable(actionStartActivity(openScheduleIntent))
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = strings.widgetAuthRequiredTitle,
+              style =
+                TextStyle(
+                  color = GlanceTheme.colors.onSurface,
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.Bold,
+                ),
+              maxLines = 2,
+            )
+            Spacer(modifier = GlanceModifier.height(6.dp))
+            Text(
+              text = strings.widgetAuthRequiredMsg,
+              style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp),
+              maxLines = 3,
+            )
+          }
+        } else {
+          ScheduleWidgetContent(
+            size = LocalSize.current,
+            language = language,
+            calendar = calendar,
+            liveBell = liveBell,
+            displayedShift = displayedShift,
+            periods = displayedPeriods,
+            openScheduleIntent = openScheduleIntent,
+          )
+        }
       }
     }
   }

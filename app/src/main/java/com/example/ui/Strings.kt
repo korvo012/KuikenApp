@@ -207,6 +207,7 @@ data class AppStrings(
   val adminTeacherEmailLabel: String,
   val adminTeacherBioLabel: String,
   val extended: AppExtendedStrings,
+  val planner: AppPlannerStrings,
 ) {
   val openFacebookPageBtn: String get() = extended.openFacebookPageBtn
   val publishToFacebookToggle: String get() = extended.publishToFacebookToggle
@@ -440,7 +441,144 @@ data class AppStrings(
   val entAnsweredCheckPendingNote: String get() = extended.entAnsweredCheckPendingNote
   val entBottomSheetShowLabel: String get() = extended.entBottomSheetShowLabel
   val entAllSubjectsChip: String get() = extended.entAllSubjectsChip
+  val widgetAuthRequiredTitle: String get() = planner.widgetAuthRequiredTitle
+  val widgetAuthRequiredMsg: String get() = planner.widgetAuthRequiredMsg
+  val profileTabTempSchedule: String get() = planner.profileTabTempSchedule
+  val profileTabKmzh: String get() = planner.profileTabKmzh
+  val tempScheduleTitle: String get() = planner.tempScheduleTitle
+  val tempScheduleIsolationNote: String get() = planner.tempScheduleIsolationNote
+  val addTempLessonBtn: String get() = planner.addTempLessonBtn
+  val editTempLessonTitle: String get() = planner.editTempLessonTitle
+  val tempStartDateLabel: String get() = planner.tempStartDateLabel
+  val tempEndDateLabel: String get() = planner.tempEndDateLabel
+  val tempActiveBadge: String get() = planner.tempActiveBadge
+  val tempInactiveBadge: String get() = planner.tempInactiveBadge
+  val tempBadgeShort: String get() = planner.tempBadgeShort
+  val tempConflictBannerTitle: String get() = planner.tempConflictBannerTitle
+  val tempConflictBannerMsg: (Int) -> String get() = planner.tempConflictBannerMsg
+  val tempMoveSwapBtn: String get() = planner.tempMoveSwapBtn
+  val tempResetMovesBtn: String get() = planner.tempResetMovesBtn
+  val tempMovedBadge: String get() = planner.tempMovedBadge
+  val tempChooseSlotTitle: String get() = planner.tempChooseSlotTitle
+  val tempSwapWithLabel: (String) -> String get() = planner.tempSwapWithLabel
+  val tempEmptySlotLabel: String get() = planner.tempEmptySlotLabel
+  val tempNoTeacherLinkedHint: String get() = planner.tempNoTeacherLinkedHint
+  val tempQuickWeekBtn: String get() = planner.tempQuickWeekBtn
+  val tempQuickTwoWeeksBtn: String get() = planner.tempQuickTwoWeeksBtn
+  val tempQuickMonthBtn: String get() = planner.tempQuickMonthBtn
+  val tempListSectionTitle: String get() = planner.tempListSectionTitle
+  val tempDateRangeSummary: (String, String) -> String get() = planner.tempDateRangeSummary
+  val kmzhTitle: String get() = planner.kmzhTitle
+  val kmzhSubtitle: String get() = planner.kmzhSubtitle
+  val addKmzhBtn: String get() = planner.addKmzhBtn
+  val editKmzhTitle: String get() = planner.editKmzhTitle
+  val kmzhDateLabel: String get() = planner.kmzhDateLabel
+  val kmzhTodayChip: String get() = planner.kmzhTodayChip
+  val kmzhTomorrowChip: String get() = planner.kmzhTomorrowChip
+  val kmzhAllFilterChip: String get() = planner.kmzhAllFilterChip
+  val kmzhTodayFilterChip: String get() = planner.kmzhTodayFilterChip
+  val kmzhTopicLabel: String get() = planner.kmzhTopicLabel
+  val kmzhObjectiveLabel: String get() = planner.kmzhObjectiveLabel
+  val kmzhAttachPdfBtn: String get() = planner.kmzhAttachPdfBtn
+  val kmzhReplacePdfBtn: String get() = planner.kmzhReplacePdfBtn
+  val kmzhRemovePdfBtn: String get() = planner.kmzhRemovePdfBtn
+  val kmzhOpenPdfBtn: String get() = planner.kmzhOpenPdfBtn
+  val kmzhPdfAttachedBadge: String get() = planner.kmzhPdfAttachedBadge
+  val kmzhPinWidgetCardTitle: String get() = planner.kmzhPinWidgetCardTitle
+  val kmzhPinWidgetCardSubtitle: String get() = planner.kmzhPinWidgetCardSubtitle
+  val kmzhPinWidgetBtn: String get() = planner.kmzhPinWidgetBtn
+  val kmzhEmptyMsg: String get() = planner.kmzhEmptyMsg
+  val kmzhPdfReadError: String get() = planner.kmzhPdfReadError
+  val kmzhTodayWidgetHeader: String get() = planner.kmzhTodayWidgetHeader
+  val tempSelectTeacherLabel: String get() = planner.tempSelectTeacherLabel
+  val tempSelectClassLabel: String get() = planner.tempSelectClassLabel
+  val tempSearchTeacherHint: String get() = planner.tempSearchTeacherHint
+  val tempTeacherLessonsPreview: (Int) -> String get() = planner.tempTeacherLessonsPreview
+  val tempAutoExpireNote: String get() = planner.tempAutoExpireNote
+  val tempNoClassesForTeacherMsg: String get() = planner.tempNoClassesForTeacherMsg
+  val tempImportLessonsBtn: String get() = planner.tempImportLessonsBtn
+  val kmzhUploadPdfAiBtn: String get() = planner.kmzhUploadPdfAiBtn
+  val kmzhAiScanningMsg: String get() = planner.kmzhAiScanningMsg
+  val kmzhAiSuccessMsg: (Int) -> String get() = planner.kmzhAiSuccessMsg
+  val kmzhAiEmptyError: String get() = planner.kmzhAiEmptyError
+  val kmzhChapterLabel: String get() = planner.kmzhChapterLabel
+  val kmzhTableDateHeader: String get() = planner.kmzhTableDateHeader
+  val kmzhTableTopicHeader: String get() = planner.kmzhTableTopicHeader
+  val kmzhTableObjectiveHeader: String get() = planner.kmzhTableObjectiveHeader
+  val kmzhPdfGroupTitle: (String) -> String get() = planner.kmzhPdfGroupTitle
+  val widgetPrevBtn: String get() = planner.widgetPrevBtn
+  val widgetNextBtn: String get() = planner.widgetNextBtn
 }
+
+data class AppPlannerStrings(
+  val widgetAuthRequiredTitle: String,
+  val widgetAuthRequiredMsg: String,
+  val profileTabTempSchedule: String,
+  val profileTabKmzh: String,
+  val tempScheduleTitle: String,
+  val tempScheduleIsolationNote: String,
+  val addTempLessonBtn: String,
+  val editTempLessonTitle: String,
+  val tempStartDateLabel: String,
+  val tempEndDateLabel: String,
+  val tempActiveBadge: String,
+  val tempInactiveBadge: String,
+  val tempBadgeShort: String,
+  val tempConflictBannerTitle: String,
+  val tempConflictBannerMsg: (Int) -> String,
+  val tempMoveSwapBtn: String,
+  val tempResetMovesBtn: String,
+  val tempMovedBadge: String,
+  val tempChooseSlotTitle: String,
+  val tempSwapWithLabel: (String) -> String,
+  val tempEmptySlotLabel: String,
+  val tempNoTeacherLinkedHint: String,
+  val tempQuickWeekBtn: String,
+  val tempQuickTwoWeeksBtn: String,
+  val tempQuickMonthBtn: String,
+  val tempListSectionTitle: String,
+  val tempDateRangeSummary: (String, String) -> String,
+  val kmzhTitle: String,
+  val kmzhSubtitle: String,
+  val addKmzhBtn: String,
+  val editKmzhTitle: String,
+  val kmzhDateLabel: String,
+  val kmzhTodayChip: String,
+  val kmzhTomorrowChip: String,
+  val kmzhAllFilterChip: String,
+  val kmzhTodayFilterChip: String,
+  val kmzhTopicLabel: String,
+  val kmzhObjectiveLabel: String,
+  val kmzhAttachPdfBtn: String,
+  val kmzhReplacePdfBtn: String,
+  val kmzhRemovePdfBtn: String,
+  val kmzhOpenPdfBtn: String,
+  val kmzhPdfAttachedBadge: String,
+  val kmzhPinWidgetCardTitle: String,
+  val kmzhPinWidgetCardSubtitle: String,
+  val kmzhPinWidgetBtn: String,
+  val kmzhEmptyMsg: String,
+  val kmzhPdfReadError: String,
+  val kmzhTodayWidgetHeader: String,
+  val tempSelectTeacherLabel: String,
+  val tempSelectClassLabel: String,
+  val tempSearchTeacherHint: String,
+  val tempTeacherLessonsPreview: (Int) -> String,
+  val tempAutoExpireNote: String,
+  val tempNoClassesForTeacherMsg: String,
+  val tempImportLessonsBtn: String,
+  val kmzhUploadPdfAiBtn: String,
+  val kmzhAiScanningMsg: String,
+  val kmzhAiSuccessMsg: (Int) -> String,
+  val kmzhAiEmptyError: String,
+  val kmzhChapterLabel: String,
+  val kmzhTableDateHeader: String,
+  val kmzhTableTopicHeader: String,
+  val kmzhTableObjectiveHeader: String,
+  val kmzhPdfGroupTitle: (String) -> String,
+  val widgetPrevBtn: String,
+  val widgetNextBtn: String,
+)
 
 data class AppExtendedStrings(
   val openFacebookPageBtn: String,
@@ -1119,6 +1257,76 @@ fun stringsFor(language: AppLanguage): AppStrings =
             entBottomSheetShowLabel = "Жауап парағы",
             entAllSubjectsChip = "Барлығы",
           ),
+        planner =
+          AppPlannerStrings(
+            widgetAuthRequiredTitle = "Виджет қосу — аккаунт арқылы",
+            widgetAuthRequiredMsg = "Сабақ кестесін виджет етіп қосу үшін алдымен аккаунтқа кіріңіз немесе тіркеліңіз.",
+            profileTabTempSchedule = "Уақытша сабақ",
+            profileTabKmzh = "ҚМЖ",
+            tempScheduleTitle = "Ауысым / уақытша сабақ кестесі",
+            tempScheduleIsolationNote = "Мұндағы ауысым сабақтары мен орын ауыстырулар тек сіздің жеке кестеңізде сақталады — жалпы мектеп кестесіне еш қатысты болмайды.",
+            addTempLessonBtn = "+ Ауысым сабағын қосу",
+            editTempLessonTitle = "Ауысым сабағы (уақытша)",
+            tempStartDateLabel = "Басталу күні",
+            tempEndDateLabel = "Аяқталу күні",
+            tempActiveBadge = "Қазір белсенді",
+            tempInactiveBadge = "Аралықтан тыс",
+            tempBadgeShort = "Уақытша",
+            tempConflictBannerTitle = "Сабақтар соғысып тұр!",
+            tempConflictBannerMsg = { n -> "Уақыты қабаттасқан $n сабақ табылды. Төмендегі «Орнын ауыстыру» арқылы жеке кестеңізде бос сабаққа жылжытыңыз." },
+            tempMoveSwapBtn = "Орнын ауыстыру",
+            tempResetMovesBtn = "Бастапқы орнына қайтару",
+            tempMovedBadge = "Уақытша ауыстырылған",
+            tempChooseSlotTitle = "Сабақтың уақытша орнын таңдау",
+            tempSwapWithLabel = { other -> "Орын алмастыру: $other" },
+            tempEmptySlotLabel = "Бос уақыт — жылжыту",
+            tempNoTeacherLinkedHint = "Жеке мұғалім профилі байланыспаған болса да, ауысым сабақтарын осында уақытша қосып басқара аласыз.",
+            tempQuickWeekBtn = "1 апта",
+            tempQuickTwoWeeksBtn = "2 апта",
+            tempQuickMonthBtn = "1 ай",
+            tempListSectionTitle = "Қосылған ауысым сабақтары",
+            tempDateRangeSummary = { s, e -> "Аралығы: $s — $e" },
+            kmzhTitle = "Қысқа мерзімді жоспар (ҚМЖ)",
+            kmzhSubtitle = "Күнделікті сабақ жоспары мен PDF файлын сақтап, экран виджетінен қараңыз.",
+            addKmzhBtn = "+ ҚМЖ жоспар салу",
+            editKmzhTitle = "Қысқа мерзімді жоспар (ҚМЖ)",
+            kmzhDateLabel = "Өткізілетін күні",
+            kmzhTodayChip = "Бүгін",
+            kmzhTomorrowChip = "Ертең",
+            kmzhAllFilterChip = "Барлығы",
+            kmzhTodayFilterChip = "Бүгінгі ҚМЖ",
+            kmzhTopicLabel = "Сабақ тақырыбы",
+            kmzhObjectiveLabel = "Оқу мақсаты / ескертпе (міндетті емес)",
+            kmzhAttachPdfBtn = "PDF форматта салу",
+            kmzhReplacePdfBtn = "PDF-ті ауыстыру",
+            kmzhRemovePdfBtn = "PDF-ті өшіру",
+            kmzhOpenPdfBtn = "PDF ашу",
+            kmzhPdfAttachedBadge = "PDF салынды",
+            kmzhPinWidgetCardTitle = "Күнделікті ҚМЖ виджеті",
+            kmzhPinWidgetCardSubtitle = "Телефон экранына бүгінгі қысқа мерзімді жоспарыңызды күнделікті көрсететін виджет қосыңыз.",
+            kmzhPinWidgetBtn = "Күнделікті ҚМЖ виджетін қосу",
+            kmzhEmptyMsg = "Әзірге ҚМЖ салынбаған. Жоғарыдан тек PDF файл жүктеңіз — ЖИ кестені өзі толтырады.",
+            kmzhPdfReadError = "PDF файлын оқу мүмкін болмады. Басқа PDF файл таңдаңыз.",
+            kmzhTodayWidgetHeader = "Бүгінгі ҚМЖ",
+            tempSelectTeacherLabel = "Пән мұғалімін таңдаңыз",
+            tempSelectClassLabel = "Сабақ беретін сыныпты таңдаңыз",
+            tempSearchTeacherHint = "Мұғалімнің атын іздеу...",
+            tempTeacherLessonsPreview = { count -> "Таңдалған сыныпта аптасына $count сабақ кестеңізге қосылады:" },
+            tempAutoExpireNote = "Көрсетілген аралық біткеннен кейін бұл сабақтар жеке кестеңізден өзі автоматты түрде кетіп қалады.",
+            tempNoClassesForTeacherMsg = "Бұл мұғалімде тағайындалған сынып табылмады.",
+            tempImportLessonsBtn = "Сабақтарды қосу",
+            kmzhUploadPdfAiBtn = "PDF салу (ЖИ авто-талдау)",
+            kmzhAiScanningMsg = "ЖИ PDF жоспарын сканерлеп, тарау мен сабақ кестесін құрастыруда...",
+            kmzhAiSuccessMsg = { count -> "ЖИ $count сабақ жоспарын сәтті танып, кестеге қосты." },
+            kmzhAiEmptyError = "PDF ішінен сабақ кестесін алу мүмкін болмады. Анық ҚМЖ PDF файлын таңдап көріңіз.",
+            kmzhChapterLabel = "Тарау",
+            kmzhTableDateHeader = "Күні",
+            kmzhTableTopicHeader = "Сабақ тақырыбы",
+            kmzhTableObjectiveHeader = "Сабақ мақсаты",
+            kmzhPdfGroupTitle = { name -> "PDF: $name" },
+            widgetPrevBtn = "Артқа",
+            widgetNextBtn = "Алдыға",
+          ),
       )
     AppLanguage.RU ->
       AppStrings(
@@ -1559,6 +1767,76 @@ fun stringsFor(language: AppLanguage): AppStrings =
             entAnsweredCheckPendingNote = "Правильные ответы откроются после нажатия «Проверить и завершить» в нижнем листе ответов",
             entBottomSheetShowLabel = "Лист ответов",
             entAllSubjectsChip = "Все",
+          ),
+        planner =
+          AppPlannerStrings(
+            widgetAuthRequiredTitle = "Виджет доступен после входа",
+            widgetAuthRequiredMsg = "Чтобы добавить расписание уроков в виде виджета, сначала войдите в аккаунт или зарегистрируйтесь.",
+            profileTabTempSchedule = "Замена",
+            profileTabKmzh = "КСП",
+            tempScheduleTitle = "Временное расписание замены",
+            tempScheduleIsolationNote = "Уроки замены и перестановки сохраняются только в вашем личном расписании и не затрагивают общее расписание школы.",
+            addTempLessonBtn = "+ Добавить урок замены",
+            editTempLessonTitle = "Урок замены (временно)",
+            tempStartDateLabel = "Дата начала",
+            tempEndDateLabel = "Дата окончания",
+            tempActiveBadge = "Активно сейчас",
+            tempInactiveBadge = "Вне периода",
+            tempBadgeShort = "Временно",
+            tempConflictBannerTitle = "Обнаружены накладки уроков!",
+            tempConflictBannerMsg = { n -> "Найдено пересечений по времени: $n. Нажмите «Перенести», чтобы временно переставить урок в своём расписании." },
+            tempMoveSwapBtn = "Перенести",
+            tempResetMovesBtn = "Сбросить переносы",
+            tempMovedBadge = "Временно перенесён",
+            tempChooseSlotTitle = "Временный перенос урока",
+            tempSwapWithLabel = { other -> "Поменять местами: $other" },
+            tempEmptySlotLabel = "Свободное окно — перенести",
+            tempNoTeacherLinkedHint = "Даже если аккаунт не привязан к карточке учителя, вы можете добавлять уроки замены здесь.",
+            tempQuickWeekBtn = "1 нед.",
+            tempQuickTwoWeeksBtn = "2 нед.",
+            tempQuickMonthBtn = "1 мес.",
+            tempListSectionTitle = "Добавленные уроки замены",
+            tempDateRangeSummary = { s, e -> "Период: $s — $e" },
+            kmzhTitle = "Краткосрочный план (КСП / ҚМЖ)",
+            kmzhSubtitle = "Добавляйте ежедневные поурочные планы с PDF-файлами и отслеживайте на виджете экрана.",
+            addKmzhBtn = "+ Добавить КСП",
+            editKmzhTitle = "Краткосрочный план (КСП)",
+            kmzhDateLabel = "Дата проведения",
+            kmzhTodayChip = "Сегодня",
+            kmzhTomorrowChip = "Завтра",
+            kmzhAllFilterChip = "Все",
+            kmzhTodayFilterChip = "На сегодня",
+            kmzhTopicLabel = "Тема урока",
+            kmzhObjectiveLabel = "Цели обучения / заметка (необязательно)",
+            kmzhAttachPdfBtn = "Прикрепить PDF",
+            kmzhReplacePdfBtn = "Заменить PDF",
+            kmzhRemovePdfBtn = "Удалить PDF",
+            kmzhOpenPdfBtn = "Открыть PDF",
+            kmzhPdfAttachedBadge = "PDF прикреплён",
+            kmzhPinWidgetCardTitle = "Ежедневный виджет КСП",
+            kmzhPinWidgetCardSubtitle = "Добавьте на главный экран виджет, ежедневно показывающий ваш краткосрочный план.",
+            kmzhPinWidgetBtn = "Добавить виджет КСП на экран",
+            kmzhEmptyMsg = "КСП пока не добавлены. Загрузите PDF-файл — ИИ автоматически соберёт расписание.",
+            kmzhPdfReadError = "Не удалось прочитать PDF-файл. Выберите другой документ.",
+            kmzhTodayWidgetHeader = "КСП на сегодня",
+            tempSelectTeacherLabel = "Выберите учителя-предметника",
+            tempSelectClassLabel = "Выберите класс этого учителя",
+            tempSearchTeacherHint = "Поиск учителя по имени...",
+            tempTeacherLessonsPreview = { count -> "В выбранном классе будет добавлено уроков в неделю: $count" },
+            tempAutoExpireNote = "После окончания выбранного периода эти уроки автоматически удалятся из вашего личного расписания.",
+            tempNoClassesForTeacherMsg = "У этого учителя не найдено закреплённых классов.",
+            tempImportLessonsBtn = "Добавить уроки",
+            kmzhUploadPdfAiBtn = "Загрузить PDF (ИИ-сканирование)",
+            kmzhAiScanningMsg = "ИИ сканирует PDF и формирует таблицу с разделом, датами и темами...",
+            kmzhAiSuccessMsg = { count -> "ИИ распознал и добавил в таблицу уроков: $count." },
+            kmzhAiEmptyError = "Не удалось извлечь уроки из PDF. Попробуйте другой файл КСП.",
+            kmzhChapterLabel = "Раздел",
+            kmzhTableDateHeader = "Дата",
+            kmzhTableTopicHeader = "Тема урока",
+            kmzhTableObjectiveHeader = "Цель урока",
+            kmzhPdfGroupTitle = { name -> "PDF: $name" },
+            widgetPrevBtn = "Назад",
+            widgetNextBtn = "Вперёд",
           ),
       )
   }

@@ -312,6 +312,8 @@ fun SchoolLifeScreen(
           filteredTeachers = filteredTeachers,
           strings = strings,
           teacherQuery = teacherSearchQuery,
+          isRegistered = isRegistered,
+          onRequireRegistration = onRequireRegistration,
           onQueryChange = onTeacherQueryChange,
           onOpenTeacherProfile = onOpenTeacherProfile,
           onSelectWidgetTeacher = onSelectWidgetTeacher,

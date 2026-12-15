@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,15 +45,14 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -75,6 +77,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.KmzhAiScanState
+import com.example.data.MergedPersonalLesson
 import com.example.data.TeacherProfileHelper
 import com.example.model.UserRegistration
 import com.example.ui.AppStrings
@@ -90,18 +94,50 @@ fun UserProfileScreen(
   strings: AppStrings,
   activeUserId: String,
   passwordChangeState: PasswordChangeUiState,
+  kmzhScanState: KmzhAiScanState = KmzhAiScanState.Idle,
+  initialTab: Int = 0,
   onChangeLocalPassword: (String, String, String, String) -> Unit,
   onResetPasswordChangeState: () -> Unit,
   onClearTestHistory: (String) -> Unit,
   onSignOut: () -> Unit,
   onOpenTeacherProfile: (Int) -> Unit = {},
+  onUpsertTempLesson: (
+    existingId: String?,
+    startDateIso: String,
+    endDateIso: String,
+    dayIndex: Int,
+    lessonNumber: Int,
+    shift: Int,
+    subject: String,
+    className: String,
+    room: String,
+  ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+  onImportTempTeacherClass: (
+    teacherId: Int,
+    className: String,
+    startDateIso: String,
+    endDateIso: String,
+  ) -> Unit = { _, _, _, _ -> },
+  onDeleteTempLesson: (String) -> Unit = {},
+  onMoveOrSwapPersonalLesson: (
+    sourceItem: MergedPersonalLesson,
+    targetDayIndex: Int,
+    targetLessonNumber: Int,
+    targetShift: Int,
+    occupying: MergedPersonalLesson?,
+  ) -> Unit = { _, _, _, _, _ -> },
+  onResetPersonalSwaps: () -> Unit = {},
+  onUploadKmzhPdf: (sourcePdfUri: Uri, defaultSubject: String) -> Unit = { _, _ -> },
+  onDismissKmzhScanState: () -> Unit = {},
+  onDeleteKmzhPlan: (String) -> Unit = {},
+  onOpenLocalPdf: (filePath: String, title: String, subtitle: String) -> Unit = { _, _, _ -> },
   onDismiss: () -> Unit,
 ) {
   DisposableEffect(Unit) {
     onDispose { onResetPasswordChangeState() }
   }
 
-  var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+  var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
   val localReg = uiState.localRegistration?.takeIf { it.isLoggedIn }
   val isLocalEditableAccount = localReg != null && !uiState.isAdmin
 
@@ -256,88 +292,158 @@ fun UserProfileScreen(
     backButtonTestTag = "profile_close_btn",
   ) {
     Column(modifier = Modifier.fillMaxSize()) {
-      // Segmented Tabs
-      SingleChoiceSegmentedButtonRow(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+      // 4-tab header
+      val chipColors =
+        FilterChipDefaults.filterChipColors(
+          selectedContainerColor = MaterialTheme.colorScheme.primary,
+          selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+        )
+      LazyRow(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        SegmentedButton(
-          selected = selectedTab == 0,
-          onClick = { selectedTab = 0 },
-          shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-          modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_info"),
-        ) {
-          Text(
-            text = strings.profileTabInfo,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
+        item(key = "tab_0") {
+          FilterChip(
+            selected = selectedTab == 0,
+            onClick = { selectedTab = 0 },
+            colors = chipColors,
+            label = { Text(strings.profileTabInfo, maxLines = 1, softWrap = false) },
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_info"),
           )
         }
-        SegmentedButton(
-          selected = selectedTab == 1,
-          onClick = { selectedTab = 1 },
-          shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-          modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_results"),
-        ) {
-          Text(
-            text = strings.profileTabResults(userResultsCount),
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
+        item(key = "tab_1") {
+          FilterChip(
+            selected = selectedTab == 1,
+            onClick = { selectedTab = 1 },
+            colors = chipColors,
+            label = { Text(strings.profileTabTempSchedule, maxLines = 1, softWrap = false) },
+            modifier =
+              Modifier.minimumInteractiveComponentSize().testTag("tab_profile_temp_schedule"),
+          )
+        }
+        item(key = "tab_2") {
+          FilterChip(
+            selected = selectedTab == 2,
+            onClick = { selectedTab = 2 },
+            colors = chipColors,
+            label = { Text(strings.profileTabKmzh, maxLines = 1, softWrap = false) },
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_kmzh"),
+          )
+        }
+        item(key = "tab_3") {
+          FilterChip(
+            selected = selectedTab == 3,
+            onClick = { selectedTab = 3 },
+            colors = chipColors,
+            label = {
+              Text(strings.profileTabResults(userResultsCount), maxLines = 1, softWrap = false)
+            },
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_results"),
           )
         }
       }
 
       HorizontalDivider()
 
-      if (selectedTab == 0) {
-        ProfileInfoTabContent(
-          avatarInitials = avatarInitials,
-          resolvedName = resolvedName,
-          resolvedLogin = resolvedLogin,
-          resolvedPhone = resolvedPhone,
-          resolvedEmail = resolvedEmail,
-          resolvedRole = resolvedRole,
-          resolvedArea = resolvedArea,
-          resolvedBirthDate = resolvedBirthDate,
-          resolvedGender = resolvedGender,
-          resolvedSchoolClass = resolvedSchoolClass,
-          resolvedTeachingSubject = resolvedTeachingSubject,
-          resolvedIin = resolvedIin,
-          resolvedExperience = resolvedExperience,
-          matchedTeacherId = matchedTeacherId,
-          isIinMerged = isIinMerged,
-          authMethodText = authMethodText,
-          isAdmin = uiState.isAdmin,
-          isGoogleUser = currentUser != null,
-          isLocalEditableAccount = isLocalEditableAccount,
-          localUserId = localReg?.userId.orEmpty(),
-          strings = strings,
-          passwordChangeState = passwordChangeState,
-          onChangeLocalPassword = onChangeLocalPassword,
-          onResetPasswordChangeState = onResetPasswordChangeState,
-          onOpenTeacherProfile = onOpenTeacherProfile,
-          onSignOut = {
-            onSignOut()
-            onDismiss()
-          },
-          modifier = Modifier.fillMaxWidth().weight(1f),
-        )
-      } else {
-        Box(
-          modifier =
-            Modifier.fillMaxWidth()
-              .weight(1f)
-              .testTag("profile_results_container"),
-        ) {
-          EntTestHistoryView(
-            history = uiState.testHistory,
-            activeUserId = activeUserId,
-            language = uiState.language,
+      val matchedTeacher =
+        remember(uiState.teacherSchedules, matchedTeacherId) {
+          matchedTeacherId?.let { tid -> uiState.teacherSchedules.firstOrNull { it.teacherId == tid } }
+        }
+      val allClassNames =
+        remember(uiState.classSchedules) { uiState.classSchedules.map { it.className } }
+      val userSwaps =
+        remember(uiState.personalSwaps, activeUserId) {
+          uiState.personalSwaps.filter { it.userId == activeUserId }
+        }
+
+      when (selectedTab) {
+        0 -> {
+          ProfileInfoTabContent(
+            avatarInitials = avatarInitials,
+            resolvedName = resolvedName,
+            resolvedLogin = resolvedLogin,
+            resolvedPhone = resolvedPhone,
+            resolvedEmail = resolvedEmail,
+            resolvedRole = resolvedRole,
+            resolvedArea = resolvedArea,
+            resolvedBirthDate = resolvedBirthDate,
+            resolvedGender = resolvedGender,
+            resolvedSchoolClass = resolvedSchoolClass,
+            resolvedTeachingSubject = resolvedTeachingSubject,
+            resolvedIin = resolvedIin,
+            resolvedExperience = resolvedExperience,
+            matchedTeacherId = matchedTeacherId,
+            isIinMerged = isIinMerged,
+            authMethodText = authMethodText,
+            isAdmin = uiState.isAdmin,
+            isGoogleUser = currentUser != null,
+            isLocalEditableAccount = isLocalEditableAccount,
+            localUserId = localReg?.userId.orEmpty(),
             strings = strings,
-            onClearHistory = onClearTestHistory,
-            modifier = Modifier.fillMaxSize(),
+            passwordChangeState = passwordChangeState,
+            onChangeLocalPassword = onChangeLocalPassword,
+            onResetPasswordChangeState = onResetPasswordChangeState,
+            onOpenTeacherProfile = onOpenTeacherProfile,
+            onSignOut = {
+              onSignOut()
+              onDismiss()
+            },
+            modifier = Modifier.fillMaxWidth().weight(1f),
           )
+        }
+        1 -> {
+          TempScheduleTabContent(
+            activeUserId = activeUserId,
+            matchedTeacher = matchedTeacher,
+            allTeachers = uiState.teacherSchedules,
+            allClassNames = allClassNames,
+            tempLessons = uiState.personalTempLessons,
+            userSwaps = userSwaps,
+            firstShiftPeriods = uiState.firstShiftPeriods,
+            secondShiftPeriods = uiState.secondShiftPeriods,
+            strings = strings,
+            onImportTeacherClass = onImportTempTeacherClass,
+            onUpsertTempLesson = onUpsertTempLesson,
+            onDeleteTempLesson = onDeleteTempLesson,
+            onMoveOrSwapPersonalLesson = onMoveOrSwapPersonalLesson,
+            onResetPersonalSwaps = onResetPersonalSwaps,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+          )
+        }
+        2 -> {
+          KmzhPlansTabContent(
+            activeUserId = activeUserId,
+            defaultSubject =
+              resolvedTeachingSubject.ifBlank {
+                matchedTeacher?.taughtSubjects?.firstOrNull().orEmpty()
+              },
+            allPlans = uiState.shortTermPlans,
+            scanState = kmzhScanState,
+            strings = strings,
+            onUploadPdf = onUploadKmzhPdf,
+            onDismissScanState = onDismissKmzhScanState,
+            onDeletePlan = onDeleteKmzhPlan,
+            onOpenPdfFile = onOpenLocalPdf,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+          )
+        }
+        else -> {
+          Box(
+            modifier =
+              Modifier.fillMaxWidth()
+                .weight(1f)
+                .testTag("profile_results_container"),
+          ) {
+            EntTestHistoryView(
+              history = uiState.testHistory,
+              activeUserId = activeUserId,
+              language = uiState.language,
+              strings = strings,
+              onClearHistory = onClearTestHistory,
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
         }
       }
     }
