@@ -131,28 +131,13 @@ fun HomeScreen(
   liveBellFlow: StateFlow<LiveBellSummary>,
   strings: AppStrings,
   currentUser: FirebaseUser?,
-  onSaveLocalRegistration: (RegistrationFormInput) -> Unit,
-  onLoginLocal: (String, String) -> Unit,
-  onClearLocalErrors: () -> Unit,
-  onLogoutLocal: () -> Unit,
-  onSignOutAll: () -> Unit = onLogoutLocal,
-  onAuthChanged: () -> Unit,
+  onSignOutAll: () -> Unit = {},
   onOpenPortal: (String) -> Unit,
   onOpenNewsFeed: () -> Unit,
   onOpenSchedule: () -> Unit,
   onOpenSchoolLife: (SchoolLifeCategory) -> Unit,
   onOpenContacts: () -> Unit,
-  recoveryState: PasswordRecoveryUiState = PasswordRecoveryUiState(),
-  onStartPasswordRecovery: (String, RecoveryChannel) -> Unit = { _, _ -> },
-  onSwitchRecoveryChannel: (RecoveryChannel) -> Unit = {},
-  onResendRecoveryOtp: () -> Unit = {},
-  onVerifyRecoveryOtp: (String) -> Unit = {},
-  onCompletePasswordRecovery: (String, String) -> Unit = { _, _ -> },
-  onResetPasswordRecovery: () -> Unit = {},
-  onOpenUsersDatabase: () -> Unit = {},
   onOpenFullMap: (List<MapPin>, Double, Double) -> Unit = { _, _, _ -> },
-  onOpenPasswordRecovery: (String) -> Unit = {},
-  onSyncTeacherAfterGoogleSave: (RegistrationFormInput) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -160,13 +145,6 @@ fun HomeScreen(
   val listState = rememberLazyListState()
   val isAnyUserSignedIn =
     currentUser != null || uiState.isAdmin || uiState.localRegistration?.isLoggedIn == true
-
-  val mapSectionIndex = if (uiState.isAdmin) 5 else 4
-  LaunchedEffect(uiState.authFocusNonce) {
-    if (uiState.authFocusNonce > 0L) {
-      listState.animateScrollToItem(index = mapSectionIndex, scrollOffset = 680)
-    }
-  }
 
   val spec = LocalResponsiveUiSpec.current
 
@@ -242,36 +220,13 @@ fun HomeScreen(
         )
       }
 
-      item(key = "map_and_registration", contentType = "map_and_reg") {
-        KuikenMapAndRegistrationSection(
-          language = lang,
+      item(key = "school_map_section", contentType = "school_map") {
+        KuikenMapSection(
           strings = strings,
           schoolTitle = uiState.schoolFacts.shortName.get(lang),
           schoolAddress = uiState.schoolFacts.address.get(lang),
           geoUri = uiState.schoolFacts.geoUri,
-          currentUser = currentUser,
-          localRegistration = uiState.localRegistration,
-          localLoginError = uiState.localLoginError,
-          localRegError = uiState.localRegError,
-          isAdmin = uiState.isAdmin,
-          adminRegisteredUsers = uiState.adminRegisteredUsers,
-          onSaveLocalRegistration = onSaveLocalRegistration,
-          onLoginLocal = onLoginLocal,
-          onClearLocalErrors = onClearLocalErrors,
-          onLogoutLocal = onLogoutLocal,
-          onAuthChanged = onAuthChanged,
-          recoveryState = recoveryState,
-          authFocusNonce = uiState.authFocusNonce,
-          onStartPasswordRecovery = onStartPasswordRecovery,
-          onSwitchRecoveryChannel = onSwitchRecoveryChannel,
-          onResendRecoveryOtp = onResendRecoveryOtp,
-          onVerifyRecoveryOtp = onVerifyRecoveryOtp,
-          onCompletePasswordRecovery = onCompletePasswordRecovery,
-          onResetPasswordRecovery = onResetPasswordRecovery,
-          onOpenUsersDatabase = onOpenUsersDatabase,
           onOpenFullMap = onOpenFullMap,
-          onOpenPasswordRecovery = onOpenPasswordRecovery,
-          onSyncTeacherAfterGoogleSave = onSyncTeacherAfterGoogleSave,
         )
       }
 

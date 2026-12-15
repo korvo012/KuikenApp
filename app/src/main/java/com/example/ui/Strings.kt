@@ -237,6 +237,11 @@ data class AppStrings(
   val authOptionsSubtitle: String get() = extended.authOptionsSubtitle
   val authOptionGoogleBtn: String get() = extended.authOptionGoogleBtn
   val authOptionDirectBtn: String get() = extended.authOptionDirectBtn
+  val authRegisterViaGoogleBtn: String get() = extended.authRegisterViaGoogleBtn
+  val authRegisterChoiceTitle: String get() = extended.authRegisterChoiceTitle
+  val profileEditDataBtn: String get() = extended.profileEditDataBtn
+  val profileEditLoginLockedHint: String get() = extended.profileEditLoginLockedHint
+  val profileEditSavedMsg: String get() = extended.profileEditSavedMsg
   val mapGoogleOnlyNote: String get() = extended.mapGoogleOnlyNote
   val adminNewsImageUrlLabel: String get() = extended.adminNewsImageUrlLabel
   val adminNewsVideoUrlLabel: String get() = extended.adminNewsVideoUrlLabel
@@ -609,6 +614,11 @@ data class AppExtendedStrings(
   val authOptionsSubtitle: String,
   val authOptionGoogleBtn: String,
   val authOptionDirectBtn: String,
+  val authRegisterViaGoogleBtn: String,
+  val authRegisterChoiceTitle: String,
+  val profileEditDataBtn: String,
+  val profileEditLoginLockedHint: String,
+  val profileEditSavedMsg: String,
   val mapGoogleOnlyNote: String,
   val adminNewsImageUrlLabel: String,
   val adminNewsVideoUrlLabel: String,
@@ -894,7 +904,7 @@ fun stringsFor(language: AppLanguage): AppStrings =
         themeDark = "Қараңғы",
         noAppError = "Бұл әрекетті орындайтын қосымша табылмады.",
         mapSectionTitle = "Күйкен мектебі және карта",
-        mapSectionSubtitle = "Мектеп орналасқан жері мен тіркелген қолданушылар",
+        mapSectionSubtitle = "Мектептің орналасқан жері және бағыт",
         openInGoogleMaps = "Google Maps-та ашу",
         expandMap = "Үлкейту",
         closeMap = "Жабу",
@@ -1052,6 +1062,11 @@ fun stringsFor(language: AppLanguage): AppStrings =
             authOptionsSubtitle = "Қосылу тәсілін таңдаңыз: картада көріну үшін Google аккаунтпен немесе қарапайым логинмен тіркеліңіз",
             authOptionGoogleBtn = "Google аккаунт",
             authOptionDirectBtn = "Былай тіркелу",
+            authRegisterViaGoogleBtn = "Google арқылы тіркелу",
+            authRegisterChoiceTitle = "Тіркелу",
+            profileEditDataBtn = "Деректерді өзгерту",
+            profileEditLoginLockedHint = "Тіркелген логинді өзгертуге болмайды",
+            profileEditSavedMsg = "Деректер сәтті жаңартылды!",
             mapGoogleOnlyNote = "Картада мектептің нақты орны және Google аккаунт арқылы тіркелген қолданушылар ғана көрсетіледі",
             adminNewsImageUrlLabel = "Фото сілтемесі (URL, міндетті емес)",
             adminNewsVideoUrlLabel = "YouTube видео сілтемесі (URL, міндетті емес)",
@@ -1405,7 +1420,7 @@ fun stringsFor(language: AppLanguage): AppStrings =
         themeDark = "Темная",
         noAppError = "Не найдено приложение для выполнения действия.",
         mapSectionTitle = "Школа Куйкен на карте",
-        mapSectionSubtitle = "Расположение школы и зарегистрированные пользователи",
+        mapSectionSubtitle = "Расположение школы и маршрут на карте",
         openInGoogleMaps = "Открыть в Google Maps",
         expandMap = "Развернуть",
         closeMap = "Закрыть",
@@ -1563,6 +1578,11 @@ fun stringsFor(language: AppLanguage): AppStrings =
             authOptionsSubtitle = "Выберите способ: вход через Google для отображения на карте или обычная регистрация",
             authOptionGoogleBtn = "Google аккаунт",
             authOptionDirectBtn = "Обычная регистрация",
+            authRegisterViaGoogleBtn = "Регистрация через Google",
+            authRegisterChoiceTitle = "Регистрация",
+            profileEditDataBtn = "Изменить данные",
+            profileEditLoginLockedHint = "Зарегистрированный логин изменить нельзя",
+            profileEditSavedMsg = "Данные профиля успешно обновлены!",
             mapGoogleOnlyNote = "На карте отображается точное местоположение школы и участники, вошедшие через Google",
             adminNewsImageUrlLabel = "Ссылка на фото (URL, необяз.)",
             adminNewsVideoUrlLabel = "Ссылка на YouTube видео (URL, необяз.)",

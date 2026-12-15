@@ -105,6 +105,7 @@ import com.example.ui.screens.NewsFeedScreen
 import com.example.ui.screens.NewsPostDetailScreen
 import com.example.ui.screens.PasswordRecoveryScreen
 import com.example.ui.screens.PortalBrowserScreen
+import com.example.ui.screens.ProfileAuthScreen
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.SchoolLifeScreen
 import com.example.ui.screens.SchoolSearchScreen
@@ -167,6 +168,7 @@ fun KuikenApp(
   val fbEvent by viewModel.facebookEvent.collectAsStateWithLifecycle()
   val recoveryState by viewModel.recoveryState.collectAsStateWithLifecycle()
   val passwordChangeState by viewModel.passwordChangeState.collectAsStateWithLifecycle()
+  val profileEditState by viewModel.profileEditState.collectAsStateWithLifecycle()
   val cloudNonAdminPurgeDone by viewModel.cloudNonAdminPurgeDone.collectAsStateWithLifecycle()
   val iinMergeMessage by viewModel.iinMergeMessage.collectAsStateWithLifecycle()
   val kmzhScanState by viewModel.kmzhScanState.collectAsStateWithLifecycle()
@@ -287,19 +289,13 @@ fun KuikenApp(
   LaunchedEffect(requestedProfileTab, isRegisteredUser) {
     val tab = requestedProfileTab ?: return@LaunchedEffect
     viewModel.consumeRequestedProfileTab()
-    if (isRegisteredUser) {
-      fullScreenStack.removeAll { it is FullScreenPage.Profile }
-      pushPage(FullScreenPage.Profile(tab))
-    } else {
-      viewModel.navigateToHomeAuth()
-    }
+    fullScreenStack.removeAll { it is FullScreenPage.Profile }
+    pushPage(FullScreenPage.Profile(tab))
   }
 
   LaunchedEffect(isRegisteredUser, canAccessUsersDatabase) {
     if (!isRegisteredUser) {
-      fullScreenStack.removeAll {
-        it is FullScreenPage.Profile || it is FullScreenPage.LocalPdfViewer
-      }
+      fullScreenStack.removeAll { it is FullScreenPage.LocalPdfViewer }
     }
     if (!canAccessUsersDatabase) {
       fullScreenStack.removeAll {
@@ -518,13 +514,19 @@ fun KuikenApp(
                 )
               }
 
+              val openProfileAction = {
+                if (fullScreenStack.lastOrNull() !is FullScreenPage.Profile) {
+                  fullScreenStack.removeAll { it is FullScreenPage.Profile }
+                  pushPage(FullScreenPage.Profile())
+                }
+              }
               if (isRegisteredUser) {
                 Surface(
                   modifier =
                     Modifier.padding(end = if (spec.isNarrowPhone) 8.dp else 12.dp)
                       .minimumInteractiveComponentSize()
                       .clip(RoundedCornerShape(50))
-                      .clickable { pushPage(FullScreenPage.Profile()) }
+                      .clickable(onClick = openProfileAction)
                       .testTag("top_profile_btn"),
                   color = MaterialTheme.colorScheme.primary,
                   shape = RoundedCornerShape(50),
@@ -557,18 +559,43 @@ fun KuikenApp(
                   }
                 }
               } else {
-                IconButton(
-                  onClick = { viewModel.navigateToHomeAuth() },
+                Surface(
                   modifier =
-                    Modifier.padding(end = if (spec.isNarrowPhone) 4.dp else 8.dp)
+                    Modifier.padding(end = if (spec.isNarrowPhone) 8.dp else 12.dp)
                       .minimumInteractiveComponentSize()
+                      .clip(RoundedCornerShape(50))
+                      .clickable(onClick = openProfileAction)
                       .testTag("top_profile_btn"),
+                  color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                  shape = RoundedCornerShape(50),
                 ) {
-                  Icon(
-                    imageVector = Icons.Outlined.AccountCircle,
-                    contentDescription = strings.profileTitle,
-                    tint = MaterialTheme.colorScheme.primary,
-                  )
+                  Row(
+                    modifier =
+                      Modifier.padding(
+                        horizontal = if (spec.isNarrowPhone) 10.dp else 12.dp,
+                        vertical = 7.dp,
+                      ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Outlined.AccountCircle,
+                      contentDescription = strings.profileTitle,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    if (!spec.isNarrowPhone) {
+                      Text(
+                        text = strings.profileTabInfo,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false,
+                      )
+                    }
+                  }
                 }
               }
             },
@@ -671,43 +698,12 @@ fun KuikenApp(
                 liveBellFlow = viewModel.liveBellState,
                 strings = strings,
                 currentUser = currentUser,
-                onSaveLocalRegistration = { input ->
-                  viewModel.saveLocalRegistration(
-                    fullName = input.fullName,
-                    phone = input.phone,
-                    login = input.login,
-                    rawPassword = input.rawPassword,
-                    email = input.email,
-                    roleLabel = input.roleLabel,
-                    areaName = input.areaName,
-                    latitude = input.latitude,
-                    longitude = input.longitude,
-                    birthDate = input.birthDate,
-                    gender = input.gender,
-                    schoolClass = input.schoolClass,
-                    teachingSubject = input.teachingSubject,
-                    iin = input.iin,
-                    experienceYears = input.experienceYears,
-                  )
-                },
-                onLoginLocal = { login, pass -> viewModel.loginLocal(login, pass) },
-                onClearLocalErrors = { viewModel.clearLocalErrors() },
-                onLogoutLocal = { viewModel.logoutLocal() },
                 onSignOutAll = signOutAll,
-                onAuthChanged = {},
                 onOpenPortal = { url -> viewModel.openPortalUrl(url) },
                 onOpenNewsFeed = { viewModel.openNewsFeed() },
                 onOpenSchedule = { viewModel.selectDestination(AppDestination.SCHEDULE) },
                 onOpenSchoolLife = { cat -> viewModel.openSchoolLifeCategory(cat) },
                 onOpenContacts = { viewModel.selectDestination(AppDestination.CONTACTS) },
-                recoveryState = recoveryState,
-                onStartPasswordRecovery = { id, ch -> viewModel.startPasswordRecovery(id, ch) },
-                onSwitchRecoveryChannel = { ch -> viewModel.switchRecoveryChannel(ch) },
-                onResendRecoveryOtp = { viewModel.resendRecoveryOtp() },
-                onVerifyRecoveryOtp = { code -> viewModel.verifyRecoveryOtp(code) },
-                onCompletePasswordRecovery = { p1, p2 -> viewModel.completePasswordRecovery(p1, p2) },
-                onResetPasswordRecovery = { viewModel.resetPasswordRecoveryState() },
-                onOpenUsersDatabase = { pushPage(FullScreenPage.UsersDatabase) },
                 onOpenFullMap = { pins, lat, lng ->
                   pushPage(
                     FullScreenPage.MapViewer(
@@ -719,24 +715,6 @@ fun KuikenApp(
                       focusLng = lng,
                     )
                   )
-                },
-                onOpenPasswordRecovery = { initialId ->
-                  pushPage(FullScreenPage.PasswordRecovery(initialId))
-                },
-                onSyncTeacherAfterGoogleSave = { input ->
-                  val uid = signedInGoogleUser?.uid
-                  if (!uid.isNullOrBlank()) {
-                    viewModel.syncTeacherProfileForGoogleAccount(
-                      firebaseUid = uid,
-                      fullName = input.fullName,
-                      phone = input.phone,
-                      email = input.email,
-                      roleLabel = input.roleLabel,
-                      teachingSubject = input.teachingSubject,
-                      iin = input.iin,
-                      experienceYears = input.experienceYears,
-                    )
-                  }
                 },
               )
             AppDestination.NEWS -> {
@@ -787,7 +765,10 @@ fun KuikenApp(
                 periods = viewModel.getPeriodsForShift(uiState.selectedShift),
                 strings = strings,
                 isRegistered = isRegisteredUser,
-                onRequireAuth = { viewModel.navigateToHomeAuth() },
+                onRequireAuth = {
+                  fullScreenStack.removeAll { it is FullScreenPage.Profile }
+                  pushPage(FullScreenPage.Profile())
+                },
                 onSelectShift = { shift -> viewModel.selectShift(shift) },
                 onSelectClass = { className -> viewModel.selectClass(className) },
                 onSelectWeekday = { idx -> viewModel.selectWeekday(idx) },
@@ -831,7 +812,10 @@ fun KuikenApp(
                 },
                 onFocusedBack = { viewModel.exitFocusedSchoolLife() },
                 isRegistered = isRegisteredUser,
-                onRequireRegistration = { viewModel.navigateToHomeAuth() },
+                onRequireRegistration = {
+                  fullScreenStack.removeAll { it is FullScreenPage.Profile }
+                  pushPage(FullScreenPage.Profile())
+                },
               )
             AppDestination.PORTAL ->
               PortalBrowserScreen(
@@ -890,18 +874,39 @@ fun KuikenApp(
                 uiState = uiState,
                 currentUser = signedInGoogleUser,
                 cloudProfile = cloudProfile,
+                communityViewModel = sharedCommunityVm,
                 strings = strings,
                 activeUserId = effectiveUid,
+                canAccessUsersDatabase = canAccessUsersDatabase,
                 passwordChangeState = passwordChangeState,
+                profileEditState = profileEditState,
                 kmzhScanState = kmzhScanState,
                 initialTab = activePage.initialTab,
                 onChangeLocalPassword = { uid, cur, newP, confP ->
                   viewModel.changeLocalPassword(uid, cur, newP, confP)
                 },
                 onResetPasswordChangeState = { viewModel.resetPasswordChangeState() },
+                onUpdateLocalProfile = { uid, input -> viewModel.updateLocalProfile(uid, input) },
+                onResetProfileEditState = { viewModel.resetProfileEditState() },
                 onClearTestHistory = { uid -> viewModel.clearTestHistory(uid) },
                 onSignOut = signOutAll,
                 onOpenTeacherProfile = { tid -> pushPage(FullScreenPage.TeacherProfile(tid)) },
+                onOpenUsersDatabase = { pushPage(FullScreenPage.UsersDatabase) },
+                onSyncTeacherAfterGoogleSave = { input ->
+                  val uid = signedInGoogleUser?.uid
+                  if (!uid.isNullOrBlank()) {
+                    viewModel.syncTeacherProfileForGoogleAccount(
+                      firebaseUid = uid,
+                      fullName = input.fullName,
+                      phone = input.phone,
+                      email = input.email,
+                      roleLabel = input.roleLabel,
+                      teachingSubject = input.teachingSubject,
+                      iin = input.iin,
+                      experienceYears = input.experienceYears,
+                    )
+                  }
+                },
                 onUpsertTempLesson = { existingId, startIso, endIso, dayIdx, num, shiftInt, subj, cls, rm ->
                   viewModel.upsertPersonalTempLesson(
                     userId = effectiveUid,
@@ -948,6 +953,43 @@ fun KuikenApp(
                 onDeleteKmzhPlan = { id -> viewModel.deleteShortTermPlan(id) },
                 onOpenLocalPdf = { path, title, sub ->
                   pushPage(FullScreenPage.LocalPdfViewer(path, title, sub))
+                },
+                onDismiss = ::popPage,
+              )
+            } else {
+              ProfileAuthScreen(
+                language = uiState.language,
+                strings = strings,
+                localRegistration = uiState.localRegistration,
+                localLoginError = uiState.localLoginError,
+                localRegError = uiState.localRegError,
+                isAdmin = uiState.isAdmin,
+                onSaveLocalRegistration = { input ->
+                  viewModel.saveLocalRegistration(
+                    fullName = input.fullName,
+                    phone = input.phone,
+                    login = input.login,
+                    rawPassword = input.rawPassword,
+                    email = input.email,
+                    roleLabel = input.roleLabel,
+                    areaName = input.areaName,
+                    latitude = input.latitude,
+                    longitude = input.longitude,
+                    birthDate = input.birthDate,
+                    gender = input.gender,
+                    schoolClass = input.schoolClass,
+                    teachingSubject = input.teachingSubject,
+                    iin = input.iin,
+                    experienceYears = input.experienceYears,
+                  )
+                },
+                onLoginLocal = { login, pass -> viewModel.loginLocal(login, pass) },
+                onClearLocalErrors = { viewModel.clearLocalErrors() },
+                onLogoutLocal = { viewModel.logoutLocal() },
+                onAuthChanged = {},
+                onResetPasswordRecovery = { viewModel.resetPasswordRecoveryState() },
+                onOpenPasswordRecovery = { initialId ->
+                  pushPage(FullScreenPage.PasswordRecovery(initialId))
                 },
                 onDismiss = ::popPage,
               )
@@ -1010,8 +1052,8 @@ fun KuikenApp(
                 isOwnTeacherProfile = isOwnTeacher,
                 activeUserId = activeUserId,
                 onRequireAuth = {
-                  fullScreenStack.clear()
-                  viewModel.navigateToHomeAuth()
+                  fullScreenStack.removeAll { it is FullScreenPage.Profile }
+                  pushPage(FullScreenPage.Profile())
                 },
                 onMoveOrSwapPersonalLesson = { src, dayIdx, num, shiftInt, occ ->
                   viewModel.moveOrSwapPersonalLesson(
@@ -1117,8 +1159,8 @@ fun KuikenApp(
               onClearTestHistory = { uid -> viewModel.clearTestHistory(uid) },
               onOpenPdfResource = { res -> pushPage(FullScreenPage.PdfViewer(res)) },
               onRequireRegistration = {
-                fullScreenStack.clear()
-                viewModel.navigateToHomeAuth()
+                fullScreenStack.removeAll { it is FullScreenPage.Profile }
+                pushPage(FullScreenPage.Profile())
               },
               onDismiss = ::popPage,
             )

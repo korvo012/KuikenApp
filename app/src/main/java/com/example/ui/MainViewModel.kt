@@ -36,6 +36,7 @@ import com.example.model.LiveBellSummary
 import com.example.model.PersonalLessonSwapOverride
 import com.example.model.PersonalTempLesson
 import com.example.model.PortalQuickLink
+import com.example.model.RegistrationFormInput
 import com.example.model.SchoolFacts
 import com.example.model.SchoolLifeCategory
 import com.example.model.SchoolLifeSection
@@ -151,6 +152,13 @@ data class PasswordChangeUiState(
 )
 
 @Immutable
+data class ProfileEditUiState(
+  val isProcessing: Boolean = false,
+  val errorMessage: String? = null,
+  val successMessage: String? = null,
+)
+
+@Immutable
 data class MainUiState(
   val language: AppLanguage = AppLanguage.KK,
   val themePreference: ThemePreference = ThemePreference.LIGHT,
@@ -235,6 +243,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val recoveryState: StateFlow<PasswordRecoveryUiState> = _recoveryStateFlow.asStateFlow()
   private val _passwordChangeStateFlow = MutableStateFlow(PasswordChangeUiState())
   val passwordChangeState: StateFlow<PasswordChangeUiState> = _passwordChangeStateFlow.asStateFlow()
+  private val _profileEditStateFlow = MutableStateFlow(ProfileEditUiState())
+  val profileEditState: StateFlow<ProfileEditUiState> = _profileEditStateFlow.asStateFlow()
   private val _iinMergeMessageFlow = MutableStateFlow<String?>(null)
   val iinMergeMessage: StateFlow<String?> = _iinMergeMessageFlow.asStateFlow()
   private val _requestedProfileTabFlow = MutableStateFlow<Int?>(null)
@@ -1088,6 +1098,79 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "DUPLICATE_LOGIN" -> s.duplicateLoginError
             else -> s.reservedAdminLoginError
           }
+      }
+    }
+  }
+
+  fun resetProfileEditState() {
+    _profileEditStateFlow.value = ProfileEditUiState()
+  }
+
+  fun updateLocalProfile(
+    userId: String,
+    input: RegistrationFormInput,
+  ) {
+    val cleanUid = userId.trim()
+    if (cleanUid.isBlank()) return
+    val s = stringsFor(uiState.value.language)
+    viewModelScope.launch {
+      _profileEditStateFlow.value = ProfileEditUiState(isProcessing = true)
+      val cleanIin = TeacherProfileHelper.normalizeIin(input.iin)
+      val hadPreExistingTeacherWithSameIin =
+        cleanIin.length == 12 &&
+          uiState.value.teacherSchedules.any {
+            TeacherProfileHelper.normalizeIin(it.iin.orEmpty()) == cleanIin &&
+              it.linkedUserId != cleanUid
+          }
+      val res =
+        prefsRepository.updateExistingLocalProfile(
+          userId = cleanUid,
+          fullName = input.fullName,
+          phone = input.phone,
+          email = input.email,
+          roleLabel = input.roleLabel,
+          areaName = input.areaName,
+          latitude = input.latitude,
+          longitude = input.longitude,
+          birthDate = input.birthDate,
+          gender = input.gender,
+          schoolClass = input.schoolClass,
+          teachingSubject = input.teachingSubject,
+          iin = cleanIin,
+          experienceYears = input.experienceYears,
+        )
+      if (res.isSuccess) {
+        val updatedRecord = res.getOrThrow()
+        if (input.schoolClass.isNotBlank()) {
+          applyStudentClassScheduleIfPresent(input.schoolClass)
+        }
+        val (updatedTeachers, matchedTeacherId) =
+          ScheduleMutationHelper.linkOrCreateTeacherByAccount(
+            current = uiState.value.teacherSchedules,
+            account = updatedRecord,
+          )
+        if (matchedTeacherId != null) {
+          prefsRepository.saveCustomTeachers(updatedTeachers)
+          prefsRepository.updateLocalAccountTeacherFields(
+            userId = updatedRecord.userId,
+            iin = cleanIin,
+            experienceYears = input.experienceYears,
+            linkedTeacherId = matchedTeacherId,
+          )
+          refreshWidgetsAndAlarms()
+        }
+        if (hadPreExistingTeacherWithSameIin && matchedTeacherId != null) {
+          _iinMergeMessageFlow.value = s.iinMergedSuccessMsg
+        }
+        _profileEditStateFlow.value = ProfileEditUiState(successMessage = s.profileEditSavedMsg)
+      } else {
+        val errMsg =
+          when (res.exceptionOrNull()?.message) {
+            "DUPLICATE_PHONE" -> s.duplicatePhoneError
+            "DUPLICATE_EMAIL" -> s.duplicateEmailError
+            else -> s.validationErrorMsg
+          }
+        _profileEditStateFlow.value = ProfileEditUiState(errorMessage = errMsg)
       }
     }
   }

@@ -611,6 +611,82 @@ class UserPrefsRepository(private val context: Context) {
     return Result.success(finalRecord)
   }
 
+  suspend fun updateExistingLocalProfile(
+    userId: String,
+    fullName: String,
+    phone: String,
+    email: String,
+    roleLabel: String,
+    areaName: String,
+    latitude: Double,
+    longitude: Double,
+    birthDate: String,
+    gender: String,
+    schoolClass: String,
+    teachingSubject: String,
+    iin: String,
+    experienceYears: String,
+  ): Result<LocalRegistrationRecord> {
+    val cleanEmail = email.trim()
+    val normPhone = normalizePhone(phone)
+    val cleanIin = TeacherProfileHelper.normalizeIin(iin)
+    val existingList = allLocalAccountsFlow.first().toMutableList()
+    val idx = existingList.indexOfFirst { it.userId == userId }
+    if (idx < 0) {
+      return Result.failure(IllegalStateException("ACCOUNT_NOT_FOUND"))
+    }
+    val existing = existingList[idx]
+
+    if (
+      normPhone.length >= 7 &&
+        existingList.any {
+          it.userId != existing.userId && normalizePhone(it.phone) == normPhone
+        }
+    ) {
+      return Result.failure(IllegalStateException("DUPLICATE_PHONE"))
+    }
+    if (
+      cleanEmail.isNotBlank() &&
+        (cleanEmail.equals(KuikenGeoDefaults.ADMIN_EMAIL, ignoreCase = true) ||
+          cleanEmail.equals("kuiken2010@mail.ru", ignoreCase = true) ||
+          existingList.any {
+            it.userId != existing.userId &&
+              it.email.trim().equals(cleanEmail, ignoreCase = true)
+          })
+    ) {
+      return Result.failure(IllegalStateException("DUPLICATE_EMAIL"))
+    }
+
+    val updated =
+      existing.copy(
+        fullName = fullName.trim(),
+        phone = phone.trim(),
+        // Registered login is strictly preserved and cannot be modified
+        login = existing.login,
+        email = cleanEmail,
+        roleLabel = roleLabel.trim(),
+        areaName = areaName.trim(),
+        latitude = latitude,
+        longitude = longitude,
+        birthDate = birthDate.trim(),
+        gender = gender.trim(),
+        schoolClass = schoolClass.trim(),
+        teachingSubject = teachingSubject.trim(),
+        iin = cleanIin,
+        experienceYears = experienceYears.trim(),
+        updatedAtMillis = System.currentTimeMillis(),
+      )
+    existingList[idx] = updated
+
+    context.dataStore.edit { prefs ->
+      prefs[Keys.LOCAL_ACCOUNTS] = serializeAccounts(existingList)
+      if (prefs[Keys.ACTIVE_LOCAL_UID] == updated.userId) {
+        prefs[Keys.LOCAL_REG] = serializeRecord(updated)
+      }
+    }
+    return Result.success(updated)
+  }
+
   /**
    * Merges any duplicate local accounts sharing the same valid 12-digit IIN, re-attributing test history,
    * and binds linkedTeacherId onto matching local account(s).

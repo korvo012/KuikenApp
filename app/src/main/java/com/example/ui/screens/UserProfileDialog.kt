@@ -77,13 +77,22 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.TableChart
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.KmzhAiScanState
 import com.example.data.MergedPersonalLesson
 import com.example.data.TeacherProfileHelper
+import com.example.model.RegistrationFormInput
 import com.example.model.UserRegistration
 import com.example.ui.AppStrings
+import com.example.ui.CommunityViewModel
 import com.example.ui.MainUiState
 import com.example.ui.PasswordChangeUiState
+import com.example.ui.ProfileEditUiState
+import com.example.ui.RegistrationActionState
 import com.google.firebase.auth.FirebaseUser
 
 @Composable
@@ -91,16 +100,23 @@ fun UserProfileScreen(
   uiState: MainUiState,
   currentUser: FirebaseUser?,
   cloudProfile: UserRegistration?,
+  communityViewModel: CommunityViewModel? = null,
   strings: AppStrings,
   activeUserId: String,
+  canAccessUsersDatabase: Boolean = false,
   passwordChangeState: PasswordChangeUiState,
+  profileEditState: ProfileEditUiState = ProfileEditUiState(),
   kmzhScanState: KmzhAiScanState = KmzhAiScanState.Idle,
   initialTab: Int = 0,
   onChangeLocalPassword: (String, String, String, String) -> Unit,
   onResetPasswordChangeState: () -> Unit,
+  onUpdateLocalProfile: (String, RegistrationFormInput) -> Unit = { _, _ -> },
+  onResetProfileEditState: () -> Unit = {},
   onClearTestHistory: (String) -> Unit,
   onSignOut: () -> Unit,
   onOpenTeacherProfile: (Int) -> Unit = {},
+  onOpenUsersDatabase: () -> Unit = {},
+  onSyncTeacherAfterGoogleSave: (RegistrationFormInput) -> Unit = {},
   onUpsertTempLesson: (
     existingId: String?,
     startDateIso: String,
@@ -134,7 +150,10 @@ fun UserProfileScreen(
   onDismiss: () -> Unit,
 ) {
   DisposableEffect(Unit) {
-    onDispose { onResetPasswordChangeState() }
+    onDispose {
+      onResetPasswordChangeState()
+      onResetProfileEditState()
+    }
   }
 
   var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
@@ -360,6 +379,11 @@ fun UserProfileScreen(
       when (selectedTab) {
         0 -> {
           ProfileInfoTabContent(
+            language = uiState.language,
+            currentUser = currentUser,
+            cloudProfile = cloudProfile,
+            localReg = localReg,
+            communityViewModel = communityViewModel,
             avatarInitials = avatarInitials,
             resolvedName = resolvedName,
             resolvedLogin = resolvedLogin,
@@ -378,13 +402,19 @@ fun UserProfileScreen(
             authMethodText = authMethodText,
             isAdmin = uiState.isAdmin,
             isGoogleUser = currentUser != null,
+            canAccessUsersDatabase = canAccessUsersDatabase,
             isLocalEditableAccount = isLocalEditableAccount,
             localUserId = localReg?.userId.orEmpty(),
             strings = strings,
             passwordChangeState = passwordChangeState,
+            profileEditState = profileEditState,
             onChangeLocalPassword = onChangeLocalPassword,
             onResetPasswordChangeState = onResetPasswordChangeState,
+            onUpdateLocalProfile = onUpdateLocalProfile,
+            onResetProfileEditState = onResetProfileEditState,
             onOpenTeacherProfile = onOpenTeacherProfile,
+            onOpenUsersDatabase = onOpenUsersDatabase,
+            onSyncTeacherAfterGoogleSave = onSyncTeacherAfterGoogleSave,
             onSignOut = {
               onSignOut()
               onDismiss()
@@ -452,6 +482,11 @@ fun UserProfileScreen(
 
 @Composable
 private fun ProfileInfoTabContent(
+  language: com.example.model.AppLanguage,
+  currentUser: FirebaseUser?,
+  cloudProfile: UserRegistration?,
+  localReg: com.example.data.LocalRegistrationRecord?,
+  communityViewModel: CommunityViewModel?,
   avatarInitials: String,
   resolvedName: String,
   resolvedLogin: String,
@@ -470,13 +505,19 @@ private fun ProfileInfoTabContent(
   authMethodText: String,
   isAdmin: Boolean,
   isGoogleUser: Boolean,
+  canAccessUsersDatabase: Boolean,
   isLocalEditableAccount: Boolean,
   localUserId: String,
   strings: AppStrings,
   passwordChangeState: PasswordChangeUiState,
+  profileEditState: ProfileEditUiState,
   onChangeLocalPassword: (String, String, String, String) -> Unit,
   onResetPasswordChangeState: () -> Unit,
+  onUpdateLocalProfile: (String, RegistrationFormInput) -> Unit,
+  onResetProfileEditState: () -> Unit,
   onOpenTeacherProfile: (Int) -> Unit,
+  onOpenUsersDatabase: () -> Unit,
+  onSyncTeacherAfterGoogleSave: (RegistrationFormInput) -> Unit,
   onSignOut: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -706,6 +747,262 @@ private fun ProfileInfoTabContent(
           label = strings.profileAuthMethodLabel,
           value = authMethodText,
         )
+      }
+    }
+
+    if (canAccessUsersDatabase) {
+      FilledTonalButton(
+        onClick = onOpenUsersDatabase,
+        modifier =
+          Modifier.fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("profile_open_users_db_btn"),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.TableChart,
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(text = strings.usersDbOpenBtn)
+      }
+    }
+
+    if (isLocalEditableAccount && localReg != null && currentUser == null) {
+      var showLocalEditForm by rememberSaveable(localReg.userId) { mutableStateOf(false) }
+
+      ElevatedCard(
+        shape = MaterialTheme.shapes.large,
+        colors =
+          CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+          ),
+        modifier = Modifier.fillMaxWidth().testTag("local_profile_edit_card"),
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = strings.editProfileTitle,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(
+              onClick = {
+                showLocalEditForm = !showLocalEditForm
+                onResetProfileEditState()
+              },
+              modifier =
+                Modifier.minimumInteractiveComponentSize().testTag("profile_edit_btn"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Edit,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(modifier = Modifier.width(4.dp))
+              Text(
+                text = if (showLocalEditForm) strings.closePostBtn else strings.profileEditDataBtn,
+                maxLines = 1,
+                softWrap = false,
+              )
+            }
+          }
+
+          AnimatedVisibility(visible = showLocalEditForm) {
+            RegistrationFormFields(
+              language = language,
+              strings = strings,
+              seedKey = "edit_${localReg.userId}",
+              initialName = localReg.fullName,
+              initialPhone = localReg.phone,
+              initialLogin = localReg.login,
+              initialEmail = localReg.email,
+              initialRoleLabel = localReg.roleLabel,
+              initialAreaName = localReg.areaName,
+              initialBirthDate = localReg.birthDate,
+              initialGender = localReg.gender,
+              initialSchoolClass = localReg.schoolClass,
+              initialTeachingSubject = localReg.teachingSubject,
+              initialIin = localReg.iin,
+              initialExperienceYears = localReg.experienceYears,
+              allowLoginEdit = false,
+              showPasswordField = false,
+              submitButtonText = strings.saveAction,
+              requirePasswordAlways = false,
+              isSaving = profileEditState.isProcessing,
+              savedSuccess = profileEditState.successMessage != null,
+              savedSuccessMessage = profileEditState.successMessage.orEmpty(),
+              externalError = profileEditState.errorMessage,
+              onAnyInputChange = { onResetProfileEditState() },
+              onSubmit = { input -> onUpdateLocalProfile(localReg.userId, input) },
+            )
+          }
+        }
+      }
+    }
+
+    if (currentUser != null && communityViewModel != null) {
+      val cloudActionState by communityViewModel.actionState.collectAsStateWithLifecycle()
+      var showGoogleEditForm by rememberSaveable(currentUser.uid) { mutableStateOf(cloudProfile == null) }
+      var pendingSyncInput by remember { mutableStateOf<RegistrationFormInput?>(null) }
+
+      LaunchedEffect(cloudActionState) {
+        if (cloudActionState is RegistrationActionState.Saved) {
+          pendingSyncInput?.let { savedInput ->
+            onSyncTeacherAfterGoogleSave(savedInput)
+            pendingSyncInput = null
+          }
+        } else if (cloudActionState is RegistrationActionState.Error) {
+          pendingSyncInput = null
+        }
+      }
+
+      ElevatedCard(
+        shape = MaterialTheme.shapes.large,
+        colors =
+          CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+          ),
+        modifier = Modifier.fillMaxWidth().testTag("registration_form_card"),
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = if (cloudProfile == null) strings.registerTitle else strings.editProfileTitle,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(
+              onClick = { showGoogleEditForm = !showGoogleEditForm },
+              modifier =
+                Modifier.minimumInteractiveComponentSize().testTag("toggle_register_form_btn"),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Edit,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(modifier = Modifier.width(4.dp))
+              Text(
+                text =
+                  if (showGoogleEditForm) strings.closePostBtn
+                  else if (cloudProfile == null) strings.registerTitle
+                  else strings.profileEditDataBtn,
+                maxLines = 1,
+                softWrap = false,
+              )
+            }
+          }
+
+          AnimatedVisibility(visible = showGoogleEditForm) {
+            val cloudErrorMsg =
+              (cloudActionState as? RegistrationActionState.Error)?.message?.let { rawErr ->
+                when {
+                  rawErr.contains("DUPLICATE_LOGIN") -> strings.duplicateLoginError
+                  rawErr.contains("DUPLICATE_PHONE") -> strings.duplicatePhoneError
+                  rawErr.contains("DUPLICATE_EMAIL") -> strings.duplicateEmailError
+                  else -> rawErr
+                }
+              }
+            val existingCloudLogin = cloudProfile?.login.orEmpty()
+            val lockCloudLogin = cloudProfile != null && existingCloudLogin.isNotBlank()
+            RegistrationFormFields(
+              language = language,
+              strings = strings,
+              seedKey = currentUser.uid,
+              initialName =
+                cloudProfile?.fullName
+                  ?: localReg?.takeUnless { it.isAdmin }?.fullName
+                  ?: currentUser.displayName.orEmpty(),
+              initialPhone =
+                cloudProfile?.phone
+                  ?: localReg?.takeUnless { it.isAdmin }?.phone.orEmpty(),
+              initialLogin =
+                existingCloudLogin
+                  .ifBlank { localReg?.takeUnless { it.isAdmin }?.login.orEmpty() },
+              initialEmail =
+                cloudProfile?.email
+                  ?: localReg?.takeUnless { it.isAdmin }?.email
+                  ?: currentUser.email.orEmpty(),
+              initialRoleLabel =
+                cloudProfile?.roleLabel
+                  ?: localReg?.takeUnless { it.isAdmin }?.roleLabel.orEmpty(),
+              initialAreaName =
+                cloudProfile?.areaName
+                  ?: localReg?.takeUnless { it.isAdmin }?.areaName.orEmpty(),
+              initialBirthDate =
+                cloudProfile?.birthDate
+                  ?: localReg?.takeUnless { it.isAdmin }?.birthDate.orEmpty(),
+              initialGender =
+                cloudProfile?.gender
+                  ?: localReg?.takeUnless { it.isAdmin }?.gender.orEmpty(),
+              initialSchoolClass =
+                cloudProfile?.schoolClass
+                  ?: localReg?.takeUnless { it.isAdmin }?.schoolClass.orEmpty(),
+              initialTeachingSubject =
+                cloudProfile?.teachingSubject
+                  ?: localReg?.takeUnless { it.isAdmin }?.teachingSubject.orEmpty(),
+              initialIin =
+                cloudProfile?.iin
+                  ?: localReg?.takeUnless { it.isAdmin }?.iin.orEmpty(),
+              initialExperienceYears =
+                cloudProfile?.experienceYears
+                  ?: localReg?.takeUnless { it.isAdmin }?.experienceYears.orEmpty(),
+              allowLoginEdit = !lockCloudLogin,
+              showPasswordField = cloudProfile == null,
+              submitButtonText =
+                if (cloudProfile == null) strings.saveRegistrationBtn else strings.saveAction,
+              requirePasswordAlways = cloudProfile == null,
+              isSaving = cloudActionState is RegistrationActionState.Saving,
+              savedSuccess = cloudActionState is RegistrationActionState.Saved,
+              savedSuccessMessage =
+                if (cloudProfile == null) strings.registrationSavedMsg
+                else strings.profileEditSavedMsg,
+              externalError = cloudErrorMsg,
+              onAnyInputChange = { communityViewModel.resetActionState() },
+              onSubmit = { input ->
+                pendingSyncInput = input
+                communityViewModel.saveRegistration(
+                  fullName = input.fullName,
+                  login = input.login,
+                  phone = input.phone,
+                  email = input.email,
+                  rawPassword = input.rawPassword,
+                  existingPasswordHash = cloudProfile?.passwordHash,
+                  roleLabel = input.roleLabel,
+                  areaName = input.areaName,
+                  baseLatitude = input.latitude,
+                  baseLongitude = input.longitude,
+                  birthDate = input.birthDate,
+                  gender = input.gender,
+                  schoolClass = input.schoolClass,
+                  teachingSubject = input.teachingSubject,
+                  iin = input.iin,
+                  experienceYears = input.experienceYears,
+                  linkedTeacherId = cloudProfile?.linkedTeacherId ?: localReg?.linkedTeacherId,
+                )
+              },
+            )
+          }
+        }
       }
     }
 
