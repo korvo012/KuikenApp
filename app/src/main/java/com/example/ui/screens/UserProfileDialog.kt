@@ -146,6 +146,7 @@ fun UserProfileScreen(
   onUploadKmzhPdf: (sourcePdfUri: Uri, defaultSubject: String) -> Unit = { _, _ -> },
   onDismissKmzhScanState: () -> Unit = {},
   onDeleteKmzhPlan: (String) -> Unit = {},
+  onDeleteKmzhGroup: (List<String>) -> Unit = {},
   onOpenLocalPdf: (filePath: String, title: String, subtitle: String) -> Unit = { _, _, _ -> },
   onDismiss: () -> Unit,
 ) {
@@ -454,6 +455,7 @@ fun UserProfileScreen(
             onUploadPdf = onUploadKmzhPdf,
             onDismissScanState = onDismissKmzhScanState,
             onDeletePlan = onDeleteKmzhPlan,
+            onDeletePlanGroup = onDeleteKmzhGroup,
             onOpenPdfFile = onOpenLocalPdf,
             modifier = Modifier.fillMaxWidth().weight(1f),
           )

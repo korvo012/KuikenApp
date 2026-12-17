@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -100,6 +101,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sinh
 import kotlin.math.tan
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -143,12 +145,13 @@ internal object WebMercatorMath {
 internal object MapTileCache {
   private const val RETRY_COOLDOWN_MS = 8_000L
 
-  private val client =
+  private val client by lazy {
     OkHttpClient.Builder()
       .connectTimeout(5, TimeUnit.SECONDS)
       .readTimeout(6, TimeUnit.SECONDS)
       .followRedirects(true)
       .build()
+  }
 
   private val cache = LruCache<String, ImageBitmap>(128)
   private val cooldownUntilMs = ConcurrentHashMap<String, Long>()
@@ -230,14 +233,28 @@ fun SafeMapCard(
 ) {
   val context = LocalContext.current
   val hasValidMapsKey = remember { isLikelyGoogleMapsApiKey(BuildConfig.MAPS_API_KEY) }
-  val playServicesOk =
-    remember(context) {
-      try {
-        GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) ==
-          ConnectionResult.SUCCESS
-      } catch (_: Throwable) {
-        false
-      }
+  var networkReady by remember { mutableStateOf(focusNonce > 0L) }
+  LaunchedEffect(focusNonce) {
+    if (!networkReady) {
+      delay(450L)
+      networkReady = true
+    }
+  }
+  val playServicesOk by
+    produceState(initialValue = false, key1 = context, key2 = hasValidMapsKey, key3 = networkReady) {
+      value =
+        if (!hasValidMapsKey || !networkReady) {
+          false
+        } else {
+          withContext(Dispatchers.IO) {
+            try {
+              GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) ==
+                ConnectionResult.SUCCESS
+            } catch (_: Throwable) {
+              false
+            }
+          }
+        }
     }
   var layerMode by remember { mutableStateOf(MapLayerMode.STREET) }
 
@@ -267,6 +284,7 @@ fun SafeMapCard(
           focusLng = focusLng,
           focusNonce = focusNonce,
           layerMode = layerMode,
+          networkReady = networkReady,
           strings = strings,
           modifier = Modifier.fillMaxSize(),
         )
@@ -425,6 +443,7 @@ private fun NativeComposeTileMapView(
   focusLng: Double,
   focusNonce: Long,
   layerMode: MapLayerMode,
+  networkReady: Boolean,
   strings: AppStrings,
   modifier: Modifier = Modifier,
 ) {
@@ -475,8 +494,8 @@ private fun NativeComposeTileMapView(
   }
 
   // Trigger persistent tile fetches on tileScope so panning never cancels in-flight downloads.
-  LaunchedEffect(centerLat, centerLng, zoom, layerMode, canvasSize, retryNonce) {
-    if (canvasSize.width <= 0 || canvasSize.height <= 0) return@LaunchedEffect
+  LaunchedEffect(centerLat, centerLng, zoom, layerMode, canvasSize, retryNonce, networkReady) {
+    if (!networkReady || canvasSize.width <= 0 || canvasSize.height <= 0) return@LaunchedEffect
     val n = 1 shl zoom
     val cX = WebMercatorMath.lonToWorldX(centerLng, zoom)
     val cY = WebMercatorMath.latToWorldY(centerLat, zoom)

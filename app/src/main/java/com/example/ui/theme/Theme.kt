@@ -2,7 +2,8 @@ package com.example.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -13,10 +14,16 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.model.ThemePreference
@@ -30,6 +37,7 @@ data class ResponsiveUiSpec(
   val horizontalPadding: Dp = 16.dp,
   val cardPadding: Dp = 16.dp,
   val itemSpacing: Dp = 14.dp,
+  val containerWidthDp: Dp = 400.dp,
 )
 
 val LocalResponsiveUiSpec = staticCompositionLocalOf { ResponsiveUiSpec() }
@@ -126,61 +134,77 @@ fun KuikenMektepTheme(
       else -> LightColorScheme
     }
 
-  BoxWithConstraints(propagateMinConstraints = true) {
-    val availableWidth = if (constraints.hasBoundedWidth) maxWidth else 400.dp
-    val spec =
-      remember(availableWidth) {
-        val proportionalScale = ((availableWidth.value / 400f).coerceIn(0.84f, 1.06f))
-        val smoothScale = kotlin.math.round(proportionalScale * 50f) / 50f
-        when {
-          availableWidth < 350.dp ->
-            ResponsiveUiSpec(
-              isNarrowPhone = true,
-              isCompactWidth = true,
-              fontScale = smoothScale,
-              horizontalPadding = 12.dp,
-              cardPadding = 12.dp,
-              itemSpacing = 11.dp,
-            )
-          availableWidth < 390.dp ->
-            ResponsiveUiSpec(
-              isNarrowPhone = false,
-              isCompactWidth = true,
-              fontScale = smoothScale,
-              horizontalPadding = 14.dp,
-              cardPadding = 14.dp,
-              itemSpacing = 12.dp,
-            )
-          availableWidth < 460.dp ->
-            ResponsiveUiSpec(
-              isNarrowPhone = false,
-              isCompactWidth = false,
-              fontScale = smoothScale,
-              horizontalPadding = 16.dp,
-              cardPadding = 15.dp,
-              itemSpacing = 14.dp,
-            )
-          availableWidth < 600.dp ->
-            ResponsiveUiSpec(
-              isNarrowPhone = false,
-              isCompactWidth = false,
-              fontScale = smoothScale,
-              horizontalPadding = 18.dp,
-              cardPadding = 16.dp,
-              itemSpacing = 15.dp,
-            )
-          else ->
-            ResponsiveUiSpec(
-              isTablet = true,
-              fontScale = smoothScale,
-              horizontalPadding = 24.dp,
-              cardPadding = 18.dp,
-              itemSpacing = 16.dp,
-            )
+  val density = LocalDensity.current
+  var measuredWidthPx by remember { mutableIntStateOf(0) }
+  val availableWidth =
+    if (measuredWidthPx > 0) with(density) { measuredWidthPx.toDp() } else 400.dp
+
+  val spec =
+    remember(availableWidth) {
+      val proportionalScale = ((availableWidth.value / 400f).coerceIn(0.84f, 1.06f))
+      val smoothScale = kotlin.math.round(proportionalScale * 50f) / 50f
+      when {
+        availableWidth < 350.dp ->
+          ResponsiveUiSpec(
+            isNarrowPhone = true,
+            isCompactWidth = true,
+            fontScale = smoothScale,
+            horizontalPadding = 12.dp,
+            cardPadding = 12.dp,
+            itemSpacing = 11.dp,
+            containerWidthDp = availableWidth,
+          )
+        availableWidth < 390.dp ->
+          ResponsiveUiSpec(
+            isNarrowPhone = false,
+            isCompactWidth = true,
+            fontScale = smoothScale,
+            horizontalPadding = 14.dp,
+            cardPadding = 14.dp,
+            itemSpacing = 12.dp,
+            containerWidthDp = availableWidth,
+          )
+        availableWidth < 460.dp ->
+          ResponsiveUiSpec(
+            isNarrowPhone = false,
+            isCompactWidth = false,
+            fontScale = smoothScale,
+            horizontalPadding = 16.dp,
+            cardPadding = 15.dp,
+            itemSpacing = 14.dp,
+            containerWidthDp = availableWidth,
+          )
+        availableWidth < 600.dp ->
+          ResponsiveUiSpec(
+            isNarrowPhone = false,
+            isCompactWidth = false,
+            fontScale = smoothScale,
+            horizontalPadding = 18.dp,
+            cardPadding = 16.dp,
+            itemSpacing = 15.dp,
+            containerWidthDp = availableWidth,
+          )
+        else ->
+          ResponsiveUiSpec(
+            isTablet = true,
+            fontScale = smoothScale,
+            horizontalPadding = 24.dp,
+            cardPadding = 18.dp,
+            itemSpacing = 16.dp,
+            containerWidthDp = availableWidth,
+          )
+      }
+    }
+  val scaledTypography = remember(spec.fontScale) { kuikenTypography(spec.fontScale) }
+
+  Box(
+    modifier =
+      Modifier.fillMaxSize().onSizeChanged { size ->
+        if (size.width > 0 && size.width != measuredWidthPx) {
+          measuredWidthPx = size.width
         }
       }
-    val scaledTypography = remember(spec.fontScale) { kuikenTypography(spec.fontScale) }
-
+  ) {
     CompositionLocalProvider(LocalResponsiveUiSpec provides spec) {
       MaterialTheme(
         colorScheme = colorScheme,

@@ -3,7 +3,6 @@ package com.example.ui
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,7 +67,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,6 +86,7 @@ import com.example.model.SchoolLifeCategory
 import com.example.model.SchoolNewsItem
 import com.example.model.UserDirectoryEntry
 import com.example.model.UserRegistration
+import com.example.ui.components.AsyncDrawableImage
 import com.example.ui.theme.KazakhOrnamentBackground
 import com.example.ui.theme.LocalResponsiveUiSpec
 import com.example.ui.theme.isKuikenDarkTheme
@@ -117,10 +116,11 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.withContext
 
 private data class NavItemSpec(
   val destination: AppDestination,
@@ -130,20 +130,34 @@ private data class NavItemSpec(
   val testTag: String,
 )
 
-private fun safeAuthStateFlow(): Flow<FirebaseUser?> {
-  val auth =
-    try {
-      Firebase.auth
-    } catch (_: Throwable) {
-      return flowOf(null)
+private data class AuthStateSnapshot(
+  val user: FirebaseUser? = null,
+  val isLoaded: Boolean = false,
+)
+
+private fun safeAuthStateFlow(): Flow<AuthStateSnapshot> =
+  callbackFlow {
+    val auth =
+      withContext(Dispatchers.IO) {
+        try {
+          Firebase.auth
+        } catch (_: Throwable) {
+          null
+        }
+      }
+    if (auth == null) {
+      trySend(AuthStateSnapshot(user = null, isLoaded = true))
+      close()
+      return@callbackFlow
     }
-  return callbackFlow {
-    val listener = FirebaseAuth.AuthStateListener { firebaseAuth -> trySend(firebaseAuth.currentUser) }
+    val listener =
+      FirebaseAuth.AuthStateListener { firebaseAuth ->
+        trySend(AuthStateSnapshot(user = firebaseAuth.currentUser, isLoaded = true))
+      }
     auth.addAuthStateListener(listener)
-    trySend(auth.currentUser)
+    trySend(AuthStateSnapshot(user = auth.currentUser, isLoaded = true))
     awaitClose { auth.removeAuthStateListener(listener) }
   }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -153,17 +167,11 @@ fun KuikenApp(
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val credentialManager = remember(context) { CredentialManager.create(context) }
+  val credentialManagerDelegate =
+    remember(context) { lazy(LazyThreadSafetyMode.NONE) { CredentialManager.create(context) } }
   val authFlow = remember { safeAuthStateFlow() }
-  val currentUser by
-    authFlow.collectAsStateWithLifecycle(
-      initialValue =
-        try {
-          Firebase.auth.currentUser
-        } catch (_: Throwable) {
-          null
-        }
-    )
+  val authSnapshot by authFlow.collectAsStateWithLifecycle(initialValue = AuthStateSnapshot())
+  val currentUser = authSnapshot.user
 
   val fbEvent by viewModel.facebookEvent.collectAsStateWithLifecycle()
   val recoveryState by viewModel.recoveryState.collectAsStateWithLifecycle()
@@ -279,7 +287,13 @@ fun KuikenApp(
 
   val requestedProfileTab by viewModel.requestedProfileTab.collectAsStateWithLifecycle()
 
-  LaunchedEffect(activeUserId, isRegisteredUser) {
+  LaunchedEffect(
+    uiState.hasLoadedInitialPrefs,
+    authSnapshot.isLoaded,
+    activeUserId,
+    isRegisteredUser,
+  ) {
+    if (!uiState.hasLoadedInitialPrefs || !authSnapshot.isLoaded) return@LaunchedEffect
     val widgetUid =
       if (isRegisteredUser) activeUserId.ifBlank { if (uiState.isAdmin) "local_admin" else "" }
       else ""
@@ -306,7 +320,7 @@ fun KuikenApp(
 
   val signOutAll: () -> Unit = {
     if (currentUser != null) {
-      GoogleAuthHelper.signOut(credentialManager, scope) {}
+      GoogleAuthHelper.signOut(credentialManagerDelegate.value, scope) {}
     }
     if (uiState.isAdmin || uiState.localRegistration?.isLoggedIn == true) {
       viewModel.logoutLocal()
@@ -464,9 +478,10 @@ fun KuikenApp(
                   border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
                   color = MaterialTheme.colorScheme.surface,
                 ) {
-                  Image(
-                    painter = painterResource(id = R.drawable.ic_kuiken_logo),
+                  AsyncDrawableImage(
+                    resId = R.drawable.ic_kuiken_logo,
                     contentDescription = strings.appTitle,
+                    targetMaxPx = 128,
                     contentScale = ContentScale.Crop,
                     modifier =
                       Modifier.size(if (spec.isNarrowPhone) 34.dp else 38.dp).clip(CircleShape),
@@ -951,6 +966,7 @@ fun KuikenApp(
                 },
                 onDismissKmzhScanState = { viewModel.clearKmzhScanState() },
                 onDeleteKmzhPlan = { id -> viewModel.deleteShortTermPlan(id) },
+                onDeleteKmzhGroup = { ids -> viewModel.deleteShortTermPlanGroup(effectiveUid, ids) },
                 onOpenLocalPdf = { path, title, sub ->
                   pushPage(FullScreenPage.LocalPdfViewer(path, title, sub))
                 },

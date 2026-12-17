@@ -28,19 +28,23 @@ class MainActivity : ComponentActivity() {
       navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
     )
     handleNavigationIntent(intent)
+    var appliedSystemBarDark = false
     setContent {
       val uiState by viewModel.uiState.collectAsStateWithLifecycle()
       val isDark = isKuikenDarkTheme(uiState.themePreference)
 
       LaunchedEffect(isDark) {
-        enableEdgeToEdge(
-          statusBarStyle =
-            if (isDark) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-            else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-          navigationBarStyle =
-            if (isDark) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-            else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-        )
+        if (isDark != appliedSystemBarDark) {
+          appliedSystemBarDark = isDark
+          enableEdgeToEdge(
+            statusBarStyle =
+              if (isDark) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+              else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+            navigationBarStyle =
+              if (isDark) SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+              else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
+          )
+        }
       }
 
       KuikenMektepTheme(themePreference = uiState.themePreference) {

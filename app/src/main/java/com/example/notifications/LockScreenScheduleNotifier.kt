@@ -32,6 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class LockScreenScheduleContent(
   val title: String,
@@ -280,40 +281,42 @@ object LockScreenScheduleNotifier {
   }
 
   suspend fun refreshFromPrefs(context: Context) {
-    val appContext = context.applicationContext
-    val prefs = UserPrefsRepository(appContext)
-    val enabled = prefs.lockScreenWidgetEnabledFlow.first()
-    if (!enabled || !hasNotificationPermission(appContext)) {
-      cancel(appContext)
-      return
+    withContext(Dispatchers.IO) {
+      val appContext = context.applicationContext
+      val prefs = UserPrefsRepository(appContext)
+      val enabled = prefs.lockScreenWidgetEnabledFlow.first()
+      if (!enabled || !hasNotificationPermission(appContext)) {
+        cancel(appContext)
+        return@withContext
+      }
+
+      val schoolRepo = SchoolRepository()
+      val classRepo = ClassScheduleRepository()
+      val lang = prefs.languageFlow.first()
+      val firstShift = prefs.customFirstShiftFlow.first() ?: schoolRepo.firstShiftPeriods
+      val secondShift = prefs.customSecondShiftFlow.first() ?: schoolRepo.secondShiftPeriods
+      val customClasses = prefs.customClassSchedulesFlow.first()
+      val rawClasses =
+        customClasses
+          ?: runCatching { classRepo.loadBundleFromAssets(appContext).classes }
+            .getOrDefault(emptyList())
+      val syncedClasses = ScheduleMutationHelper.syncClassTimes(rawClasses, firstShift, secondShift)
+      val selectedClassName = prefs.selectedClassNameFlow.first()
+      val selectedClass =
+        selectedClassName?.let { name -> syncedClasses.firstOrNull { it.className == name } }
+          ?: syncedClasses.firstOrNull()
+
+      val content =
+        buildLockScreenContent(
+          now = Calendar.getInstance(),
+          language = lang,
+          selectedClass = selectedClass,
+          firstShift = firstShift,
+          secondShift = secondShift,
+        )
+      postNotification(appContext, content, lang)
+      scheduleNextRefresh(appContext, content.nextRefreshAtMillis)
     }
-
-    val schoolRepo = SchoolRepository()
-    val classRepo = ClassScheduleRepository()
-    val lang = prefs.languageFlow.first()
-    val firstShift = prefs.customFirstShiftFlow.first() ?: schoolRepo.firstShiftPeriods
-    val secondShift = prefs.customSecondShiftFlow.first() ?: schoolRepo.secondShiftPeriods
-    val customClasses = prefs.customClassSchedulesFlow.first()
-    val rawClasses =
-      customClasses
-        ?: runCatching { classRepo.loadBundleFromAssets(appContext).classes }
-          .getOrDefault(emptyList())
-    val syncedClasses = ScheduleMutationHelper.syncClassTimes(rawClasses, firstShift, secondShift)
-    val selectedClassName = prefs.selectedClassNameFlow.first()
-    val selectedClass =
-      selectedClassName?.let { name -> syncedClasses.firstOrNull { it.className == name } }
-        ?: syncedClasses.firstOrNull()
-
-    val content =
-      buildLockScreenContent(
-        now = Calendar.getInstance(),
-        language = lang,
-        selectedClass = selectedClass,
-        firstShift = firstShift,
-        secondShift = secondShift,
-      )
-    postNotification(appContext, content, lang)
-    scheduleNextRefresh(appContext, content.nextRefreshAtMillis)
   }
 
   private fun postNotification(

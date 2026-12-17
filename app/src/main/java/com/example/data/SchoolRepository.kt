@@ -90,9 +90,10 @@ private class InMemoryCookieJar : CookieJar {
 }
 
 class SchoolRepository(
-  private val client: OkHttpClient = createDefaultClient(),
+  client: OkHttpClient? = null,
   private val logSink: (String) -> Unit = { message -> safeLog(message) },
 ) {
+  private val httpClient: OkHttpClient by lazy { client ?: createDefaultClient(logSink) }
   companion object {
     const val LOG_TAG = "KuikenNewsRepo"
     const val BASE_URL = "https://kuikenmektep.edu.kz/"
@@ -876,7 +877,7 @@ class SchoolRepository(
       ),
     )
 
-  val baselineNews: List<SchoolNewsItem> =
+  val baselineNews: List<SchoolNewsItem> by lazy {
     listOf(
       SchoolNewsItem(
         id = "fb_baseline_1",
@@ -955,6 +956,7 @@ class SchoolRepository(
         publishedAtMillis = parseDateLabelToMillis("22.11.2026 • 09:00"),
       ),
     )
+  }
 
   suspend fun fetchPortalNews(language: AppLanguage): NewsFetchResult = fetchFacebookNews(language)
 
@@ -1077,7 +1079,7 @@ class SchoolRepository(
                     .header("Cache-Control", "no-cache, no-store, max-age=0")
                     .get()
                     .build()
-                client.newCall(request).execute().use { response ->
+                httpClient.newCall(request).execute().use { response ->
                   val body = response.body?.string().orEmpty()
                   if (response.isSuccessful && body.isNotBlank()) {
                     val graphPage = parseFacebookGraphPage(body, candidateUrl)
@@ -1137,7 +1139,7 @@ class SchoolRepository(
                 .get()
                 .build()
             val isPageToken =
-              client.newCall(meReq).execute().use { meResp ->
+              httpClient.newCall(meReq).execute().use { meResp ->
                 val meBody = meResp.body?.string().orEmpty()
                 val meJson = runCatching { JsonMiniParser(meBody).parseObject() }.getOrNull()
                 meResp.isSuccessful &&
@@ -1151,7 +1153,7 @@ class SchoolRepository(
                 val fieldsParam = URLEncoder.encode(fieldSets.last(), "UTF-8")
                 val mePostsUrl =
                   "$graphBase/me/$edge?fields=$fieldsParam&limit=25&access_token=$encodedToken"
-                client.newCall(
+                httpClient.newCall(
                   Request.Builder().url(mePostsUrl).cacheControl(CacheControl.FORCE_NETWORK).get().build()
                 ).execute().use { resp ->
                   val body = resp.body?.string().orEmpty()
@@ -1311,7 +1313,7 @@ class SchoolRepository(
             .header("Cache-Control", "no-cache, no-store, max-age=0")
             .get()
             .build()
-        client.newCall(req).execute().use { response ->
+        httpClient.newCall(req).execute().use { response ->
           val body = response.body?.string().orEmpty()
           if (response.isSuccessful && body.isNotBlank()) {
             val page = parseFacebookGraphPage(body, fbPageUrl)
@@ -1405,7 +1407,7 @@ class SchoolRepository(
             .header("Referer", referer)
             .build()
 
-        client.newCall(request).execute().use { response ->
+        httpClient.newCall(request).execute().use { response ->
           val html = response.body?.string().orEmpty()
           val finalUrl = response.request.url.toString()
           if (!response.isSuccessful) {
@@ -1474,7 +1476,7 @@ class SchoolRepository(
             .header("Cache-Control", "no-cache, no-store, max-age=0")
             .header("Pragma", "no-cache")
             .build()
-        client.newCall(request).execute().use { response ->
+        httpClient.newCall(request).execute().use { response ->
           val xml = response.body?.string().orEmpty()
           if (!response.isSuccessful) {
             recordDiagnostic(diagnostics, "RSS ${sanitizeUrl(rssUrl)}: HTTP ${response.code}")
@@ -1523,7 +1525,7 @@ class SchoolRepository(
             .header("Cache-Control", "no-cache, no-store, max-age=0")
             .header("Pragma", "no-cache")
             .build()
-        client.newCall(request).execute().use { response ->
+        httpClient.newCall(request).execute().use { response ->
           val body = response.body?.string().orEmpty()
           if (!response.isSuccessful) {
             recordDiagnostic(diagnostics, "WP-JSON $wpUrl: HTTP ${response.code}")
@@ -1557,7 +1559,7 @@ class SchoolRepository(
             .header("Cache-Control", "no-cache, no-store, max-age=0")
             .header("Pragma", "no-cache")
             .build()
-        client.newCall(request).execute().use { response ->
+        httpClient.newCall(request).execute().use { response ->
           val html = response.body?.string().orEmpty()
           if (!response.isSuccessful) {
             recordDiagnostic(diagnostics, "Site $siteUrl: HTTP ${response.code}")
@@ -1575,7 +1577,7 @@ class SchoolRepository(
                   .header("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml")
                   .header("Cache-Control", "no-cache, no-store, max-age=0")
                   .build()
-              client.newCall(feedReq).execute().use { feedResp ->
+              httpClient.newCall(feedReq).execute().use { feedResp ->
                 val feedXml = feedResp.body?.string().orEmpty()
                 val feedItems = if (feedResp.isSuccessful) parseRssOrAtomFeed(feedXml, discoveredFeed) else emptyList()
                 if (feedItems.isNotEmpty()) {
@@ -1647,7 +1649,7 @@ class SchoolRepository(
               .post(bodyBuilder.build())
               .build()
 
-          client.newCall(request).execute().use { response ->
+          httpClient.newCall(request).execute().use { response ->
             val respBody = response.body?.string().orEmpty()
             if (response.isSuccessful && respBody.isNotBlank()) {
               val json = runCatching { JsonMiniParser(respBody).parseObject() }.getOrNull()
@@ -2868,7 +2870,7 @@ class SchoolRepository(
               .header("Accept-Language", acceptLang)
               .header("Cache-Control", "no-cache, no-store, max-age=0")
               .build()
-          client.newCall(req).execute().use { resp ->
+          httpClient.newCall(req).execute().use { resp ->
             val pageHtml = resp.body?.string().orEmpty()
             if (!resp.isSuccessful || pageHtml.isBlank()) return@use item
 
@@ -2986,7 +2988,7 @@ class SchoolRepository(
               .header("Cache-Control", "no-cache")
               .build()
           val t0 = System.currentTimeMillis()
-          client.newCall(request).execute().use { response ->
+          httpClient.newCall(request).execute().use { response ->
             val t1 = System.currentTimeMillis()
             val serverDate = response.headers.getDate("Date")
             if (serverDate != null) {

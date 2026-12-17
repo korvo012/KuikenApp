@@ -6,12 +6,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -94,7 +92,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -118,6 +115,7 @@ import com.example.ui.IntentHelpers
 import com.example.ui.MainUiState
 import com.example.ui.PasswordRecoveryUiState
 import com.example.ui.RecoveryChannel
+import com.example.ui.components.AsyncDrawableImage
 import com.example.ui.theme.EditorialAmberAccent
 import com.example.ui.theme.EditorialBlueAccent
 import com.example.ui.theme.LocalResponsiveUiSpec
@@ -148,7 +146,7 @@ fun HomeScreen(
 
   val spec = LocalResponsiveUiSpec.current
 
-  BoxWithConstraints(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+  Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
       state = listState,
       modifier = Modifier.widthIn(max = 840.dp).fillMaxSize(),
@@ -538,44 +536,72 @@ private fun SchoolHeroCard(
         }
 
         // Poster body: Headline + Framed school illustration window
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-          val compactHero = maxWidth < 310.dp
-          if (compactHero) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val innerCardWidthDp =
+          spec.containerWidthDp - (spec.horizontalPadding * 2) - (spec.cardPadding * 2)
+        val compactHero = innerCardWidthDp < 310.dp
+        if (compactHero) {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+              text = fullName,
+              style = MaterialTheme.typography.headlineMedium,
+              fontWeight = FontWeight.ExtraBold,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 3,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Surface(
+              shape = MaterialTheme.shapes.medium,
+              border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)),
+              color = MaterialTheme.colorScheme.surface,
+            ) {
+              Column {
+                Row(
+                  modifier =
+                    Modifier.fillMaxWidth()
+                      .background(EditorialAmberAccent)
+                      .padding(horizontal = 10.dp, vertical = 4.dp),
+                  horizontalArrangement = Arrangement.spacedBy(5.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF1E242E)))
+                  Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF1E242E).copy(alpha = 0.5f)))
+                  Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF1E242E).copy(alpha = 0.25f)))
+                }
+                AsyncDrawableImage(
+                  resId = R.drawable.img_school_hero,
+                  contentDescription = fullName,
+                  targetMaxPx = 640,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier.fillMaxWidth().height(124.dp),
+                )
+              }
+            }
+            Text(
+              text = subtitle,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        } else {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(
+              modifier = Modifier.weight(1.15f),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
               Text(
                 text = fullName,
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
               )
-              Surface(
-                shape = MaterialTheme.shapes.medium,
-                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)),
-                color = MaterialTheme.colorScheme.surface,
-              ) {
-                Column {
-                  Row(
-                    modifier =
-                      Modifier.fillMaxWidth()
-                        .background(EditorialAmberAccent)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF1E242E)))
-                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF1E242E).copy(alpha = 0.5f)))
-                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF1E242E).copy(alpha = 0.25f)))
-                  }
-                  Image(
-                    painter = painterResource(id = R.drawable.img_school_hero),
-                    contentDescription = fullName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(124.dp),
-                  )
-                }
-              }
               Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
@@ -584,60 +610,34 @@ private fun SchoolHeroCard(
                 overflow = TextOverflow.Ellipsis,
               )
             }
-          } else {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Column(
-                modifier = Modifier.weight(1.15f),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                Text(
-                  text = fullName,
-                  style = MaterialTheme.typography.headlineSmall,
-                  fontWeight = FontWeight.ExtraBold,
-                  color = MaterialTheme.colorScheme.onSurface,
-                  maxLines = 3,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                  text = subtitle,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 2,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
 
-              // Signature tablet/browser window frame with golden amber bar matching template
-              Surface(
-                modifier = Modifier.weight(0.85f),
-                shape = MaterialTheme.shapes.medium,
-                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)),
-                color = MaterialTheme.colorScheme.surface,
-              ) {
-                Column {
-                  Row(
-                    modifier =
-                      Modifier.fillMaxWidth()
-                        .background(EditorialAmberAccent)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF1E242E)))
-                    Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF1E242E).copy(alpha = 0.55f)))
-                    Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF1E242E).copy(alpha = 0.30f)))
-                  }
-                  Image(
-                    painter = painterResource(id = R.drawable.img_school_hero),
-                    contentDescription = fullName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 116.dp),
-                  )
+            // Signature tablet/browser window frame with golden amber bar matching template
+            Surface(
+              modifier = Modifier.weight(0.85f),
+              shape = MaterialTheme.shapes.medium,
+              border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)),
+              color = MaterialTheme.colorScheme.surface,
+            ) {
+              Column {
+                Row(
+                  modifier =
+                    Modifier.fillMaxWidth()
+                      .background(EditorialAmberAccent)
+                      .padding(horizontal = 8.dp, vertical = 4.dp),
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF1E242E)))
+                  Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF1E242E).copy(alpha = 0.55f)))
+                  Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF1E242E).copy(alpha = 0.30f)))
                 }
+                AsyncDrawableImage(
+                  resId = R.drawable.img_school_hero,
+                  contentDescription = fullName,
+                  targetMaxPx = 640,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 116.dp),
+                )
               }
             }
           }
@@ -854,10 +854,48 @@ private fun LiveBellCard(
             BellStatus.AFTER_SCHOOL -> strings.bellDurationNote
           }
 
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-          val stackRemainingBadge = maxWidth < 310.dp && bell.minutesRemaining > 0
-          if (stackRemainingBadge) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val innerBellWidthDp =
+          spec.containerWidthDp - (spec.horizontalPadding * 2) - (spec.cardPadding * 2)
+        val stackRemainingBadge = innerBellWidthDp < 310.dp && bell.minutesRemaining > 0
+        if (stackRemainingBadge) {
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+              text = title,
+              style = MaterialTheme.typography.titleLarge,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+            if (detailLine.isNotEmpty()) {
+              Text(
+                text = detailLine,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Surface(
+              color = MaterialTheme.colorScheme.primaryContainer,
+              shape = MaterialTheme.shapes.small,
+            ) {
+              Text(
+                text = strings.minutesLeft(bell.minutesRemaining),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              )
+            }
+          }
+        } else {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom,
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
               Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
@@ -873,6 +911,23 @@ private fun LiveBellCard(
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
+            }
+            if (bell.status == BellStatus.WEEKEND) {
+              Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = MaterialTheme.shapes.small,
+              ) {
+                Text(
+                  text = strings.weekendShortBadge,
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                  maxLines = 1,
+                  softWrap = false,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+              }
+            } else if (bell.minutesRemaining > 0) {
               Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
                 shape = MaterialTheme.shapes.small,
@@ -886,61 +941,6 @@ private fun LiveBellCard(
                   softWrap = false,
                   modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
-              }
-            }
-          } else {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.Bottom,
-            ) {
-              Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(
-                  text = title,
-                  style = MaterialTheme.typography.titleLarge,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onSurface,
-                  maxLines = 2,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                if (detailLine.isNotEmpty()) {
-                  Text(
-                    text = detailLine,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-              }
-              if (bell.status == BellStatus.WEEKEND) {
-                Surface(
-                  color = MaterialTheme.colorScheme.primaryContainer,
-                  shape = MaterialTheme.shapes.small,
-                ) {
-                  Text(
-                    text = strings.weekendShortBadge,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                  )
-                }
-              } else if (bell.minutesRemaining > 0) {
-                Surface(
-                  color = MaterialTheme.colorScheme.primaryContainer,
-                  shape = MaterialTheme.shapes.small,
-                ) {
-                  Text(
-                    text = strings.minutesLeft(bell.minutesRemaining),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                  )
-                }
               }
             }
           }

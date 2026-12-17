@@ -42,7 +42,12 @@ private class KtzhTruncatedJsonException(message: String) : IllegalStateExceptio
 sealed interface KmzhAiScanState {
   data object Idle : KmzhAiScanState
 
-  data class Scanning(val fileName: String) : KmzhAiScanState
+  data class Scanning(
+    val fileName: String,
+    val currentPage: Int = 0,
+    val totalPages: Int = 0,
+    val extractedCount: Int = 0,
+  ) : KmzhAiScanState
 
   data class Success(val itemCount: Int, val fileName: String) : KmzhAiScanState
 
@@ -59,15 +64,15 @@ internal data class ParsedKtzhBatch(
 
 object KmzhPdfAiAnalyzer {
   private const val TAG = "KmzhPdfAiAnalyzer"
-  private const val PRIMARY_TIMEOUT_MS = 30_000L
-  private const val FALLBACK_TIMEOUT_MS = 40_000L
-  private const val SPLIT_STAGE_TIMEOUT_MS = 30_000L
+  private const val PRIMARY_TIMEOUT_MS = 25_000L
+  private const val FALLBACK_TIMEOUT_MS = 35_000L
+  private const val SPLIT_STAGE_TIMEOUT_MS = 25_000L
   private const val MAX_DIRECT_INLINE_PDF_BYTES = 10 * 1024 * 1024
-  private const val MAX_INLINE_PAGES = 4
-  private const val PAGES_PER_BATCH = 4
+  private const val MAX_INLINE_PAGES = 3
+  private const val PAGES_PER_BATCH = 2
   private const val MAX_PDF_FILE_BYTES = 20 * 1024 * 1024
-  private const val MAX_RENDERED_PAGES = 48
-  private const val RENDER_MAX_DIMENSION_PX = 1440
+  private const val MAX_RENDERED_PAGES = 60
+  private const val RENDER_MAX_DIMENSION_PX = 2200
 
   private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
   private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -82,6 +87,16 @@ object KmzhPdfAiAnalyzer {
       "rate limit",
       "too many requests",
       "deadline exceeded",
+    )
+  private val HEADER_PLACEHOLDER_TOPICS =
+    setOf(
+      "сабақ тақырыбы",
+      "сабақтың тақырыбы",
+      "тақырыбы",
+      "тема урока",
+      "тема",
+      "№",
+      "р/с",
     )
 
   private val kmzhLessonItemSchema =
@@ -102,8 +117,13 @@ object KmzhPdfAiAnalyzer {
               description =
                 "Exact date from the table date column (YYYY-MM-DD, DD.MM.YYYY, or DD.MM verbatim). Leave empty only if the date cell is blank."
             ),
-          "subject" to Schema.string(description = "School subject name (Пән / Предмет)"),
-          "className" to Schema.string(description = "Grade or class label (e.g. 7 «А»)"),
+          "subject" to
+            Schema.string(
+              description =
+                "Exact school subject name from inside the document without extra words (e.g. Алгебра, Физика, Қазақ тілі)"
+            ),
+          "className" to
+            Schema.string(description = "Grade or class label from inside the document (e.g. 7-сынып or 7 «А»)"),
           "topic" to
             Schema.string(description = "Lesson topic / title (Сабақ тақырыбы / Тема урока)"),
           "objective" to
@@ -129,8 +149,16 @@ object KmzhPdfAiAnalyzer {
             Schema.string(
               description = "Active chapter / unit / section title (Тарау / Бөлім / Раздел)"
             ),
-          "subject" to Schema.string(description = "Overall subject name in the document"),
-          "className" to Schema.string(description = "Overall class or grade level in the document"),
+          "subject" to
+            Schema.string(
+              description =
+                "Canonical subject name stated inside the KTZH document (e.g. Алгебра, Геометрия, Физика, Қазақ тілі)"
+            ),
+          "className" to
+            Schema.string(
+              description =
+                "Overall class or grade level stated inside the KTZH document (e.g. 7-сынып or 7 «А»)"
+            ),
           "lessons" to
             Schema.array(
               items = kmzhLessonItemSchema,
@@ -294,7 +322,14 @@ object KmzhPdfAiAnalyzer {
   private fun isTruncationOrParseFailure(e: Exception): Boolean =
     e is ResponseStoppedException || e is KtzhTruncatedJsonException
 
+  private fun canSplitOrFallback(e: Exception): Boolean =
+    isTruncationOrParseFailure(e) ||
+      e is TimeoutCancellationException ||
+      isTransientAiFailure(e) ||
+      (e is UnknownException && !hasOfflineNetworkCause(e))
+
   private suspend fun generateJsonText(model: GenerativeModel, requestContent: Content): String {
+    val startMs = System.currentTimeMillis()
     try {
       val buffer = StringBuilder()
       model.generateContentStream(requestContent).collect { chunk ->
@@ -304,11 +339,17 @@ object KmzhPdfAiAnalyzer {
       if (streamed.isNotBlank()) {
         return streamed
       }
-      Log.w(TAG, "Stream returned empty text; retrying unary generateContent")
+      Log.w(TAG, "Stream returned empty text; trying unary generateContent")
     } catch (e: CancellationException) {
+      throw e
+    } catch (e: ResponseStoppedException) {
       throw e
     } catch (e: UnknownException) {
       if (hasOfflineNetworkCause(e)) {
+        throw e
+      }
+      val elapsed = System.currentTimeMillis() - startMs
+      if (elapsed > 18_000L) {
         throw e
       }
       Log.w(
@@ -331,6 +372,9 @@ object KmzhPdfAiAnalyzer {
       currentCoroutineContext().ensureActive()
       Log.w(TAG, "Primary model timed out after ${primaryTimeoutMs}ms; falling back", e)
     } catch (e: CancellationException) {
+      throw e
+    } catch (e: ResponseStoppedException) {
+      // Do not burn another 35s retrying MAX_TOKENS on fallback; let caller split pages cleanly.
       throw e
     } catch (e: Exception) {
       if (!isTransientAiFailure(e)) {
@@ -385,6 +429,7 @@ object KmzhPdfAiAnalyzer {
   }
 
   private fun buildKtzhTablePrompt(
+    pdfFileName: String = "",
     pageRangeNote: String = "",
     carriedAcademicYear: String = "",
     carriedChapter: String = "",
@@ -393,29 +438,32 @@ object KmzhPdfAiAnalyzer {
     lastExtractedTopic: String = "",
   ): String {
     val contextLines = buildList {
-      if (pageRangeNote.isNotBlank()) add("- Беттер аралығы: $pageRangeNote")
+      if (pdfFileName.isNotBlank()) add("- Файл атауы (тек қосымша бағдар): $pdfFileName")
+      if (pageRangeNote.isNotBlank()) add("- Беттер / бөлік: $pageRangeNote")
       if (carriedAcademicYear.isNotBlank()) add("- Алдыңғы беттерден анықталған оқу жылы: $carriedAcademicYear")
       if (carriedChapter.isNotBlank()) add("- Алдыңғы беттен жалғасып келе жатқан тарау/бөлім: $carriedChapter")
-      if (carriedSubject.isNotBlank()) add("- Пән: $carriedSubject")
-      if (carriedClassName.isNotBlank()) add("- Сынып: $carriedClassName")
-      if (lastExtractedTopic.isNotBlank()) add("- Алдыңғы беттегі соңғы сабақ: $lastExtractedTopic (бұл беттегі келесі жолдарды осыдан әрі жалғастырып көшір)")
+      if (carriedSubject.isNotBlank()) add("- Алдыңғы беттерден анықталған пән: $carriedSubject")
+      if (carriedClassName.isNotBlank()) add("- Алдыңғы беттерден анықталған сынып: $carriedClassName")
+      if (lastExtractedTopic.isNotBlank()) {
+        add("- Алдыңғы бөліктегі соңғы сабақ: $lastExtractedTopic (осыдан кейінгі жолдарды қалдырмай жалғастырып көшір)")
+      }
     }
     val contextBlock =
       if (contextLines.isNotEmpty()) {
-        "\nАлдыңғы беттер контексі:\n${contextLines.joinToString("\n")}\n"
+        "\nҚұжат контексі:\n${contextLines.joinToString("\n")}\n"
       } else {
         ""
       }
 
     return """
-      Сен мектеп мұғалімінің күнтізбелік-тақырыптық жоспарынан (КТЖ / КТП / Календарно-тематический план) ТЕК КЕСТЕНІ ҒАНА дәлме-дәл көшіретін жүйесің.
+      Сен мектеп мұғалімінің күнтізбелік-тақырыптық жоспарынан (КТЖ / КТП / Календарно-тематический план) ТЕК КЕСТЕНІ ҒАНА әріппе-әріп дәлме-дәл көшіретін жүйесің.
       ТАЛАПТАР:
-      1) ТЕК КТЖ КЕСТЕСІН КӨШІР: титул бетті, «Бекітемін / Келісілді» бұрыштамасын, мұқабаны, «Түсінік хат / Пояснительная записка» мәтінін, оқулық тізімін және қол қою жолдарын МҮЛДЕМ КӨШІРМЕ. Егер бұл беттерде сабақ кестесі болмаса, lessons = [] қайтар.
-      2) БҮКІЛ КЕСТЕНІ ТОЛЫҚ КӨШІР: кестедегі әрбір сабақ жолын біреуін де қалдырмай, үстінен астына дейін ретімен дәл көшір. Жолдарды біріктірме, қысқартпа, секіріп кетпе.
-      3) ДАТАСЫМЕН ДҰРЫС КӨШІР (dateIso): кестенің «Мерзімі / Күні / Дата / Сроки» бағанындағы әр жолдың нақты күнін дәл оқып жаз (YYYY-MM-DD, DD.MM.YYYY немесе DD.MM түрінде). Күнді ойдан ауыстырма; күн ұяшығы бос болса ғана бос қалдыр.
-      4) ТАРАУ / БӨЛІМ (chapter): кестеде біріктірілген (merged) бөлім/тарау ұяшығы болса немесе жаңа тарау тақырыбы кесте жолында басталса, сол бөлімнің атын ішіндегі барлық сабақ жолдарының chapter өрісіне жаз.
-      5) Оқу жылын (academicYear, мысалы 2025-2026), пәнді (subject) және сыныпты (className) құжат басынан немесе кесте үстінен анықта.
-      6) PDF-тегі түпнұсқа тілді (қазақша немесе орысша) сақта, ешнәрсе ойдан қоспа.$contextBlock
+      1) ТЕК КТЖ КЕСТЕСІН КӨШІР: титул бетті, «Бекітемін / Келісілді» бұрыштамасын, мұқабаны, «Түсінік хат / Пояснительная записка» мәтінін және қол қою жолдарын МҮЛДЕМ КӨШІРМЕ. Егер бұл беттерде сабақ кестесі жоқ болса (тек мұқаба немесе түсінік хат), бірақ ішінде сынып/пән/оқу жылы жазылған болса — оларды жоғарғы өрістерге міндетті түрде толтырып, lessons = [] қайтар.
+      2) БҮКІЛ КЕСТЕНІ ҚАТЕСІЗ ТОЛЫҚ КӨШІР: кестедегі әрбір сабақ жолын БІРЕУІН ДЕ ҚАЛДЫРМАЙ, үстінен астына дейін ретімен дәл көшір. Тақырыпты (topic) және оқу мақсатын (objective) қысқартпа, оқу мақсатының кодтарын (мысалы 7.1.2.1) толық сақта.
+      3) ДАТАСЫМЕН ДҰРЫС КӨШІР (dateIso): ТЕК «Мерзімі / Күні / Дата / Сроки / Өткізілетін мерзімі / Уақыты» бағанындағы күнді дәл оқып жаз (YYYY-MM-DD, DD.MM.YYYY немесе DD.MM). Сағат санын («1», «2») немесе оқу мақсатының кодын («5.2.1.1») күнмен шатастырма! Егер бір күн ұяшығы бірнеше жолға біріктірілген (merged) болса, сол күнді ішіндегі барлық жолдарға жаз.
+      4) ТАРАУ / БӨЛІМ (chapter): кестеде бөлім/тарау атауы жол үстінде немесе сол жақ біріктірілген ұяшықта тұрса, оны ішіндегі барлық сабақ жолдарының chapter өрісіне міндетті түрде жаз.
+      5) ПӘН МЕН СЫНЫПТЫ КТЖ ІШІНЕН АЛ (subject, className): құжат тақырыбынан немесе кесте үстінен пәннің нақты таза атауын («Алгебра», «Геометрия», «Информатика», «Математика», «Қазақ тілі», «Физика» — «пәні» деген сөзсіз) және сыныпты («7-сынып», «7 «А»») дәл оқы. Бүкіл кесте бойы сол таза пән атауын өзгертпей сақта (тек PDF ішінде басқа пән/сынып кестесі басталса ғана ауыстыр).
+      6) PDF-тегі түпнұсқа тілді (қазақша/орысша әріптерін ә, і, ң, ғ, ү, ұ, қ, ө, һ қатесіз) сақта, ешнәрсе ойдан қоспа.$contextBlock
     """
       .trimIndent()
   }
@@ -426,6 +474,7 @@ object KmzhPdfAiAnalyzer {
     pdfInternalPath: String,
     defaultSubject: String,
     defaultTodayIso: String = PersonalScheduleHelper.todayIso(),
+    onProgress: (currentPage: Int, totalPages: Int, extractedCount: Int) -> Unit = { _, _, _ -> },
   ): List<ShortTermPlanItem> {
     val pdfFile = File(pdfInternalPath)
     val pdfBytes =
@@ -448,11 +497,12 @@ object KmzhPdfAiAnalyzer {
         runCatching { getPdfPageCount(pdfFile) }.getOrDefault(0)
       }
     val nowMillis = System.currentTimeMillis()
+    onProgress(0, pageCount.coerceAtLeast(1), 0)
 
-    // Short PDFs (<= 4 pages & <= 10 MB): try direct inline PDF first; fall back to batched page scanning
-    // if inline hits UnknownException or truncates (ResponseStoppedException / malformed JSON).
+    // Short PDFs (<= 3 pages & <= 10 MB): try direct inline PDF first; fall back seamlessly to
+    // batched bitmap scanning on truncation, timeout, or transient failure.
     if (pageCount in 1..MAX_INLINE_PAGES && pdfBytes.size <= MAX_DIRECT_INLINE_PDF_BYTES) {
-      val inlinePrompt = buildKtzhTablePrompt(pageRangeNote = "1–$pageCount")
+      val inlinePrompt = buildKtzhTablePrompt(pdfFileName = pdfFileName, pageRangeNote = "1–$pageCount")
       val inlineRequestContent = content {
         inlineData(pdfBytes, "application/pdf")
         text(inlinePrompt)
@@ -472,24 +522,25 @@ object KmzhPdfAiAnalyzer {
               userId = userId,
               pdfFileName = pdfFileName,
               pdfInternalPath = pdfInternalPath,
-              defaultSubject = defaultSubject,
+              defaultSubject = "",
               defaultTodayIso = defaultTodayIso,
               nowMillis = nowMillis,
             )
           if (parsed.isNotEmpty()) {
-            return parsed
+            onProgress(pageCount, pageCount, parsed.size)
+            return applyFinalSubjectFallback(parsed, pdfFileName, defaultSubject)
           }
         }
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        if (!isTruncationOrParseFailure(e) && (e !is UnknownException || hasOfflineNetworkCause(e))) {
+        if (hasOfflineNetworkCause(e) || isAppCheckOrAuthFailure(e)) {
           throw e
         }
         currentCoroutineContext().ensureActive()
         Log.w(
           TAG,
-          "Inline PDF pass needs page-batch extraction (${describeCauseChain(e)}); scanning rendered pages",
+          "Inline PDF pass needs batched page extraction (${describeCauseChain(e)}); scanning rendered pages",
           e,
         )
       }
@@ -507,15 +558,37 @@ object KmzhPdfAiAnalyzer {
         userId = userId,
         pdfFileName = pdfFileName,
         pdfInternalPath = pdfInternalPath,
-        defaultSubject = defaultSubject,
         defaultTodayIso = defaultTodayIso,
         nowMillis = nowMillis,
+        onProgress = onProgress,
       )
 
     if (batchedItems.isEmpty()) {
       error("PDF ішінен КТЖ кестесі табылмады.")
     }
-    return batchedItems
+    return applyFinalSubjectFallback(batchedItems, pdfFileName, defaultSubject)
+  }
+
+  private fun applyFinalSubjectFallback(
+    items: List<ShortTermPlanItem>,
+    pdfFileName: String,
+    defaultSubject: String,
+  ): List<ShortTermPlanItem> {
+    val firstDiscoveredSubject =
+      items
+        .firstNotNullOfOrNull {
+          PersonalScheduleHelper.cleanKtzhSubjectLabel(it.subject).takeIf { s -> s.isNotBlank() }
+        }
+        .orEmpty()
+    val cleanDefault = PersonalScheduleHelper.cleanKtzhSubjectLabel(defaultSubject)
+    return items.map { item ->
+      val cleaned = PersonalScheduleHelper.cleanKtzhSubjectLabel(item.subject)
+      val resolvedSubject =
+        cleaned.ifBlank { firstDiscoveredSubject }.ifBlank { cleanDefault }.ifBlank {
+          pdfFileName.removeSuffix(".pdf").removeSuffix(".PDF").trim()
+        }
+      if (resolvedSubject != item.subject) item.copy(subject = resolvedSubject) else item
+    }
   }
 
   private suspend fun analyzePdfInBatches(
@@ -524,21 +597,24 @@ object KmzhPdfAiAnalyzer {
     userId: String,
     pdfFileName: String,
     pdfInternalPath: String,
-    defaultSubject: String,
     defaultTodayIso: String,
     nowMillis: Long,
+    onProgress: (currentPage: Int, totalPages: Int, extractedCount: Int) -> Unit,
   ): List<ShortTermPlanItem> {
     var carriedAcademicYear = ""
     var carriedChapter = ""
-    var carriedSubject = defaultSubject
+    // Never seed carriedSubject with user's profile subject before reading the PDF itself!
+    var carriedSubject = ""
     var carriedClassName = ""
     var lastExtractedTopic = ""
     val allBatches = mutableListOf<ParsedKtzhBatch>()
+    var runningCount = 0
 
     var start = 0
     while (start < totalPages) {
       currentCoroutineContext().ensureActive()
       val end = minOf(start + PAGES_PER_BATCH, totalPages)
+      onProgress(start + 1, totalPages, runningCount)
       val subBatches =
         extractPageRangeWithAdaptiveSplit(
           pdfFile = pdfFile,
@@ -547,7 +623,6 @@ object KmzhPdfAiAnalyzer {
           userId = userId,
           pdfFileName = pdfFileName,
           pdfInternalPath = pdfInternalPath,
-          defaultSubject = defaultSubject,
           defaultTodayIso = defaultTodayIso,
           nowMillis = nowMillis,
           initialAcademicYear = carriedAcademicYear,
@@ -567,9 +642,11 @@ object KmzhPdfAiAnalyzer {
           if (lastItem.subject.isNotBlank()) carriedSubject = lastItem.subject
           if (lastItem.className.isNotBlank()) carriedClassName = lastItem.className
           lastExtractedTopic = lastItem.topic
+          runningCount += batch.items.size
           allBatches += batch
         }
       }
+      onProgress(end, totalPages, runningCount)
       start = end
     }
 
@@ -583,7 +660,6 @@ object KmzhPdfAiAnalyzer {
     userId: String,
     pdfFileName: String,
     pdfInternalPath: String,
-    defaultSubject: String,
     defaultTodayIso: String,
     nowMillis: Long,
     initialAcademicYear: String,
@@ -596,9 +672,14 @@ object KmzhPdfAiAnalyzer {
       withContext(Dispatchers.IO) { renderPdfPageRangeToBitmaps(pdfFile, startPage, endPageExclusive) }
     if (pageBitmaps.isEmpty()) return emptyList()
 
+    val span = endPageExclusive - startPage
+    val pageNote =
+      if (span == 1) "${startPage + 1}-бет" else "${startPage + 1}–$endPageExclusive беттер"
+
     val promptText =
       buildKtzhTablePrompt(
-        pageRangeNote = "${startPage + 1}–$endPageExclusive",
+        pdfFileName = pdfFileName,
+        pageRangeNote = pageNote,
         carriedAcademicYear = initialAcademicYear,
         carriedChapter = initialChapter,
         carriedSubject = initialSubject,
@@ -619,47 +700,69 @@ object KmzhPdfAiAnalyzer {
           generateJsonText(model, imageContent)
         }
       } catch (e: CancellationException) {
+        pageBitmaps.forEach { runCatching { it.recycle() } }
         throw e
       } catch (e: Exception) {
-        pageBitmaps.forEach { runCatching { it.recycle() } }
-        val span = endPageExclusive - startPage
-        if (isTruncationOrParseFailure(e) && span > 1) {
-          Log.w(TAG, "Batch ${startPage + 1}..$endPageExclusive truncated; splitting in half", e)
+        if (span > 1 && canSplitOrFallback(e)) {
+          pageBitmaps.forEach { runCatching { it.recycle() } }
+          Log.w(TAG, "Batch ${startPage + 1}..$endPageExclusive failed (${describeCauseChain(e)}); splitting by page", e)
           val mid = startPage + span / 2
-          val firstHalf =
-            extractPageRangeWithAdaptiveSplit(
-              pdfFile, startPage, mid, userId, pdfFileName, pdfInternalPath,
-              defaultSubject, defaultTodayIso, nowMillis,
-              initialAcademicYear, initialChapter, initialSubject, initialClassName, lastExtractedTopic,
-            )
-          val lastFromFirst = firstHalf.lastOrNull()
-          val secondHalf =
-            extractPageRangeWithAdaptiveSplit(
-              pdfFile, mid, endPageExclusive, userId, pdfFileName, pdfInternalPath,
-              defaultSubject, defaultTodayIso, nowMillis,
-              lastFromFirst?.academicYear?.ifBlank { initialAcademicYear } ?: initialAcademicYear,
-              lastFromFirst?.items?.lastOrNull()?.chapter?.ifBlank { initialChapter } ?: initialChapter,
-              lastFromFirst?.subject?.ifBlank { initialSubject } ?: initialSubject,
-              lastFromFirst?.className?.ifBlank { initialClassName } ?: initialClassName,
-              lastFromFirst?.items?.lastOrNull()?.topic ?: lastExtractedTopic,
-            )
-          return firstHalf + secondHalf
+          return splitPageRangeInHalf(
+            pdfFile = pdfFile,
+            startPage = startPage,
+            midPage = mid,
+            endPageExclusive = endPageExclusive,
+            userId = userId,
+            pdfFileName = pdfFileName,
+            pdfInternalPath = pdfInternalPath,
+            defaultTodayIso = defaultTodayIso,
+            nowMillis = nowMillis,
+            initialAcademicYear = initialAcademicYear,
+            initialChapter = initialChapter,
+            initialSubject = initialSubject,
+            initialClassName = initialClassName,
+            lastExtractedTopic = lastExtractedTopic,
+          )
         }
-        throw e
-      } finally {
+        if (span == 1 && canSplitOrFallback(e)) {
+          val pageBitmap = pageBitmaps.first()
+          Log.w(TAG, "Single page ${startPage + 1} failed (${describeCauseChain(e)}); splitting vertically into top/bottom halves", e)
+          return try {
+            extractSinglePageInVerticalHalves(
+              fullBitmap = pageBitmap,
+              pageNumberOneBased = startPage + 1,
+              userId = userId,
+              pdfFileName = pdfFileName,
+              pdfInternalPath = pdfInternalPath,
+              defaultTodayIso = defaultTodayIso,
+              nowMillis = nowMillis,
+              initialAcademicYear = initialAcademicYear,
+              initialChapter = initialChapter,
+              initialSubject = initialSubject,
+              initialClassName = initialClassName,
+              lastExtractedTopic = lastExtractedTopic,
+            )
+          } finally {
+            pageBitmaps.forEach { runCatching { it.recycle() } }
+          }
+        }
         pageBitmaps.forEach { runCatching { it.recycle() } }
+        throw e
       }
 
-    if (jsonString.isBlank()) return emptyList()
+    if (jsonString.isBlank()) {
+      pageBitmaps.forEach { runCatching { it.recycle() } }
+      return emptyList()
+    }
 
     return try {
-      listOf(
+      val parsedBatch =
         parseKmzhBatch(
           jsonString = jsonString,
           userId = userId,
           pdfFileName = pdfFileName,
           pdfInternalPath = pdfInternalPath,
-          defaultSubject = defaultSubject,
+          defaultSubject = "",
           defaultTodayIso = defaultTodayIso,
           nowMillis = nowMillis,
           initialAcademicYear = initialAcademicYear,
@@ -667,51 +770,238 @@ object KmzhPdfAiAnalyzer {
           initialSubject = initialSubject,
           initialClassName = initialClassName,
         )
-      )
+      pageBitmaps.forEach { runCatching { it.recycle() } }
+      listOf(parsedBatch)
     } catch (e: KtzhTruncatedJsonException) {
-      val span = endPageExclusive - startPage
       if (span > 1) {
+        pageBitmaps.forEach { runCatching { it.recycle() } }
         Log.w(TAG, "Malformed JSON on batch ${startPage + 1}..$endPageExclusive; splitting in half", e)
         val mid = startPage + span / 2
-        val firstHalf =
-          extractPageRangeWithAdaptiveSplit(
-            pdfFile, startPage, mid, userId, pdfFileName, pdfInternalPath,
-            defaultSubject, defaultTodayIso, nowMillis,
-            initialAcademicYear, initialChapter, initialSubject, initialClassName, lastExtractedTopic,
-          )
-        val lastFromFirst = firstHalf.lastOrNull()
-        val secondHalf =
-          extractPageRangeWithAdaptiveSplit(
-            pdfFile, mid, endPageExclusive, userId, pdfFileName, pdfInternalPath,
-            defaultSubject, defaultTodayIso, nowMillis,
-            lastFromFirst?.academicYear?.ifBlank { initialAcademicYear } ?: initialAcademicYear,
-            lastFromFirst?.items?.lastOrNull()?.chapter?.ifBlank { initialChapter } ?: initialChapter,
-            lastFromFirst?.subject?.ifBlank { initialSubject } ?: initialSubject,
-            lastFromFirst?.className?.ifBlank { initialClassName } ?: initialClassName,
-            lastFromFirst?.items?.lastOrNull()?.topic ?: lastExtractedTopic,
-          )
-        firstHalf + secondHalf
+        splitPageRangeInHalf(
+          pdfFile = pdfFile,
+          startPage = startPage,
+          midPage = mid,
+          endPageExclusive = endPageExclusive,
+          userId = userId,
+          pdfFileName = pdfFileName,
+          pdfInternalPath = pdfInternalPath,
+          defaultTodayIso = defaultTodayIso,
+          nowMillis = nowMillis,
+          initialAcademicYear = initialAcademicYear,
+          initialChapter = initialChapter,
+          initialSubject = initialSubject,
+          initialClassName = initialClassName,
+          lastExtractedTopic = lastExtractedTopic,
+        )
       } else {
-        throw e
+        val pageBitmap = pageBitmaps.first()
+        Log.w(TAG, "Malformed JSON on single page ${startPage + 1}; splitting vertically into top/bottom halves", e)
+        try {
+          extractSinglePageInVerticalHalves(
+            fullBitmap = pageBitmap,
+            pageNumberOneBased = startPage + 1,
+            userId = userId,
+            pdfFileName = pdfFileName,
+            pdfInternalPath = pdfInternalPath,
+            defaultTodayIso = defaultTodayIso,
+            nowMillis = nowMillis,
+            initialAcademicYear = initialAcademicYear,
+            initialChapter = initialChapter,
+            initialSubject = initialSubject,
+            initialClassName = initialClassName,
+            lastExtractedTopic = lastExtractedTopic,
+          )
+        } finally {
+          pageBitmaps.forEach { runCatching { it.recycle() } }
+        }
       }
+    } catch (t: Throwable) {
+      pageBitmaps.forEach { runCatching { it.recycle() } }
+      throw t
     }
   }
 
-  private fun mergeBatchesWithoutBoundaryDuplicates(
+  private suspend fun splitPageRangeInHalf(
+    pdfFile: File,
+    startPage: Int,
+    midPage: Int,
+    endPageExclusive: Int,
+    userId: String,
+    pdfFileName: String,
+    pdfInternalPath: String,
+    defaultTodayIso: String,
+    nowMillis: Long,
+    initialAcademicYear: String,
+    initialChapter: String,
+    initialSubject: String,
+    initialClassName: String,
+    lastExtractedTopic: String,
+  ): List<ParsedKtzhBatch> {
+    val firstHalf =
+      extractPageRangeWithAdaptiveSplit(
+        pdfFile, startPage, midPage, userId, pdfFileName, pdfInternalPath,
+        defaultTodayIso, nowMillis,
+        initialAcademicYear, initialChapter, initialSubject, initialClassName, lastExtractedTopic,
+      )
+    val lastFromFirst = firstHalf.lastOrNull()
+    val secondHalf =
+      extractPageRangeWithAdaptiveSplit(
+        pdfFile, midPage, endPageExclusive, userId, pdfFileName, pdfInternalPath,
+        defaultTodayIso, nowMillis,
+        lastFromFirst?.academicYear?.ifBlank { initialAcademicYear } ?: initialAcademicYear,
+        lastFromFirst?.items?.lastOrNull()?.chapter?.ifBlank { initialChapter } ?: initialChapter,
+        lastFromFirst?.subject?.ifBlank { initialSubject } ?: initialSubject,
+        lastFromFirst?.className?.ifBlank { initialClassName } ?: initialClassName,
+        lastFromFirst?.items?.lastOrNull()?.topic ?: lastExtractedTopic,
+      )
+    return firstHalf + secondHalf
+  }
+
+  private suspend fun extractSinglePageInVerticalHalves(
+    fullBitmap: Bitmap,
+    pageNumberOneBased: Int,
+    userId: String,
+    pdfFileName: String,
+    pdfInternalPath: String,
+    defaultTodayIso: String,
+    nowMillis: Long,
+    initialAcademicYear: String,
+    initialChapter: String,
+    initialSubject: String,
+    initialClassName: String,
+    lastExtractedTopic: String,
+  ): List<ParsedKtzhBatch> {
+    val width = fullBitmap.width
+    val height = fullBitmap.height
+    if (width <= 1 || height < 200) {
+      return emptyList()
+    }
+    // 58% top + 58% bottom ensures overlapping border rows are never sliced mid-cell.
+    val topHeight = (height * 0.58f).roundToInt().coerceIn(1, height)
+    val bottomStart = (height * 0.42f).roundToInt().coerceIn(0, height - 1)
+    val bottomHeight = (height - bottomStart).coerceAtLeast(1)
+
+    val topBitmap = Bitmap.createBitmap(fullBitmap, 0, 0, width, topHeight)
+    val bottomBitmap = Bitmap.createBitmap(fullBitmap, 0, bottomStart, width, bottomHeight)
+    val results = mutableListOf<ParsedKtzhBatch>()
+
+    try {
+      val topPrompt =
+        buildKtzhTablePrompt(
+          pdfFileName = pdfFileName,
+          pageRangeNote = "$pageNumberOneBased-бет (жоғарғы бөлігі)",
+          carriedAcademicYear = initialAcademicYear,
+          carriedChapter = initialChapter,
+          carriedSubject = initialSubject,
+          carriedClassName = initialClassName,
+          lastExtractedTopic = lastExtractedTopic,
+        )
+      val topJson =
+        runWithFallback(
+          primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+          fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+        ) { model ->
+          generateJsonText(
+            model,
+            content {
+              image(topBitmap)
+              text(topPrompt)
+            },
+          )
+        }
+      val topBatch =
+        if (topJson.isNotBlank()) {
+          parseKmzhBatch(
+            jsonString = topJson,
+            userId = userId,
+            pdfFileName = pdfFileName,
+            pdfInternalPath = pdfInternalPath,
+            defaultSubject = "",
+            defaultTodayIso = defaultTodayIso,
+            nowMillis = nowMillis,
+            initialAcademicYear = initialAcademicYear,
+            initialChapter = initialChapter,
+            initialSubject = initialSubject,
+            initialClassName = initialClassName,
+          )
+        } else null
+      if (topBatch != null) {
+        results += topBatch
+      }
+
+      val nextYear = topBatch?.academicYear?.ifBlank { initialAcademicYear } ?: initialAcademicYear
+      val nextChapter =
+        topBatch?.items?.lastOrNull()?.chapter?.ifBlank { initialChapter }
+          ?: topBatch?.chapter?.ifBlank { initialChapter }
+          ?: initialChapter
+      val nextSubject = topBatch?.subject?.ifBlank { initialSubject } ?: initialSubject
+      val nextClass = topBatch?.className?.ifBlank { initialClassName } ?: initialClassName
+      val nextTopic = topBatch?.items?.lastOrNull()?.topic ?: lastExtractedTopic
+
+      val bottomPrompt =
+        buildKtzhTablePrompt(
+          pdfFileName = pdfFileName,
+          pageRangeNote = "$pageNumberOneBased-бет (төменгі бөлігі)",
+          carriedAcademicYear = nextYear,
+          carriedChapter = nextChapter,
+          carriedSubject = nextSubject,
+          carriedClassName = nextClass,
+          lastExtractedTopic = nextTopic,
+        )
+      val bottomJson =
+        runWithFallback(
+          primaryTimeoutMs = PRIMARY_TIMEOUT_MS,
+          fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+        ) { model ->
+          generateJsonText(
+            model,
+            content {
+              image(bottomBitmap)
+              text(bottomPrompt)
+            },
+          )
+        }
+      if (bottomJson.isNotBlank()) {
+        results +=
+          parseKmzhBatch(
+            jsonString = bottomJson,
+            userId = userId,
+            pdfFileName = pdfFileName,
+            pdfInternalPath = pdfInternalPath,
+            defaultSubject = "",
+            defaultTodayIso = defaultTodayIso,
+            nowMillis = nowMillis,
+            initialAcademicYear = nextYear,
+            initialChapter = nextChapter,
+            initialSubject = nextSubject,
+            initialClassName = nextClass,
+          )
+      }
+      return results
+    } finally {
+      runCatching { topBitmap.recycle() }
+      runCatching { bottomBitmap.recycle() }
+    }
+  }
+
+  internal fun mergeBatchesWithoutBoundaryDuplicates(
     batches: List<ParsedKtzhBatch>,
     nowMillis: Long,
   ): List<ShortTermPlanItem> {
     if (batches.isEmpty()) return emptyList()
     val merged = mutableListOf<ShortTermPlanItem>()
     batches.forEach { batch ->
+      val trailingWindow = merged.takeLast(8)
       batch.items.forEachIndexed { idx, item ->
-        val prev = merged.lastOrNull()
         val isBoundaryDuplicate =
-          idx == 0 &&
-            prev != null &&
-            prev.topic.equals(item.topic, ignoreCase = true) &&
-            prev.dateIso == item.dateIso &&
-            prev.objective.equals(item.objective, ignoreCase = true)
+          idx < 8 &&
+            trailingWindow.any { prev ->
+              prev.topic.equals(item.topic, ignoreCase = true) &&
+                prev.dateIso == item.dateIso &&
+                prev.objective.equals(item.objective, ignoreCase = true) &&
+                prev.className.equals(item.className, ignoreCase = true) &&
+                prev.subject.equals(item.subject, ignoreCase = true)
+            }
         if (!isBoundaryDuplicate) {
           merged += item
         }
@@ -792,13 +1082,15 @@ object KmzhPdfAiAnalyzer {
     val docChapter =
       (root["chapter"] as? String).orEmpty().trim().ifBlank { initialChapter }
     val docSubject =
-      (root["subject"] as? String)
+      PersonalScheduleHelper.cleanKtzhSubjectLabel((root["subject"] as? String).orEmpty())
+        .ifBlank { PersonalScheduleHelper.cleanKtzhSubjectLabel(initialSubject) }
+        .ifBlank { PersonalScheduleHelper.cleanKtzhSubjectLabel(defaultSubject) }
+    val docClass =
+      (root["className"] as? String)
         .orEmpty()
         .trim()
-        .ifBlank { initialSubject }
-        .ifBlank { defaultSubject }
-    val docClass =
-      (root["className"] as? String).orEmpty().trim().ifBlank { initialClassName }
+        .let { if (it.isNotBlank()) PersonalScheduleHelper.normalizeClassNameLabel(it) else "" }
+        .ifBlank { initialClassName }
     val lessonsList =
       root["lessons"] as? List<*>
         ?: return ParsedKtzhBatch(docAcademicYear, docChapter, docSubject, docClass, emptyList())
@@ -818,16 +1110,20 @@ object KmzhPdfAiAnalyzer {
         if (rowChapter.isNotBlank()) {
           runningChapter = rowChapter
         }
-        val rowSubject = (obj["subject"] as? String).orEmpty().trim()
+        val rowSubject =
+          PersonalScheduleHelper.cleanKtzhSubjectLabel((obj["subject"] as? String).orEmpty())
         if (rowSubject.isNotBlank()) {
           runningSubject = rowSubject
         }
         val rowClass = (obj["className"] as? String).orEmpty().trim()
         if (rowClass.isNotBlank()) {
-          runningClass = rowClass
+          runningClass = PersonalScheduleHelper.normalizeClassNameLabel(rowClass)
         }
 
         if (topic.isBlank() && objective.isBlank()) continue
+        if (topic.lowercase(Locale.ROOT) in HEADER_PLACEHOLDER_TOPICS && objective.isBlank()) {
+          continue
+        }
 
         val rawDate = (obj["dateIso"] as? String).orEmpty().trim()
         val itemDateIso =
@@ -882,4 +1178,3 @@ object KmzhPdfAiAnalyzer {
       nowMillis = nowMillis,
     ).items
 }
-

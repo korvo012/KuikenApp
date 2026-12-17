@@ -511,6 +511,18 @@ data class AppStrings(
   val kmzhTableTopicHeader: String get() = planner.kmzhTableTopicHeader
   val kmzhTableObjectiveHeader: String get() = planner.kmzhTableObjectiveHeader
   val kmzhPdfGroupTitle: (String) -> String get() = planner.kmzhPdfGroupTitle
+  val kmzhTodayAllClassesHeader: (Int) -> String get() = planner.kmzhTodayAllClassesHeader
+  val kmzhClassUnspecified: String get() = planner.kmzhClassUnspecified
+  val kmzhLessonsCountBadge: (Int) -> String get() = planner.kmzhLessonsCountBadge
+  val kmzhNoLessonToday: String get() = planner.kmzhNoLessonToday
+  val kmzhNextTopicLabel: (String, String) -> String get() = planner.kmzhNextTopicLabel
+  val kmzhTodayBadge: String get() = planner.kmzhTodayBadge
+  val kmzhRemoveClassBtn: String get() = planner.kmzhRemoveClassBtn
+  val kmzhRemoveClassConfirmTitle: String get() = planner.kmzhRemoveClassConfirmTitle
+  val kmzhRemoveClassConfirmMsg: (String, Int) -> String get() = planner.kmzhRemoveClassConfirmMsg
+  val kmzhClassCountChip: (Int) -> String get() = planner.kmzhClassCountChip
+  val kmzhAiScanningProgressMsg: (Int, Int, Int) -> String get() = planner.kmzhAiScanningProgressMsg
+  val kmzhClassesGridTitle: String get() = planner.kmzhClassesGridTitle
   val widgetPrevBtn: String get() = planner.widgetPrevBtn
   val widgetNextBtn: String get() = planner.widgetNextBtn
 }
@@ -581,6 +593,18 @@ data class AppPlannerStrings(
   val kmzhTableTopicHeader: String,
   val kmzhTableObjectiveHeader: String,
   val kmzhPdfGroupTitle: (String) -> String,
+  val kmzhTodayAllClassesHeader: (Int) -> String,
+  val kmzhClassUnspecified: String,
+  val kmzhLessonsCountBadge: (Int) -> String,
+  val kmzhNoLessonToday: String,
+  val kmzhNextTopicLabel: (String, String) -> String,
+  val kmzhTodayBadge: String,
+  val kmzhRemoveClassBtn: String,
+  val kmzhRemoveClassConfirmTitle: String,
+  val kmzhRemoveClassConfirmMsg: (String, Int) -> String,
+  val kmzhClassCountChip: (Int) -> String,
+  val kmzhAiScanningProgressMsg: (Int, Int, Int) -> String,
+  val kmzhClassesGridTitle: String,
   val widgetPrevBtn: String,
   val widgetNextBtn: String,
 )
@@ -1339,6 +1363,25 @@ fun stringsFor(language: AppLanguage): AppStrings =
             kmzhTableTopicHeader = "Сабақ тақырыбы",
             kmzhTableObjectiveHeader = "Сабақ мақсаты",
             kmzhPdfGroupTitle = { name -> "PDF: $name" },
+            kmzhTodayAllClassesHeader = { count -> "Бүгінгі сабақ тақырыптары ($count сынып)" },
+            kmzhClassUnspecified = "Сынып көрсетілмеген",
+            kmzhLessonsCountBadge = { count -> "$count сабақ" },
+            kmzhNoLessonToday = "Бүгінге сабақ қойылмаған",
+            kmzhNextTopicLabel = { date, topic -> "Келесі ($date): $topic" },
+            kmzhTodayBadge = "Бүгін",
+            kmzhRemoveClassBtn = "Кетіру",
+            kmzhRemoveClassConfirmTitle = "Сынып КТЖ-сын кетіру",
+            kmzhRemoveClassConfirmMsg = { title, count -> "«$title» бөліміндегі барлық $count сабақты өшіргіңіз келе ме?" },
+            kmzhClassCountChip = { count -> "$count сынып" },
+            kmzhAiScanningProgressMsg = { cur, tot, rows ->
+              when {
+                tot > 0 && cur > 0 ->
+                  "ЖИ $cur / $tot-бетті сканерлеуде (табылды: $rows сабақ)..."
+                tot > 0 -> "ЖИ КТЖ кестесін сканерлеуде ($tot бет)..."
+                else -> "ЖИ PDF ішіндегі КТЖ кестесін бүкіл датасымен сканерлеп көшіруде..."
+              }
+            },
+            kmzhClassesGridTitle = "Сыныптар мен пәндер",
             widgetPrevBtn = "Артқа",
             widgetNextBtn = "Алдыға",
           ),
@@ -1855,6 +1898,25 @@ fun stringsFor(language: AppLanguage): AppStrings =
             kmzhTableTopicHeader = "Тема урока",
             kmzhTableObjectiveHeader = "Цель урока",
             kmzhPdfGroupTitle = { name -> "PDF: $name" },
+            kmzhTodayAllClassesHeader = { count -> "Темы на сегодня ($count кл.)" },
+            kmzhClassUnspecified = "Класс не указан",
+            kmzhLessonsCountBadge = { count -> "$count ур." },
+            kmzhNoLessonToday = "На сегодня урока нет",
+            kmzhNextTopicLabel = { date, topic -> "След. ($date): $topic" },
+            kmzhTodayBadge = "Сегодня",
+            kmzhRemoveClassBtn = "Удалить",
+            kmzhRemoveClassConfirmTitle = "Удалить раздел КТП",
+            kmzhRemoveClassConfirmMsg = { title, count -> "Удалить все $count уроков раздела «$title»?" },
+            kmzhClassCountChip = { count -> "$count кл." },
+            kmzhAiScanningProgressMsg = { cur, tot, rows ->
+              when {
+                tot > 0 && cur > 0 ->
+                  "ИИ сканирует стр. $cur / $tot (найдено уроков: $rows)..."
+                tot > 0 -> "ИИ сканирует таблицу КТП ($tot стр.)..."
+                else -> "ИИ сканирует всю таблицу КТП из PDF вместе с датами..."
+              }
+            },
+            kmzhClassesGridTitle = "Классы и предметы",
             widgetPrevBtn = "Назад",
             widgetNextBtn = "Вперёд",
           ),

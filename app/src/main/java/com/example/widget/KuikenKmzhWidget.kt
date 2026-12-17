@@ -30,6 +30,8 @@ import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
+import androidx.glance.appwidget.lazy.LazyColumn
+import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.appwidget.state.updateAppWidgetState
@@ -192,18 +194,18 @@ private suspend fun stepKmzhWidgetPlan(
   val prefsRepo = UserPrefsRepository(appContext)
   val uid = withContext(Dispatchers.IO) { prefsRepo.activeWidgetUserIdFlow.first() }.orEmpty()
   val allPlans = withContext(Dispatchers.IO) { prefsRepo.shortTermPlansFlow.first() }
-  val ordered = PersonalScheduleHelper.orderedKmzhPlansForWidget(allPlans, uid)
-  if (ordered.isEmpty()) return
-
   val todayIso = PersonalScheduleHelper.todayIso()
+  val selectableDates = PersonalScheduleHelper.widgetSelectableKmzhDates(allPlans, uid, todayIso)
+  if (selectableDates.isEmpty()) return
+
   val currentState =
     getAppWidgetState(appContext, PreferencesGlanceStateDefinition, glanceId)
   val storedIdx = currentState[KuikenKmzhWidget.KEY_PLAN_INDEX] ?: -1
   val currentIdx =
-    if (storedIdx in ordered.indices) storedIdx
-    else PersonalScheduleHelper.defaultKmzhWidgetIndex(ordered, todayIso)
+    if (storedIdx in selectableDates.indices) storedIdx
+    else PersonalScheduleHelper.defaultKmzhDateIndex(selectableDates, todayIso)
 
-  val nextIdx = ((currentIdx + delta) % ordered.size + ordered.size) % ordered.size
+  val nextIdx = ((currentIdx + delta) % selectableDates.size + selectableDates.size) % selectableDates.size
   updateAppWidgetState(appContext, glanceId) { prefs ->
     prefs[KuikenKmzhWidget.KEY_PLAN_INDEX] = nextIdx
     prefs[KuikenKmzhWidget.KEY_REVISION] = (prefs[KuikenKmzhWidget.KEY_REVISION] ?: 0) + 1
@@ -257,15 +259,19 @@ private fun KmzhWidgetContent(
     return
   }
 
-  val orderedPlans = PersonalScheduleHelper.orderedKmzhPlansForWidget(allPlans, uid)
-  val effectiveIndex =
+  val classGroups = PersonalScheduleHelper.groupKtzhByClassAndSubject(allPlans, uid)
+  val selectableDates = PersonalScheduleHelper.widgetSelectableKmzhDates(allPlans, uid, todayIso)
+  val effectiveDateIndex =
     when {
-      orderedPlans.isEmpty() -> -1
-      savedPlanIndex in orderedPlans.indices -> savedPlanIndex
-      else -> PersonalScheduleHelper.defaultKmzhWidgetIndex(orderedPlans, todayIso)
+      selectableDates.isEmpty() -> -1
+      savedPlanIndex in selectableDates.indices -> savedPlanIndex
+      else -> PersonalScheduleHelper.defaultKmzhDateIndex(selectableDates, todayIso)
     }
-  val currentPlan = orderedPlans.getOrNull(effectiveIndex)
-  val headerSubtitle = PersonalScheduleHelper.formatReadableTodayHeader(language, todayIso)
+  val activeDateIso = selectableDates.getOrNull(effectiveDateIndex) ?: todayIso
+  val dailyItems = PersonalScheduleHelper.buildDailySummaryByClass(classGroups, activeDateIso)
+  val headerSubtitle =
+    PersonalScheduleHelper.formatReadableTodayHeader(language, activeDateIso) +
+      if (activeDateIso == todayIso) " • ${strings.kmzhTodayBadge}" else ""
 
   Column(
     modifier =
@@ -291,7 +297,9 @@ private fun KmzhWidgetContent(
         Spacer(modifier = GlanceModifier.width(6.dp))
         Column {
           Text(
-            text = strings.kmzhTodayWidgetHeader,
+            text =
+              if (dailyItems.isNotEmpty()) "${strings.kmzhTodayWidgetHeader} (${dailyItems.size})"
+              else strings.kmzhTodayWidgetHeader,
             style =
               TextStyle(
                 color = GlanceTheme.colors.onSurface,
@@ -326,7 +334,7 @@ private fun KmzhWidgetContent(
 
     Spacer(modifier = GlanceModifier.height(6.dp))
 
-    if (currentPlan == null) {
+    if (dailyItems.isEmpty()) {
       Box(
         modifier =
           GlanceModifier.fillMaxSize()
@@ -343,102 +351,118 @@ private fun KmzhWidgetContent(
         )
       }
     } else {
-      val isToday = currentPlan.dateIso == todayIso
-      val cardBg =
-        if (isToday) GlanceTheme.colors.primaryContainer else GlanceTheme.colors.surfaceVariant
-      val textColor =
-        if (isToday) GlanceTheme.colors.onPrimaryContainer else GlanceTheme.colors.onSurface
-      val formattedDate = PersonalScheduleHelper.formatDisplayDate(currentPlan.dateIso)
-
-      Column(
-        modifier =
-          GlanceModifier.fillMaxWidth()
-            .defaultWeight()
-            .background(cardBg)
-            .cornerRadius(14.dp)
-            .clickable(openAction)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+      LazyColumn(
+        modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
       ) {
-        Row(
-          modifier = GlanceModifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Box(
-            modifier =
-              GlanceModifier.background(GlanceTheme.colors.primary)
-                .cornerRadius(8.dp)
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text(
-              text = formattedDate,
-              style =
-                TextStyle(
-                  color = GlanceTheme.colors.onPrimary,
-                  fontSize = 10.sp,
-                  fontWeight = FontWeight.Bold,
-                ),
-              maxLines = 1,
+        items(dailyItems) { summary ->
+          val lessonsOnDate = summary.todayLessons
+          val hasLessonOnDate = lessonsOnDate.isNotEmpty()
+          val cardBg =
+            if (hasLessonOnDate && activeDateIso == todayIso) GlanceTheme.colors.primaryContainer
+            else GlanceTheme.colors.surfaceVariant
+          val textColor =
+            if (hasLessonOnDate && activeDateIso == todayIso) GlanceTheme.colors.onPrimaryContainer
+            else GlanceTheme.colors.onSurface
+          val classTitle =
+            PersonalScheduleHelper.formatKtzhClassSubjectTitle(
+              className = summary.className,
+              subject = summary.subject,
+              unspecifiedClassLabel = strings.kmzhClassUnspecified,
             )
-          }
-          Spacer(modifier = GlanceModifier.width(6.dp))
-          val metaText =
-            listOf(currentPlan.chapter, currentPlan.subject, currentPlan.className)
-              .filter { it.isNotBlank() }
-              .joinToString(" • ")
-          Text(
-            text = metaText,
-            style =
-              TextStyle(
-                color = textColor,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Medium,
-              ),
-            modifier = GlanceModifier.defaultWeight(),
-            maxLines = 1,
-          )
-          if (currentPlan.pdfInternalPath.isNotBlank()) {
-            Spacer(modifier = GlanceModifier.width(4.dp))
-            Box(
+
+          Column(modifier = GlanceModifier.fillMaxWidth().padding(bottom = 6.dp)) {
+            Column(
               modifier =
-                GlanceModifier.background(GlanceTheme.colors.secondaryContainer)
-                  .cornerRadius(8.dp)
-                  .padding(horizontal = 5.dp, vertical = 2.dp),
-              contentAlignment = Alignment.Center,
+                GlanceModifier.fillMaxWidth()
+                  .background(cardBg)
+                  .cornerRadius(12.dp)
+                  .clickable(openAction)
+                  .padding(horizontal = 10.dp, vertical = 7.dp)
             ) {
-              Text(
-                text = "PDF ✓",
-                style =
-                  TextStyle(
-                    color = GlanceTheme.colors.onSecondaryContainer,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                  ),
-                maxLines = 1,
-              )
+              Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Box(
+                  modifier =
+                    GlanceModifier.background(GlanceTheme.colors.primary)
+                      .cornerRadius(7.dp)
+                      .padding(horizontal = 6.dp, vertical = 2.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Text(
+                    text =
+                      PersonalScheduleHelper.formatKtzhClassLabelForTile(summary.className)
+                        .ifBlank { strings.kmzhClassUnspecified },
+                    style =
+                      TextStyle(
+                        color = GlanceTheme.colors.onPrimary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                      ),
+                    maxLines = 1,
+                  )
+                }
+                Spacer(modifier = GlanceModifier.width(6.dp))
+                Text(
+                  text = summary.subject.ifBlank { classTitle },
+                  style =
+                    TextStyle(
+                      color = textColor,
+                      fontSize = 11.sp,
+                      fontWeight = FontWeight.Bold,
+                    ),
+                  modifier = GlanceModifier.defaultWeight(),
+                  maxLines = 1,
+                )
+              }
+
+              Spacer(modifier = GlanceModifier.height(3.dp))
+              if (hasLessonOnDate) {
+                val primaryLesson = lessonsOnDate.first()
+                if (primaryLesson.chapter.isNotBlank() && !isCompactHeight) {
+                  Text(
+                    text = primaryLesson.chapter,
+                    style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 10.sp),
+                    maxLines = 1,
+                  )
+                }
+                val combinedTopics = lessonsOnDate.joinToString(" / ") { it.topic }
+                Text(
+                  text = combinedTopics,
+                  style =
+                    TextStyle(
+                      color = textColor,
+                      fontSize = 12.sp,
+                      fontWeight = FontWeight.Bold,
+                    ),
+                  maxLines = if (isCompactHeight) 1 else 2,
+                )
+              } else {
+                Text(
+                  text = strings.kmzhNoLessonToday,
+                  style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp),
+                  maxLines = 1,
+                )
+                summary.nextLesson?.let { upcoming ->
+                  Text(
+                    text =
+                      strings.kmzhNextTopicLabel(
+                        PersonalScheduleHelper.formatDisplayDate(upcoming.dateIso),
+                        upcoming.topic,
+                      ),
+                    style =
+                      TextStyle(
+                        color = textColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                      ),
+                    maxLines = 1,
+                  )
+                }
+              }
             }
           }
-        }
-
-        Spacer(modifier = GlanceModifier.height(4.dp))
-        Text(
-          text = currentPlan.topic,
-          style =
-            TextStyle(
-              color = textColor,
-              fontSize = if (isCompactHeight) 12.sp else 13.sp,
-              fontWeight = FontWeight.Bold,
-            ),
-          maxLines = if (isCompactHeight) 2 else 3,
-        )
-
-        if (!isCompactHeight && currentPlan.objective.isNotBlank()) {
-          Spacer(modifier = GlanceModifier.height(3.dp))
-          Text(
-            text = currentPlan.objective,
-            style = TextStyle(color = textColor, fontSize = 11.sp),
-            maxLines = 2,
-          )
         }
       }
 
@@ -475,7 +499,9 @@ private fun KmzhWidgetContent(
           contentAlignment = Alignment.Center,
         ) {
           Text(
-            text = "${effectiveIndex + 1} / ${orderedPlans.size}",
+            text =
+              if (selectableDates.isNotEmpty()) "${effectiveDateIndex + 1} / ${selectableDates.size}"
+              else strings.kmzhClassCountChip(dailyItems.size),
             style =
               TextStyle(
                 color = GlanceTheme.colors.onSurfaceVariant,

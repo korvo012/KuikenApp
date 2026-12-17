@@ -38,6 +38,25 @@ data class MergedPersonalSchedule(
   val hasPersonalMoves: Boolean,
 )
 
+@Immutable
+data class KtzhClassGroup(
+  val groupKey: String,
+  val className: String,
+  val subject: String,
+  val chapterTitle: String,
+  val pdfFiles: List<Pair<String, String>>,
+  val rows: List<ShortTermPlanItem>,
+)
+
+@Immutable
+data class KtzhDailySummaryItem(
+  val groupKey: String,
+  val className: String,
+  val subject: String,
+  val todayLessons: List<ShortTermPlanItem>,
+  val nextLesson: ShortTermPlanItem?,
+)
+
 object PersonalScheduleHelper {
 
   fun todayIso(calendar: Calendar = Calendar.getInstance()): String =
@@ -469,6 +488,8 @@ object PersonalScheduleHelper {
   private val ISO_IN_TEXT_REGEX = Regex("\\b(20\\d{2})-(\\d{1,2})-(\\d{1,2})\\b")
   private val DAY_RANGE_SAME_MONTH_REGEX =
     Regex("^\\s*(\\d{1,2})\\s*[-–—]\\s*\\d{1,2}\\s*[./]\\s*(\\d{1,2})(?:\\s*[./]\\s*(\\d{2,4}))?")
+  private val DM_RANGE_NO_YEAR_REGEX =
+    Regex("^\\s*(\\d{1,2})\\s*[./]\\s*(\\d{1,2})\\s*[-–—]\\s*\\d{1,2}\\s*[./]\\s*\\d{1,2}(?:\\s*[./]\\s*(\\d{2,4}))?")
   private val DMY_NUMERIC_REGEX =
     Regex("\\b(\\d{1,2})\\s*([./-])\\s*(\\d{1,2})\\s*\\2\\s*(\\d{2,4})\\b")
   private val DM_NO_YEAR_REGEX =
@@ -478,6 +499,14 @@ object PersonalScheduleHelper {
       "(?i)(?:^|[\\s,(])(\\d{1,2})(?:\\s*[-–—]\\s*\\d{1,2})?[\\s.]+([а-яәіңғүұқөһёa-z]{3,})(?:[\\s.,]+(\\d{2,4}))?"
     )
   private val TRAILING_ROW_INDEX_REGEX = Regex("_(\\d{1,6})$")
+  private val CLASS_GRADE_LETTER_REGEX =
+    Regex(
+      "^(\\d{1,2})\\s*[-«\"'(\\[]?\\s*([А-ЯӘІҢҒҮҰҚӨҺЁA-Z])\\s*[»\"')\\]]?(?:\\s*[-–]?\\s*(?:сынып|сыныбы|класс|кл\\.?|сын\\.?))?$",
+      RegexOption.IGNORE_CASE,
+    )
+  private val CLASS_GRADE_ONLY_REGEX =
+    Regex("^(\\d{1,2})(?:\\s*[-–]?\\s*(?:сынып|сыныбы|класс|кл\\.?|сын\\.?))?$", RegexOption.IGNORE_CASE)
+  private val CLASS_LEADING_NUMBER_REGEX = Regex("(\\d{1,2})")
 
   fun inferAcademicYearPair(
     academicYearHint: String,
@@ -590,6 +619,20 @@ object PersonalScheduleHelper {
       }
     }
 
+    DM_RANGE_NO_YEAR_REGEX.find(clean)?.let { match ->
+      val d = match.groupValues[1].toIntOrNull()
+      val m = match.groupValues[2].toIntOrNull()
+      val yRaw = match.groupValues[3].toIntOrNull()
+      if (d != null && m != null && m in 1..12) {
+        val y =
+          if (yRaw != null) resolveTwoOrFourDigitYear(yRaw)
+          else resolveAcademicYearForMonth(m, academicYearHint, referenceIso)
+        if (y != null) {
+          formatValidatedIso(y, m, d)?.let { return it }
+        }
+      }
+    }
+
     DMY_NUMERIC_REGEX.find(clean)?.let { match ->
       val d = match.groupValues[1].toIntOrNull()
       val m = match.groupValues[3].toIntOrNull()
@@ -644,6 +687,137 @@ object PersonalScheduleHelper {
     return match.groupValues[1].toIntOrNull() ?: Int.MAX_VALUE
   }
 
+  fun normalizeClassNameLabel(raw: String): String {
+    val clean = raw.trim().replace(Regex("\\s+"), " ")
+    if (clean.isEmpty()) return ""
+    CLASS_GRADE_LETTER_REGEX.matchEntire(clean)?.let { m ->
+      val grade = m.groupValues[1]
+      val letter = m.groupValues[2].uppercase(Locale.ROOT)
+      return "$grade «$letter»"
+    }
+    CLASS_GRADE_ONLY_REGEX.matchEntire(clean)?.let { m ->
+      return "${m.groupValues[1]}-сынып"
+    }
+    return clean
+  }
+
+  private fun extractClassSortGrade(className: String): Int =
+    CLASS_LEADING_NUMBER_REGEX.find(className)?.groupValues?.get(1)?.toIntOrNull() ?: Int.MAX_VALUE
+
+  private val SUBJECT_PREFIX_REGEX = Regex("(?iu)^(?:пән[іи]?|предмет)\\s*[:\\-–—]\\s*")
+  private val SUBJECT_SUFFIX_REGEX = Regex("(?iu)\\s+(?:пәнінен|пәні|пән|бойынша)$")
+
+  fun cleanKtzhSubjectLabel(raw: String): String {
+    var clean = raw.trim().replace(Regex("\\s+"), " ")
+    if (clean.isBlank()) return ""
+    clean =
+      clean
+        .replace(SUBJECT_PREFIX_REGEX, "")
+        .replace(SUBJECT_SUFFIX_REGEX, "")
+        .trim()
+        .trim(',', '.', ':', ';', '-', '«', '»', '"', '\'')
+        .trim()
+    return clean
+  }
+
+  fun formatKtzhClassLabelForTile(className: String): String {
+    val norm = normalizeClassNameLabel(className)
+    if (norm.isBlank()) return ""
+    return norm.replace(Regex("^(\\d{1,2})-сынып$"), "$1 сынып")
+  }
+
+  fun formatKtzhClassSubjectTitle(
+    className: String,
+    subject: String,
+    unspecifiedClassLabel: String = "",
+  ): String {
+    val cleanClass = formatKtzhClassLabelForTile(className).ifBlank { unspecifiedClassLabel.trim() }
+    val cleanSubject = cleanKtzhSubjectLabel(subject)
+    return listOf(cleanClass, cleanSubject).filter { it.isNotBlank() }.joinToString(" ")
+  }
+
+  fun groupKtzhByClassAndSubject(
+    allPlans: List<ShortTermPlanItem>,
+    userId: String,
+  ): List<KtzhClassGroup> {
+    if (userId.isBlank()) return emptyList()
+    val owned = allPlans.filter { it.userId == userId }
+    if (owned.isEmpty()) return emptyList()
+
+    return owned
+      .groupBy { item ->
+        val normClass = normalizeClassNameLabel(item.className)
+        val normKeySubject = cleanKtzhSubjectLabel(item.subject).ifBlank { item.subject.trim() }
+        if (normClass.isBlank() && normKeySubject.isBlank()) {
+          "file:${item.pdfInternalPath.ifBlank { item.id }}"
+        } else {
+          "cls:${normClass.lowercase(Locale.ROOT)}|subj:${normKeySubject.lowercase(Locale.ROOT)}"
+        }
+      }
+      .entries
+      .map { (key, rows) ->
+        val sortedRows =
+          rows.sortedWith(
+            compareBy<ShortTermPlanItem> { extractPlanRowOrder(it) }
+              .thenBy { it.dateIso.ifBlank { "9999-99-99" } }
+              .thenBy { it.id }
+          )
+        val displayClass =
+          sortedRows
+            .firstNotNullOfOrNull { normalizeClassNameLabel(it.className).takeIf { c -> c.isNotBlank() } }
+            .orEmpty()
+        val displaySubject =
+          sortedRows
+            .firstNotNullOfOrNull {
+              cleanKtzhSubjectLabel(it.subject).ifBlank { it.subject.trim() }.takeIf { s -> s.isNotBlank() }
+            }
+            .orEmpty()
+        val firstChapter =
+          sortedRows.firstNotNullOfOrNull { it.chapter.trim().takeIf { c -> c.isNotBlank() } }.orEmpty()
+        val pdfFiles =
+          sortedRows
+            .filter { it.pdfInternalPath.isNotBlank() }
+            .map { it.pdfInternalPath to it.pdfFileName.ifBlank { "КТЖ.pdf" } }
+            .distinctBy { it.first }
+        KtzhClassGroup(
+          groupKey = key,
+          className = displayClass,
+          subject = displaySubject,
+          chapterTitle = firstChapter,
+          pdfFiles = pdfFiles,
+          rows = sortedRows,
+        )
+      }
+      .sortedWith(
+        compareBy<KtzhClassGroup> { extractClassSortGrade(it.className) }
+          .thenBy { it.className.lowercase(Locale.ROOT) }
+          .thenBy { it.subject.lowercase(Locale.ROOT) }
+      )
+  }
+
+  fun buildDailySummaryByClass(
+    groups: List<KtzhClassGroup>,
+    targetDateIso: String = todayIso(),
+  ): List<KtzhDailySummaryItem> =
+    groups.map { group ->
+      val onDate = group.rows.filter { it.dateIso == targetDateIso }
+      val next =
+        if (onDate.isNotEmpty()) {
+          null
+        } else {
+          group.rows.firstOrNull { it.dateIso.isNotBlank() && it.dateIso > targetDateIso }
+            ?: group.rows.lastOrNull { it.dateIso.isNotBlank() }
+            ?: group.rows.firstOrNull()
+        }
+      KtzhDailySummaryItem(
+        groupKey = group.groupKey,
+        className = group.className,
+        subject = group.subject,
+        todayLessons = onDate,
+        nextLesson = next,
+      )
+    }
+
   fun orderedKmzhPlansForWidget(
     allPlans: List<ShortTermPlanItem>,
     userId: String,
@@ -668,6 +842,43 @@ object PersonalScheduleHelper {
     if (firstUpcoming >= 0) return firstUpcoming
     val lastDated = orderedPlans.indexOfLast { it.dateIso.isNotBlank() }
     return if (lastDated >= 0) lastDated else 0
+  }
+
+  fun orderedKmzhDates(
+    allPlans: List<ShortTermPlanItem>,
+    userId: String,
+  ): List<String> {
+    if (userId.isBlank()) return emptyList()
+    return allPlans
+      .asSequence()
+      .filter { it.userId == userId && it.dateIso.isNotBlank() }
+      .map { it.dateIso }
+      .distinct()
+      .sorted()
+      .toList()
+  }
+
+  fun widgetSelectableKmzhDates(
+    allPlans: List<ShortTermPlanItem>,
+    userId: String,
+    todayIso: String = todayIso(),
+  ): List<String> {
+    if (userId.isBlank()) return emptyList()
+    val owned = allPlans.filter { it.userId == userId }
+    if (owned.isEmpty()) return emptyList()
+    return (owned.asSequence().map { it.dateIso }.filter { it.isNotBlank() } + sequenceOf(todayIso))
+      .distinct()
+      .sorted()
+      .toList()
+  }
+
+  fun defaultKmzhDateIndex(
+    orderedDates: List<String>,
+    todayIso: String = todayIso(),
+  ): Int {
+    if (orderedDates.isEmpty()) return -1
+    val exactOrUpcoming = orderedDates.indexOfFirst { it >= todayIso }
+    return if (exactOrUpcoming >= 0) exactOrUpcoming else orderedDates.lastIndex
   }
 
   fun formatReadableTodayHeader(language: AppLanguage, dateIso: String = todayIso()): String {

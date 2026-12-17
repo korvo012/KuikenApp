@@ -4,14 +4,19 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,12 +26,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -38,7 +48,9 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
@@ -51,22 +63,27 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.KmzhAiScanState
+import com.example.data.KtzhClassGroup
 import com.example.data.MergedPersonalLesson
 import com.example.data.PersonalScheduleHelper
 import com.example.model.BellPeriod
@@ -75,7 +92,13 @@ import com.example.model.PersonalTempLesson
 import com.example.model.ShortTermPlanItem
 import com.example.model.TeacherSchedule
 import com.example.ui.AppStrings
+import com.example.ui.theme.EditorialAmberAccent
+import com.example.ui.theme.EditorialBlueAccent
+import com.example.ui.theme.EditorialInkCharcoal
+import com.example.ui.theme.LocalResponsiveUiSpec
 import com.example.widget.KuikenKmzhWidgetReceiver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun TempScheduleTabContent(
@@ -560,16 +583,6 @@ internal fun MergedPersonalLessonCard(
   }
 }
 
-private data class KmzhScheduleGroup(
-  val groupKey: String,
-  val pdfFileName: String,
-  val pdfInternalPath: String,
-  val chapterTitle: String,
-  val subject: String,
-  val className: String,
-  val rows: List<ShortTermPlanItem>,
-)
-
 @Composable
 internal fun KmzhPlansTabContent(
   activeUserId: String,
@@ -580,15 +593,19 @@ internal fun KmzhPlansTabContent(
   onUploadPdf: (sourcePdfUri: Uri, defaultSubject: String) -> Unit,
   onDismissScanState: () -> Unit,
   onDeletePlan: (String) -> Unit,
+  onDeletePlanGroup: (List<String>) -> Unit = {},
   onOpenPdfFile: (filePath: String, title: String, subtitle: String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
-  val canPinWidget =
-    remember(context) {
-      Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-        runCatching { AppWidgetManager.getInstance(context).isRequestPinAppWidgetSupported }
-          .getOrDefault(false)
+  val canPinWidget by
+    produceState(initialValue = false, context) {
+      value =
+        withContext(Dispatchers.IO) {
+          Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            runCatching { AppWidgetManager.getInstance(context).isRequestPinAppWidgetSupported }
+              .getOrDefault(false)
+        }
     }
 
   val pdfUploadLauncher =
@@ -600,40 +617,397 @@ internal fun KmzhPlansTabContent(
 
   val todayIso = remember { PersonalScheduleHelper.todayIso() }
   var filterTodayOnly by rememberSaveable { mutableStateOf(false) }
+  var selectedGroupKey by rememberSaveable { mutableStateOf<String?>(null) }
 
-  val groupedSchedules =
-    remember(allPlans, activeUserId, filterTodayOnly, todayIso) {
-      val owned =
-        allPlans
-          .filter { it.userId == activeUserId }
-          .let { list -> if (filterTodayOnly) list.filter { it.dateIso == todayIso } else list }
-      owned
-        .groupBy { it.pdfInternalPath.ifBlank { it.id } }
-        .entries
-        .sortedByDescending { entry -> entry.value.maxOfOrNull { it.updatedAtMillis } ?: 0L }
-        .map { (key, rows) ->
-          val sortedRows =
-            rows.sortedWith(
-              compareBy<ShortTermPlanItem> { PersonalScheduleHelper.extractPlanRowOrder(it) }
-                .thenBy { it.dateIso.ifBlank { "9999-99-99" } }
-                .thenBy { it.id }
+  val classGroups =
+    remember(allPlans, activeUserId) {
+      PersonalScheduleHelper.groupKtzhByClassAndSubject(allPlans, activeUserId)
+    }
+  val activeGroup =
+    remember(classGroups, selectedGroupKey) {
+      selectedGroupKey?.let { key -> classGroups.firstOrNull { it.groupKey == key } }
+    }
+  val dailySummaries =
+    remember(classGroups, todayIso) {
+      PersonalScheduleHelper.buildDailySummaryByClass(classGroups, todayIso)
+    }
+  val summaryByGroupKey =
+    remember(dailySummaries) { dailySummaries.associateBy { it.groupKey } }
+
+  var detailTodayOnly by rememberSaveable(activeGroup?.groupKey) { mutableStateOf(false) }
+  var pendingDeleteGroup by remember { mutableStateOf<KtzhClassGroup?>(null) }
+  val listState = rememberLazyListState()
+
+  BackHandler(enabled = activeGroup != null) {
+    selectedGroupKey = null
+  }
+
+  pendingDeleteGroup?.let { target ->
+    val displayTitle =
+      PersonalScheduleHelper.formatKtzhClassSubjectTitle(
+        className = target.className,
+        subject = target.subject,
+        unspecifiedClassLabel = strings.kmzhClassUnspecified,
+      )
+    AlertDialog(
+      onDismissRequest = { pendingDeleteGroup = null },
+      title = { Text(strings.kmzhRemoveClassConfirmTitle) },
+      text = {
+        Text(strings.kmzhRemoveClassConfirmMsg(displayTitle, target.rows.size))
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onDeletePlanGroup(target.rows.map { it.id })
+            if (selectedGroupKey == target.groupKey) {
+              selectedGroupKey = null
+            }
+            pendingDeleteGroup = null
+          },
+          colors =
+            ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.error,
+              contentColor = MaterialTheme.colorScheme.onError,
+            ),
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("confirm_delete_kmzh_group_btn"),
+        ) {
+          Text(strings.kmzhRemoveClassBtn)
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { pendingDeleteGroup = null },
+          modifier = Modifier.minimumInteractiveComponentSize(),
+        ) {
+          Text(strings.cancelAction)
+        }
+      },
+    )
+  }
+
+  val spec = LocalResponsiveUiSpec.current
+  val gridColumns = if (spec.isTablet) 4 else 2
+
+  if (activeGroup != null) {
+    val activeTitle =
+      PersonalScheduleHelper.formatKtzhClassSubjectTitle(
+        className = activeGroup.className,
+        subject = activeGroup.subject,
+        unspecifiedClassLabel = strings.kmzhClassUnspecified,
+      )
+    val detailRows =
+      remember(activeGroup.rows, detailTodayOnly, todayIso) {
+        if (detailTodayOnly) activeGroup.rows.filter { it.dateIso == todayIso } else activeGroup.rows
+      }
+
+    LazyColumn(
+      modifier = modifier.fillMaxSize().testTag("kmzh_class_detail_list"),
+      contentPadding = PaddingValues(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      item(key = "kmzh_detail_header") {
+        Row(
+          modifier = Modifier.fillMaxWidth().testTag("kmzh_class_detail_header"),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          IconButton(
+            onClick = { selectedGroupKey = null },
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("kmzh_class_back_btn"),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+              contentDescription = strings.entBackBtn,
             )
-          val first = sortedRows.first()
-          val chapter =
-            sortedRows.firstOrNull { it.chapter.isNotBlank() }?.chapter.orEmpty()
-          KmzhScheduleGroup(
-            groupKey = key,
-            pdfFileName = first.pdfFileName,
-            pdfInternalPath = first.pdfInternalPath,
-            chapterTitle = chapter,
-            subject = sortedRows.firstOrNull { it.subject.isNotBlank() }?.subject.orEmpty(),
-            className = sortedRows.firstOrNull { it.className.isNotBlank() }?.className.orEmpty(),
-            rows = sortedRows,
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = activeTitle,
+              style = MaterialTheme.typography.titleLarge,
+              fontWeight = FontWeight.Bold,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = strings.kmzhLessonsCountBadge(activeGroup.rows.size),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          TextButton(
+            onClick = { pendingDeleteGroup = activeGroup },
+            colors =
+              ButtonDefaults.textButtonColors(
+                contentColor = MaterialTheme.colorScheme.error,
+              ),
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("delete_kmzh_group_${activeGroup.groupKey.hashCode()}"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Delete,
+              contentDescription = strings.kmzhRemoveClassBtn,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+              text = strings.kmzhRemoveClassBtn,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+      }
+
+      item(key = "kmzh_detail_filters") {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          FilterChip(
+            selected = !detailTodayOnly,
+            onClick = { detailTodayOnly = false },
+            label = { Text(strings.kmzhAllFilterChip) },
+            modifier = Modifier.minimumInteractiveComponentSize(),
+          )
+          FilterChip(
+            selected = detailTodayOnly,
+            onClick = { detailTodayOnly = true },
+            label = { Text(strings.kmzhTodayFilterChip) },
+            modifier = Modifier.minimumInteractiveComponentSize(),
           )
         }
+      }
+
+      if (activeGroup.chapterTitle.isNotBlank() && !detailTodayOnly) {
+        item(key = "kmzh_detail_chapter_banner") {
+          Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Text(
+                text = strings.kmzhChapterLabel.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+              )
+              Text(
+                text = activeGroup.chapterTitle,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+          }
+        }
+      }
+
+      if (detailRows.isEmpty()) {
+        item(key = "kmzh_detail_today_empty") {
+          val upcoming = summaryByGroupKey[activeGroup.groupKey]?.nextLesson
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                text = strings.kmzhNoLessonToday,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              if (upcoming != null) {
+                Text(
+                  text =
+                    strings.kmzhNextTopicLabel(
+                      PersonalScheduleHelper.formatDisplayDate(upcoming.dateIso),
+                      upcoming.topic,
+                    ),
+                  style = MaterialTheme.typography.bodySmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+            }
+          }
+        }
+      } else {
+        item(key = "kmzh_detail_table_header") {
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = strings.kmzhTableDateHeader,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.width(74.dp),
+              )
+              Text(
+                text = "${strings.kmzhTableTopicHeader} / ${strings.kmzhTableObjectiveHeader}",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+              )
+            }
+          }
+        }
+
+        itemsIndexed(
+          items = detailRows,
+          key = { _, plan -> "kmzh_row_${activeGroup.groupKey}_${plan.id}" },
+          contentType = { _, _ -> "ktzh_row" },
+        ) { idx, plan ->
+          val prevChapter = if (idx == 0) activeGroup.chapterTitle else detailRows[idx - 1].chapter
+          val showChapterDivider =
+            plan.chapter.isNotBlank() &&
+              (idx > 0 && !plan.chapter.equals(prevChapter, ignoreCase = true) ||
+                (idx == 0 && detailTodayOnly))
+          val isToday = plan.dateIso == todayIso
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            if (showChapterDivider) {
+              Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  text = "${strings.kmzhChapterLabel}: ${plan.chapter}",
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+              }
+            }
+            Surface(
+              color =
+                if (isToday) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+              shape = RoundedCornerShape(10.dp),
+              border =
+                if (isToday) BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier.fillMaxWidth().testTag("kmzh_card_${plan.id}"),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top,
+              ) {
+                Column(modifier = Modifier.width(74.dp)) {
+                  Text(
+                    text = PersonalScheduleHelper.formatDisplayDate(plan.dateIso),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color =
+                      if (isToday) MaterialTheme.colorScheme.primary
+                      else MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text = "${idx + 1}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Column(
+                  modifier = Modifier.weight(1f),
+                  verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                  Text(
+                    text = plan.topic,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  if (plan.objective.isNotBlank()) {
+                    Text(
+                      text = plan.objective,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
+                IconButton(
+                  onClick = { onDeletePlan(plan.id) },
+                  modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                  Icon(
+                    Icons.Filled.Delete,
+                    contentDescription = strings.deleteAction,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(18.dp),
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (activeGroup.pdfFiles.isNotEmpty()) {
+        item(key = "kmzh_detail_pdf_footer") {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            activeGroup.pdfFiles.forEach { (pdfPath, pdfName) ->
+              FilledTonalButton(
+                onClick = {
+                  onOpenPdfFile(
+                    pdfPath,
+                    pdfName.ifBlank { activeTitle },
+                    activeTitle,
+                  )
+                },
+                modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
+              ) {
+                Icon(
+                  Icons.Filled.PictureAsPdf,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = strings.kmzhPdfGroupTitle(pdfName.ifBlank { "PDF" }),
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      item { Spacer(modifier = Modifier.height(12.dp)) }
     }
+    return
+  }
+
+  val groupTileRows = remember(classGroups, gridColumns) { classGroups.chunked(gridColumns) }
+  val accentCycle = remember { listOf(EditorialBlueAccent, EditorialAmberAccent, EditorialInkCharcoal) }
 
   LazyColumn(
+    state = listState,
     modifier = modifier.fillMaxSize().testTag("profile_kmzh_list"),
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -732,7 +1106,12 @@ internal fun KmzhPlansTabContent(
                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
                 Column(modifier = Modifier.weight(1f)) {
                   Text(
-                    text = strings.kmzhAiScanningMsg,
+                    text =
+                      strings.kmzhAiScanningProgressMsg(
+                        scanState.currentPage,
+                        scanState.totalPages,
+                        scanState.extractedCount,
+                      ),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                   )
@@ -814,7 +1193,11 @@ internal fun KmzhPlansTabContent(
           KmzhAiScanState.Idle -> Unit
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
           FilterChip(
             selected = !filterTodayOnly,
             onClick = { filterTodayOnly = false },
@@ -827,11 +1210,26 @@ internal fun KmzhPlansTabContent(
             label = { Text(strings.kmzhTodayFilterChip) },
             modifier = Modifier.minimumInteractiveComponentSize(),
           )
+          if (classGroups.isNotEmpty()) {
+            Spacer(modifier = Modifier.weight(1f))
+            Surface(
+              color = MaterialTheme.colorScheme.secondaryContainer,
+              shape = RoundedCornerShape(10.dp),
+            ) {
+              Text(
+                text = strings.kmzhClassCountChip(classGroups.size),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+              )
+            }
+          }
         }
       }
     }
 
-    if (groupedSchedules.isEmpty()) {
+    if (classGroups.isEmpty()) {
       item(key = "kmzh_empty") {
         Surface(
           color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -847,195 +1245,207 @@ internal fun KmzhPlansTabContent(
         }
       }
     } else {
-      items(groupedSchedules, key = { it.groupKey }) { group ->
-        ElevatedCard(
-          modifier = Modifier.fillMaxWidth().testTag("kmzh_group_${group.groupKey.hashCode()}"),
-          colors =
-            CardDefaults.elevatedCardColors(
-              containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-            ),
-          shape = MaterialTheme.shapes.large,
+      if (!filterTodayOnly) {
+        item(key = "kmzh_classes_grid_header") {
+          Text(
+            text = strings.kmzhClassesGridTitle,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+
+        itemsIndexed(
+          items = groupTileRows,
+          key = { _, row -> "ktzh_grid_row_" + row.joinToString("_") { it.groupKey } },
+          contentType = { _, _ -> "ktzh_square_tile_row" },
+        ) { rowIndex, rowGroups ->
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            rowGroups.forEachIndexed { colIndex, group ->
+              val flatIdx = rowIndex * gridColumns + colIndex
+              val accent = accentCycle[flatIdx % accentCycle.size]
+              val tileTitle =
+                PersonalScheduleHelper.formatKtzhClassSubjectTitle(
+                  className = group.className,
+                  subject = group.subject,
+                  unspecifiedClassLabel = strings.kmzhClassUnspecified,
+                )
+              val summary = summaryByGroupKey[group.groupKey]
+              val previewSubtitle =
+                summary?.todayLessons?.firstOrNull()?.topic?.takeIf { it.isNotBlank() }
+                  ?: group.chapterTitle
+              KtzhClassSquareTile(
+                group = group,
+                title = tileTitle,
+                lessonCountBadge = strings.kmzhLessonsCountBadge(group.rows.size),
+                subtitlePreview = previewSubtitle,
+                accentColor = accent,
+                removeLabel = strings.kmzhRemoveClassBtn,
+                onClick = { selectedGroupKey = group.groupKey },
+                onDeleteClick = { pendingDeleteGroup = group },
+                modifier = Modifier.weight(1f),
+              )
+            }
+            repeat((gridColumns - rowGroups.size).coerceAtLeast(0)) {
+              Spacer(modifier = Modifier.weight(1f))
+            }
+          }
+        }
+      }
+
+      // Multi-class Today Topics Overview (shows today's topic for EVERY scanned class)
+      item(key = "kmzh_today_overview_header") {
+        Surface(
+          color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+          shape = MaterialTheme.shapes.medium,
+          modifier = Modifier.fillMaxWidth().testTag("kmzh_today_overview_card"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              modifier = Modifier.weight(1f),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.CalendarToday,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = strings.kmzhTodayAllClassesHeader(dailySummaries.size),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+              )
+            }
+            Text(
+              text = PersonalScheduleHelper.formatDisplayDate(todayIso),
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
+        }
+      }
+
+      items(
+        items = dailySummaries,
+        key = { "today_summary_${it.groupKey}" },
+        contentType = { "ktzh_today_summary" },
+      ) { summary ->
+        val hasToday = summary.todayLessons.isNotEmpty()
+        val classSubjectTitle =
+          PersonalScheduleHelper.formatKtzhClassSubjectTitle(
+            className = summary.className,
+            subject = summary.subject,
+            unspecifiedClassLabel = strings.kmzhClassUnspecified,
+          )
+        Surface(
+          color =
+            if (hasToday) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+          shape = MaterialTheme.shapes.medium,
+          border =
+            if (hasToday) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+            else BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier =
+            Modifier.fillMaxWidth()
+              .clickable { selectedGroupKey = summary.groupKey }
+              .testTag("today_summary_card_${summary.groupKey.hashCode()}"),
         ) {
           Column(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            // Chapter (Тарау) prominently at the top of the schedule
-            if (group.chapterTitle.isNotBlank()) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
               Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.primary,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.weight(1f, fill = false),
               ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Text(
+                  text = classSubjectTitle,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onPrimary,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+              }
+              if (hasToday) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                  color = MaterialTheme.colorScheme.primaryContainer,
+                  shape = RoundedCornerShape(8.dp),
+                ) {
                   Text(
-                    text = strings.kmzhChapterLabel.uppercase(),
+                    text = strings.kmzhTodayBadge,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
-                  )
-                  Text(
-                    text = group.chapterTitle,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                   )
                 }
               }
             }
 
-            if (group.subject.isNotBlank() || group.className.isNotBlank()) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Text(
-                  text = listOf(group.subject, group.className).filter { it.isNotBlank() }.joinToString(" • "),
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.weight(1f),
-                )
-                Surface(
-                  color = MaterialTheme.colorScheme.secondaryContainer,
-                  shape = RoundedCornerShape(8.dp),
-                ) {
+            if (hasToday) {
+              summary.todayLessons.forEachIndexed { idx, lesson ->
+                if (idx > 0) {
+                  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                }
+                if (lesson.chapter.isNotBlank()) {
                   Text(
-                    text = "${group.rows.size}",
+                    text = "${strings.kmzhChapterLabel}: ${lesson.chapter}",
                     style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
                   )
                 }
-              }
-            }
-
-            // Table column header
-            Surface(
-              color = MaterialTheme.colorScheme.surface,
-              shape = RoundedCornerShape(8.dp),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
                 Text(
-                  text = strings.kmzhTableDateHeader,
-                  style = MaterialTheme.typography.labelSmall,
+                  text = lesson.topic,
+                  style = MaterialTheme.typography.bodyMedium,
                   fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.width(74.dp),
+                  color = MaterialTheme.colorScheme.onSurface,
                 )
-                Text(
-                  text = "${strings.kmzhTableTopicHeader} / ${strings.kmzhTableObjectiveHeader}",
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.weight(1f),
-                )
-              }
-            }
-
-            group.rows.forEachIndexed { idx, plan ->
-              val prevChapter = if (idx == 0) group.chapterTitle else group.rows[idx - 1].chapter
-              if (plan.chapter.isNotBlank() && idx > 0 && !plan.chapter.equals(prevChapter, ignoreCase = true)) {
-                Surface(
-                  color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-                  shape = RoundedCornerShape(8.dp),
-                  modifier = Modifier.fillMaxWidth(),
-                ) {
+                if (lesson.objective.isNotBlank()) {
                   Text(
-                    text = "${strings.kmzhChapterLabel}: ${plan.chapter}",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    text = lesson.objective,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                 }
               }
-              val isToday = plan.dateIso == todayIso
-              Surface(
-                color =
-                  if (isToday) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-                  else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                shape = RoundedCornerShape(10.dp),
-                border =
-                  if (isToday) BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-                  else null,
-                modifier = Modifier.fillMaxWidth().testTag("kmzh_card_${plan.id}"),
-              ) {
-                Row(
-                  modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                  verticalAlignment = Alignment.Top,
-                ) {
-                  Column(modifier = Modifier.width(74.dp)) {
-                    Text(
-                      text = PersonalScheduleHelper.formatDisplayDate(plan.dateIso),
-                      style = MaterialTheme.typography.labelSmall,
-                      fontWeight = FontWeight.Bold,
-                      color =
-                        if (isToday) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                      text = "${idx + 1}",
-                      style = MaterialTheme.typography.labelSmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                  }
-                  Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                  ) {
-                    Text(
-                      text = plan.topic,
-                      style = MaterialTheme.typography.bodyMedium,
-                      fontWeight = FontWeight.Bold,
-                    )
-                    if (plan.objective.isNotBlank()) {
-                      Text(
-                        text = plan.objective,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                      )
-                    }
-                  }
-                  IconButton(
-                    onClick = { onDeletePlan(plan.id) },
-                    modifier = Modifier.minimumInteractiveComponentSize(),
-                  ) {
-                    Icon(
-                      Icons.Filled.Delete,
-                      contentDescription = strings.deleteAction,
-                      tint = MaterialTheme.colorScheme.error,
-                      modifier = Modifier.size(18.dp),
-                    )
-                  }
-                }
-              }
-            }
-
-            if (group.pdfInternalPath.isNotBlank()) {
-              FilledTonalButton(
-                onClick = {
-                  onOpenPdfFile(
-                    group.pdfInternalPath,
-                    group.pdfFileName.ifBlank { group.chapterTitle },
-                    listOf(group.chapterTitle, group.subject).filter { it.isNotBlank() }.joinToString(" • "),
-                  )
-                },
-                modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
-              ) {
-                Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
+            } else {
+              Text(
+                text = strings.kmzhNoLessonToday,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              summary.nextLesson?.let { upcoming ->
                 Text(
-                  text = strings.kmzhPdfGroupTitle(group.pdfFileName.ifBlank { "PDF" }),
-                  maxLines = 1,
+                  text =
+                    strings.kmzhNextTopicLabel(
+                      PersonalScheduleHelper.formatDisplayDate(upcoming.dateIso),
+                      upcoming.topic,
+                    ),
+                  style = MaterialTheme.typography.bodySmall,
+                  fontWeight = FontWeight.Medium,
+                  color = MaterialTheme.colorScheme.primary,
+                  maxLines = 2,
                   overflow = TextOverflow.Ellipsis,
                 )
               }
@@ -1046,5 +1456,116 @@ internal fun KmzhPlansTabContent(
     }
 
     item { Spacer(modifier = Modifier.height(12.dp)) }
+  }
+}
+
+@Composable
+private fun KtzhClassSquareTile(
+  group: KtzhClassGroup,
+  title: String,
+  lessonCountBadge: String,
+  subtitlePreview: String,
+  accentColor: Color,
+  removeLabel: String,
+  onClick: () -> Unit,
+  onDeleteClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    modifier =
+      modifier
+        .aspectRatio(1f)
+        .minimumInteractiveComponentSize()
+        .clip(RoundedCornerShape(18.dp))
+        .clickable(onClick = onClick)
+        .testTag("kmzh_group_${group.groupKey.hashCode()}"),
+    color = MaterialTheme.colorScheme.surface,
+    border = BorderStroke(1.3.dp, MaterialTheme.colorScheme.outlineVariant),
+    shape = RoundedCornerShape(18.dp),
+    shadowElevation = 0.dp,
+  ) {
+    Column(
+      modifier = Modifier.fillMaxSize().padding(12.dp),
+      verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box(
+          modifier =
+            Modifier.size(38.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .background(accentColor),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+            contentDescription = title,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp),
+          )
+        }
+
+        IconButton(
+          onClick = onDeleteClick,
+          modifier = Modifier.testTag("delete_kmzh_group_${group.groupKey.hashCode()}"),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Delete,
+            contentDescription = removeLabel,
+            tint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.size(18.dp),
+          )
+        }
+      }
+
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Surface(
+          color = MaterialTheme.colorScheme.primaryContainer,
+          shape = RoundedCornerShape(999.dp),
+        ) {
+          Text(
+            text = lessonCountBadge,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+          )
+        }
+        if (subtitlePreview.isNotBlank()) {
+          Text(
+            text = subtitlePreview,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.Bottom,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          Spacer(modifier = Modifier.width(4.dp))
+          Icon(
+            imageVector = Icons.Filled.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+          )
+        }
+      }
+    }
   }
 }

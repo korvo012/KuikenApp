@@ -1918,4 +1918,156 @@ class SchoolLogicTest {
       com.example.data.PersonalScheduleHelper.orderedKmzhPlansForWidget(parsed.reversed(), "u_ktzh")
     assertEquals(listOf(0, 1, 2, 3), orderedForWidget.map { com.example.data.PersonalScheduleHelper.extractPlanRowOrder(it) })
   }
+
+  @Test
+  fun `ktzh class grouping normalization and multi-class daily summary cover all scanned classes`() {
+    assertEquals("5 «А»", com.example.data.PersonalScheduleHelper.normalizeClassNameLabel("5 а"))
+    assertEquals("7-сынып", com.example.data.PersonalScheduleHelper.normalizeClassNameLabel("7 сынып"))
+    assertEquals("10 «Б»", com.example.data.PersonalScheduleHelper.normalizeClassNameLabel("10Б"))
+    assertEquals(
+      "2026-09-02",
+      com.example.data.PersonalScheduleHelper.normalizeTableDateIso("02.09-05.09", "2026-2027"),
+    )
+    assertEquals(
+      "2026-09-02",
+      com.example.data.PersonalScheduleHelper.normalizeTableDateIso("02.09-05.09.2026", "2026-2027"),
+    )
+
+    val uid = "teacher_multi"
+    val plans =
+      listOf(
+        com.example.model.ShortTermPlanItem(
+          id = "ktzh_b_0001",
+          userId = uid,
+          dateIso = "2026-12-16",
+          subject = "Информатика",
+          className = "10 «Б»",
+          topic = "Алгоритм күрделілігі",
+          objective = "10.3.1.1",
+          chapter = "Алгоритмдеу",
+          pdfFileName = "ktzh_10b.pdf",
+          pdfInternalPath = "/tmp/10b.pdf",
+        ),
+        com.example.model.ShortTermPlanItem(
+          id = "ktzh_a_0001",
+          userId = uid,
+          dateIso = "2026-12-16",
+          subject = "Математика",
+          className = "5 а",
+          topic = "Жай бөлшектер",
+          objective = "5.1.2.1",
+          chapter = "Бөлшектер",
+          pdfFileName = "ktzh_5a.pdf",
+          pdfInternalPath = "/tmp/5a.pdf",
+        ),
+        com.example.model.ShortTermPlanItem(
+          id = "ktzh_c_0001",
+          userId = uid,
+          dateIso = "2026-12-18",
+          subject = "Алгебра",
+          className = "7 сынып",
+          topic = "Қысқаша көбейту",
+          objective = "7.2.1.10",
+          chapter = "Көпмүшелер",
+          pdfFileName = "ktzh_7.pdf",
+          pdfInternalPath = "/tmp/7.pdf",
+        ),
+      )
+
+    val groups = com.example.data.PersonalScheduleHelper.groupKtzhByClassAndSubject(plans, uid)
+    assertEquals(listOf("5 «А»", "7-сынып", "10 «Б»"), groups.map { it.className })
+
+    val daily =
+      com.example.data.PersonalScheduleHelper.buildDailySummaryByClass(groups, "2026-12-16")
+    assertEquals(3, daily.size)
+    assertEquals(listOf("Жай бөлшектер"), daily[0].todayLessons.map { it.topic })
+    assertTrue(daily[1].todayLessons.isEmpty())
+    assertEquals("Қысқаша көбейту", daily[1].nextLesson?.topic)
+    assertEquals(listOf("Алгоритм күрделілігі"), daily[2].todayLessons.map { it.topic })
+
+    val widgetDates =
+      com.example.data.PersonalScheduleHelper.widgetSelectableKmzhDates(plans, uid, "2026-12-17")
+    assertEquals(listOf("2026-12-16", "2026-12-17", "2026-12-18"), widgetDates)
+    assertEquals(1, com.example.data.PersonalScheduleHelper.defaultKmzhDateIndex(widgetDates, "2026-12-17"))
+
+    assertEquals(
+      "7 сынып Алгебра",
+      com.example.data.PersonalScheduleHelper.formatKtzhClassSubjectTitle("7-сынып", "Алгебра пәні"),
+    )
+    assertEquals(
+      "7 «А» Информатика",
+      com.example.data.PersonalScheduleHelper.formatKtzhClassSubjectTitle("7 а", "Пән: Информатика"),
+    )
+  }
+
+  @Test
+  fun `ktzh ai batch keeps document subject ignores header placeholder rows and deduplicates multi-row overlaps`() {
+    val docJson =
+      """
+      {
+        "academicYear": "2026-2027",
+        "chapter": "1-бөлім",
+        "subject": "Алгебра пәні",
+        "className": "7 сыныбы",
+        "lessons": [
+          {"rowNumber": 0, "dateIso": "", "topic": "Сабақ тақырыбы", "objective": ""},
+          {"rowNumber": 1, "dateIso": "02.09.2026", "topic": "Бүтін көрсеткішті дәреже", "objective": "7.1.2.1"},
+          {"rowNumber": 2, "dateIso": "04.09.2026", "topic": "Қасиеттері", "objective": "7.1.2.2"},
+          {"rowNumber": 3, "dateIso": "07.09.2026", "topic": "Стандарт түр", "objective": "7.1.2.3"}
+        ]
+      }
+      """.trimIndent()
+
+    val batchTop =
+      com.example.data.KmzhPdfAiAnalyzer.parseKmzhBatch(
+        jsonString = docJson,
+        userId = "u1",
+        pdfFileName = "7_algebra.pdf",
+        pdfInternalPath = "/tmp/7_algebra.pdf",
+        defaultSubject = "",
+        defaultTodayIso = "2026-12-16",
+        nowMillis = 5000L,
+      )
+    assertEquals("Алгебра", batchTop.subject)
+    assertEquals("7-сынып", batchTop.className)
+    assertEquals(3, batchTop.items.size)
+
+    val bottomJson =
+      """
+      {
+        "academicYear": "2026-2027",
+        "chapter": "1-бөлім",
+        "subject": "Алгебра",
+        "className": "7-сынып",
+        "lessons": [
+          {"rowNumber": 2, "dateIso": "04.09.2026", "topic": "Қасиеттері", "objective": "7.1.2.2"},
+          {"rowNumber": 3, "dateIso": "07.09.2026", "topic": "Стандарт түр", "objective": "7.1.2.3"},
+          {"rowNumber": 4, "dateIso": "09.09.2026", "topic": "Есептер шығару", "objective": "7.1.2.4"}
+        ]
+      }
+      """.trimIndent()
+
+    val batchBottom =
+      com.example.data.KmzhPdfAiAnalyzer.parseKmzhBatch(
+        jsonString = bottomJson,
+        userId = "u1",
+        pdfFileName = "7_algebra.pdf",
+        pdfInternalPath = "/tmp/7_algebra.pdf",
+        defaultSubject = "",
+        defaultTodayIso = "2026-12-16",
+        nowMillis = 5000L,
+      )
+
+    val merged =
+      com.example.data.KmzhPdfAiAnalyzer.mergeBatchesWithoutBoundaryDuplicates(
+        batches = listOf(batchTop, batchBottom),
+        nowMillis = 5000L,
+      )
+    assertEquals(
+      listOf("Бүтін көрсеткішті дәреже", "Қасиеттері", "Стандарт түр", "Есептер шығару"),
+      merged.map { it.topic },
+    )
+    assertEquals("Алгебра", merged.first().subject)
+  }
 }
+

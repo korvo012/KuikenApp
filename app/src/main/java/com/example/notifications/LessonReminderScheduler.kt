@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class ReminderEvent(
   val triggerAtMillis: Long,
@@ -149,46 +150,47 @@ object LessonReminderScheduler {
     return null
   }
 
-  suspend fun scheduleFromPrefs(context: Context): ReminderEvent? {
-    val appContext = context.applicationContext
-    val prefs = UserPrefsRepository(appContext)
-    val enabled = prefs.remindersEnabledFlow.first()
-    if (!enabled || !hasNotificationPermission(appContext)) {
-      cancelReminder(appContext)
-      return null
+  suspend fun scheduleFromPrefs(context: Context): ReminderEvent? =
+    withContext(Dispatchers.IO) {
+      val appContext = context.applicationContext
+      val prefs = UserPrefsRepository(appContext)
+      val enabled = prefs.remindersEnabledFlow.first()
+      if (!enabled || !hasNotificationPermission(appContext)) {
+        cancelReminder(appContext)
+        return@withContext null
+      }
+
+      val schoolRepo = SchoolRepository()
+      val classRepo = ClassScheduleRepository()
+      val lang = prefs.languageFlow.first()
+      val firstShift = prefs.customFirstShiftFlow.first() ?: schoolRepo.firstShiftPeriods
+      val secondShift = prefs.customSecondShiftFlow.first() ?: schoolRepo.secondShiftPeriods
+      val customTeachers = prefs.customTeachersFlow.first()
+      val teachers =
+        customTeachers
+          ?: runCatching {
+            classRepo.buildTeacherSchedules(
+              classRepo.loadBundleFromAssets(appContext),
+              firstShift,
+              secondShift,
+            )
+          }.getOrDefault(emptyList())
+
+      val selectedTeacherId = prefs.selectedTeacherIdFlow.first()
+      val selectedTeacher = selectedTeacherId?.let { tid -> teachers.firstOrNull { it.teacherId == tid } }
+
+      val nextEvent =
+        computeNextReminderEvent(
+          nowMillis = System.currentTimeMillis(),
+          selectedTeacher = selectedTeacher,
+          firstShift = firstShift,
+          secondShift = secondShift,
+          minutesBefore = 10,
+        ) ?: return@withContext null
+
+      scheduleAlarm(appContext, nextEvent, lang)
+      nextEvent
     }
-
-    val schoolRepo = SchoolRepository()
-    val classRepo = ClassScheduleRepository()
-    val lang = prefs.languageFlow.first()
-    val firstShift = prefs.customFirstShiftFlow.first() ?: schoolRepo.firstShiftPeriods
-    val secondShift = prefs.customSecondShiftFlow.first() ?: schoolRepo.secondShiftPeriods
-    val customTeachers = prefs.customTeachersFlow.first()
-    val teachers =
-      customTeachers
-        ?: runCatching {
-          classRepo.buildTeacherSchedules(
-            classRepo.loadBundleFromAssets(appContext),
-            firstShift,
-            secondShift,
-          )
-        }.getOrDefault(emptyList())
-
-    val selectedTeacherId = prefs.selectedTeacherIdFlow.first()
-    val selectedTeacher = selectedTeacherId?.let { tid -> teachers.firstOrNull { it.teacherId == tid } }
-
-    val nextEvent =
-      computeNextReminderEvent(
-        nowMillis = System.currentTimeMillis(),
-        selectedTeacher = selectedTeacher,
-        firstShift = firstShift,
-        secondShift = secondShift,
-        minutesBefore = 10,
-      ) ?: return null
-
-    scheduleAlarm(appContext, nextEvent, lang)
-    return nextEvent
-  }
 
   private fun scheduleAlarm(context: Context, event: ReminderEvent, language: AppLanguage) {
     createNotificationChannel(context)

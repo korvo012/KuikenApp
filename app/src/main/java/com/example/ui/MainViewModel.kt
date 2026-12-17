@@ -201,6 +201,7 @@ data class MainUiState(
   val personalTempLessons: List<PersonalTempLesson> = emptyList(),
   val personalSwaps: List<PersonalLessonSwapOverride> = emptyList(),
   val shortTermPlans: List<ShortTermPlanItem> = emptyList(),
+  val hasLoadedInitialPrefs: Boolean = false,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -254,7 +255,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private var kmzhScanJob: Job? = null
   private var activeOtpHash: String? = null
   private var activeOtpSalt: String? = null
-  private val otpSecureRandom = SecureRandom()
+  private val otpSecureRandom by lazy { SecureRandom() }
 
   private val selectedShiftFlow = MutableStateFlow(_bellClockFlow.value.activeShift)
   private val newsStateFlow = MutableStateFlow<NewsUiState>(NewsUiState.Loading)
@@ -550,8 +551,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             },
           personalSwaps = personalPlanner.second,
           shortTermPlans = personalPlanner.third,
+          hasLoadedInitialPrefs = true,
         )
       }
+      .flowOn(Dispatchers.Default)
       .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -575,17 +578,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
   init {
-    viewModelScope.launch {
+    viewModelScope.launch(Dispatchers.IO) {
       prefsRepository.purgeNonAdminAccountsOnUpgradeIfNeeded()
       if (prefsRepository.pruneExpiredPersonalTempLessons(PersonalScheduleHelper.todayIso())) {
         KuikenTeacherWidget.updateAllWidgets(getApplication())
       }
     }
-    refreshNews(AppLanguage.KK)
-    syncOnlineTime()
-    startBellTicker()
     loadClassScheduleBundle()
-    viewModelScope.launch {
+    startBellTicker()
+    viewModelScope.launch(Dispatchers.IO) {
+      delay(250L)
+      refreshNews(AppLanguage.KK)
+      syncOnlineTime()
+    }
+    viewModelScope.launch(Dispatchers.IO) {
       bellBoundaryFlow.collect {
         if (prefsRepository.lockScreenWidgetEnabledFlow.first()) {
           LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
@@ -595,7 +601,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   private fun loadClassScheduleBundle() {
-    viewModelScope.launch {
+    viewModelScope.launch(Dispatchers.IO) {
       val bundle =
         runCatching { classScheduleRepository.loadBundleFromAssets(getApplication()) }
           .getOrDefault(ClassScheduleBundle(emptyMap(), emptyList()))
@@ -614,7 +620,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       when {
         matchedActiveClass != null -> {
           selectedClassNameFlow.value = matchedActiveClass
-          prefsRepository.setSelectedClassName(matchedActiveClass)
+          if (matchedActiveClass != savedClass) {
+            prefsRepository.setSelectedClassName(matchedActiveClass)
+          }
         }
         matchedSavedClass != null -> {
           selectedClassNameFlow.value = matchedSavedClass
@@ -626,9 +634,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           bundle.classes.none { it.className == selectedClassNameFlow.value } -> {
           val fallbackClass = bundle.classes.first().className
           selectedClassNameFlow.value = fallbackClass
-          prefsRepository.setSelectedClassName(fallbackClass)
+          if (fallbackClass != savedClass) {
+            prefsRepository.setSelectedClassName(fallbackClass)
+          }
         }
-        else -> {
+        savedClass.isNullOrBlank() -> {
           prefsRepository.setSelectedClassName(selectedClassNameFlow.value)
         }
       }
@@ -650,7 +660,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
   private fun syncOnlineTime() {
-    viewModelScope.launch {
+    viewModelScope.launch(Dispatchers.IO) {
       val result = schoolRepository.fetchOnlineClockOffsetMs()
       clockOffsetMs = result.offsetMs
       isOnlineTimeSynced = result.isOnlineSynced
@@ -671,7 +681,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   private fun startBellTicker() {
-    viewModelScope.launch {
+    viewModelScope.launch(Dispatchers.Default) {
       while (isActive) {
         delay(1_000L)
         recomputeBellClock()
@@ -683,7 +693,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     newsRefreshJob?.cancel()
     loadOlderNewsJob?.cancel()
     newsRefreshJob =
-      viewModelScope.launch {
+      viewModelScope.launch(Dispatchers.IO) {
         val current = newsStateFlow.value
         newsStateFlow.value =
           if (current is NewsUiState.Success && current.items.isNotEmpty()) {
@@ -710,7 +720,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               } else {
                 { targetPageId, diagnostics ->
                   if (lastNewsSyncTimestampMs == 0L) {
-                    delay(400L)
+                    delay(1_800L)
                   }
                   FacebookWebViewExtractor.fetchPublicFacebookItems(
                     context = getApplication(),
@@ -1327,9 +1337,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun syncActiveWidgetUserId(userId: String?) {
-    viewModelScope.launch {
-      prefsRepository.setActiveWidgetUserId(userId)
-      if (userId.isNullOrBlank()) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val cleanTarget = userId?.trim()?.takeIf { it.isNotBlank() }
+      val currentWidgetUid = prefsRepository.activeWidgetUserIdFlow.first()?.trim()?.takeIf { it.isNotBlank() }
+      if (cleanTarget == currentWidgetUid) {
+        return@launch
+      }
+      prefsRepository.setActiveWidgetUserId(cleanTarget)
+      if (cleanTarget == null) {
         prefsRepository.setLockScreenWidgetEnabled(false)
         LockScreenScheduleNotifier.cancel(getApplication())
       }
@@ -1504,6 +1519,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               pdfFileName = pdfName,
               pdfInternalPath = pdfPath,
               defaultSubject = defaultSubject.trim(),
+              onProgress = { curPage, totPages, count ->
+                _kmzhScanState.value =
+                  KmzhAiScanState.Scanning(
+                    fileName = pdfName,
+                    currentPage = curPage,
+                    totalPages = totPages,
+                    extractedCount = count,
+                  )
+              },
             )
 
           prefsRepository.upsertShortTermPlansBatch(extractedPlans)
@@ -1598,6 +1622,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     if (id.isBlank()) return
     viewModelScope.launch {
       prefsRepository.deleteShortTermPlan(id)
+      KuikenKmzhWidget.updateAllWidgets(getApplication())
+    }
+  }
+
+  fun deleteShortTermPlanGroup(userId: String, ids: List<String>) {
+    val cleanUid = userId.trim()
+    if (cleanUid.isBlank() || ids.isEmpty()) return
+    viewModelScope.launch {
+      prefsRepository.deleteShortTermPlanGroup(cleanUid, ids.toSet())
       KuikenKmzhWidget.updateAllWidgets(getApplication())
     }
   }

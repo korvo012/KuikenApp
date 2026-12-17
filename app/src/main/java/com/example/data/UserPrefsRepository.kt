@@ -1058,10 +1058,38 @@ class UserPrefsRepository(private val context: Context) {
   suspend fun upsertShortTermPlansBatch(plans: List<ShortTermPlanItem>) {
     if (plans.isEmpty()) return
     context.dataStore.edit { prefs ->
-      val list = PersonalScheduleHelper.parseShortTermPlans(prefs[Keys.KMZH_PLANS_JSON]).toMutableList()
+      val current = PersonalScheduleHelper.parseShortTermPlans(prefs[Keys.KMZH_PLANS_JSON])
+      val incomingKeys =
+        plans
+          .filter { it.userId.isNotBlank() && it.pdfFileName.isNotBlank() }
+          .map { it.userId to it.pdfFileName.trim().lowercase() }
+          .toSet()
+      val newPaths = plans.mapNotNull { it.pdfInternalPath.takeIf { p -> p.isNotBlank() } }.toSet()
+      val replacedOldPaths =
+        current
+          .filter { item ->
+            item.pdfFileName.isNotBlank() &&
+              (item.userId to item.pdfFileName.trim().lowercase()) in incomingKeys &&
+              item.pdfInternalPath.isNotBlank() &&
+              item.pdfInternalPath !in newPaths
+          }
+          .map { it.pdfInternalPath }
+          .toSet()
+      val list =
+        current
+          .filterNot { item ->
+            item.pdfFileName.isNotBlank() &&
+              (item.userId to item.pdfFileName.trim().lowercase()) in incomingKeys
+          }
+          .toMutableList()
       plans.reversed().forEach { plan ->
         val idx = list.indexOfFirst { it.id == plan.id }
         if (idx >= 0) list[idx] = plan else list.add(0, plan)
+      }
+      replacedOldPaths.forEach { oldPath ->
+        if (list.none { it.pdfInternalPath == oldPath }) {
+          runCatching { File(oldPath).delete() }
+        }
       }
       prefs[Keys.KMZH_PLANS_JSON] = PersonalScheduleHelper.serializeShortTermPlans(list)
     }
@@ -1075,6 +1103,25 @@ class UserPrefsRepository(private val context: Context) {
       val pathToCheck = target?.pdfInternalPath.orEmpty()
       if (pathToCheck.isNotBlank() && remaining.none { it.pdfInternalPath == pathToCheck }) {
         runCatching { File(pathToCheck).delete() }
+      }
+      prefs[Keys.KMZH_PLANS_JSON] = PersonalScheduleHelper.serializeShortTermPlans(remaining)
+    }
+  }
+
+  suspend fun deleteShortTermPlanGroup(userId: String, ids: Set<String>) {
+    if (ids.isEmpty()) return
+    context.dataStore.edit { prefs ->
+      val list = PersonalScheduleHelper.parseShortTermPlans(prefs[Keys.KMZH_PLANS_JSON])
+      val removedPaths =
+        list
+          .filter { it.userId == userId && it.id in ids && it.pdfInternalPath.isNotBlank() }
+          .map { it.pdfInternalPath }
+          .toSet()
+      val remaining = list.filterNot { it.userId == userId && it.id in ids }
+      removedPaths.forEach { path ->
+        if (remaining.none { it.pdfInternalPath == path }) {
+          runCatching { File(path).delete() }
+        }
       }
       prefs[Keys.KMZH_PLANS_JSON] = PersonalScheduleHelper.serializeShortTermPlans(remaining)
     }

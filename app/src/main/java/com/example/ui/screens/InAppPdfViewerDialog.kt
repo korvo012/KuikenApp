@@ -71,7 +71,10 @@ import com.example.ui.AppStrings
 import com.example.ui.IntentHelpers
 import java.io.File
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -220,7 +223,10 @@ internal fun LocalPdfFileViewerScreen(
 ) {
   var zoomScale by remember { mutableFloatStateOf(1f) }
   val file = remember(filePath) { File(filePath) }
-  val exists = file.exists() && file.length() > 0L
+  val exists by
+    produceState<Boolean?>(initialValue = null, key1 = filePath) {
+      value = withContext(Dispatchers.IO) { file.exists() && file.length() > 0L }
+    }
 
   FullScreenPageScaffold(
     title = title,
@@ -247,23 +253,39 @@ internal fun LocalPdfFileViewerScreen(
       }
     },
   ) {
-    if (!exists) {
-      Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Text(
-          text = strings.kmzhPdfReadError,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.error,
+    when (exists) {
+      null -> {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          CircularProgressIndicator()
+        }
+      }
+      false -> {
+        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+          Text(
+            text = strings.kmzhPdfReadError,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+          )
+        }
+      }
+      true -> {
+        PdfPagesBody(
+          file = file,
+          zoomScale = zoomScale,
+          strings = strings,
         )
       }
-    } else {
-      PdfPagesBody(
-        file = file,
-        zoomScale = zoomScale,
-        strings = strings,
-      )
     }
   }
 }
+
+private class PdfRendererHolder(
+  val pfd: ParcelFileDescriptor,
+  val renderer: PdfRenderer,
+  val pageCount: Int,
+  val mutex: Mutex = Mutex(),
+  @Volatile var isClosed: Boolean = false,
+)
 
 @Composable
 private fun PdfPagesBody(
@@ -271,32 +293,71 @@ private fun PdfPagesBody(
   zoomScale: Float,
   strings: AppStrings,
 ) {
-  val rendererHolder = remember(file.absolutePath) {
-    runCatching {
-      val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-      val renderer = PdfRenderer(pfd)
-      Triple(pfd, renderer, Mutex())
-    }.getOrNull()
+  var rendererHolder by remember(file.absolutePath) { mutableStateOf<PdfRendererHolder?>(null) }
+  var isOpening by remember(file.absolutePath) { mutableStateOf(true) }
+
+  LaunchedEffect(file.absolutePath) {
+    rendererHolder = null
+    isOpening = true
+    val opened =
+      withContext(Dispatchers.IO) {
+        runCatching {
+            val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            try {
+              val renderer = PdfRenderer(pfd)
+              PdfRendererHolder(pfd = pfd, renderer = renderer, pageCount = renderer.pageCount)
+            } catch (t: Throwable) {
+              runCatching { pfd.close() }
+              throw t
+            }
+          }
+          .getOrNull()
+      }
+    if (!isActive) {
+      opened?.let { orphan ->
+        orphan.isClosed = true
+        CoroutineScope(Dispatchers.IO).launch {
+          runCatching { orphan.renderer.close() }
+          runCatching { orphan.pfd.close() }
+        }
+      }
+      return@LaunchedEffect
+    }
+    rendererHolder = opened
+    isOpening = false
   }
 
   DisposableEffect(rendererHolder) {
+    val activeHolder = rendererHolder
     onDispose {
-      rendererHolder?.let { (pfd, renderer, _) ->
-        runCatching { renderer.close() }
-        runCatching { pfd.close() }
+      if (activeHolder != null) {
+        activeHolder.isClosed = true
+        CoroutineScope(Dispatchers.IO).launch {
+          activeHolder.mutex.withLock {
+            runCatching { activeHolder.renderer.close() }
+            runCatching { activeHolder.pfd.close() }
+          }
+        }
       }
     }
   }
 
-  if (rendererHolder == null) {
+  if (isOpening) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+      CircularProgressIndicator()
+    }
+    return
+  }
+
+  val activeHolder = rendererHolder
+  if (activeHolder == null) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
       Text(text = strings.olympiadPdfErrorMsg, style = MaterialTheme.typography.bodyMedium)
     }
     return
   }
 
-  val (_, renderer, renderMutex) = rendererHolder
-  val pageCount = renderer.pageCount
+  val pageCount = activeHolder.pageCount
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val density = LocalDensity.current
@@ -347,25 +408,29 @@ private fun PdfPagesBody(
             val bitmapState by
               produceState<ImageBitmap?>(
                 initialValue = null,
-                key1 = file.absolutePath,
+                key1 = activeHolder,
                 key2 = pageIdx,
                 key3 = targetPixelWidth,
               ) {
                 value =
                   withContext(Dispatchers.Default) {
-                    renderMutex.withLock {
-                      runCatching {
-                          renderer.openPage(pageIdx).use { page ->
-                            val ratio = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
-                            val bmpW = targetPixelWidth
-                            val bmpH = (bmpW * ratio).roundToInt().coerceIn(200, 2400)
-                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
-                            Canvas(bmp).drawColor(AndroidColor.WHITE)
-                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            bmp.asImageBitmap()
+                    activeHolder.mutex.withLock {
+                      if (activeHolder.isClosed) {
+                        null
+                      } else {
+                        runCatching {
+                            activeHolder.renderer.openPage(pageIdx).use { page ->
+                              val ratio = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
+                              val bmpW = targetPixelWidth
+                              val bmpH = (bmpW * ratio).roundToInt().coerceIn(200, 2400)
+                              val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
+                              Canvas(bmp).drawColor(AndroidColor.WHITE)
+                              page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                              bmp.asImageBitmap()
+                            }
                           }
-                        }
-                        .getOrNull()
+                          .getOrNull()
+                      }
                     }
                   }
               }
