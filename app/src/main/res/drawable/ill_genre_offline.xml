@@ -1,0 +1,32 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <path
+        android:fillColor="#DBE8FF"
+        android:pathData="M60,18 A42,42 0 1,1 59.9,18 Z" />
+    <!-- Stacked saved books -->
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M26,74 L90,74 Q94,74 94,78 L94,90 Q94,94 90,94 L26,94 Q22,94 22,90 L22,78 Q22,74 26,74 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,80 L88,80 L88,88 L30,88 Z" />
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M24,48 L88,48 Q92,48 92,52 L92,68 Q92,72 88,72 L24,72 Q20,72 20,68 L20,52 Q20,48 24,48 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M28,55 L86,55 L86,65 L28,65 Z" />
+    <!-- Offline downloaded badge circle + checkmark -->
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M82,22 A18,18 0 1,1 81.9,22 Z" />
+    <path
+        android:strokeColor="#1E242E"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M74,40 L80,46 L91,34" />
+</vector>

@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <path
+        android:fillColor="#FFF3D1"
+        android:pathData="M60,18 A42,42 0 1,1 59.9,18 Z" />
+    <!-- Growth chart bars -->
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M28,68 L40,68 L40,92 L28,92 Z M48,54 L60,54 L60,92 L48,92 Z M68,40 L80,40 L80,92 L68,92 Z" />
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M86,28 L96,28 L96,92 L86,92 Z" />
+    <!-- Trend arrow -->
+    <path
+        android:strokeColor="#1E242E"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M26,56 L50,40 L66,46 L90,22" />
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M80,20 L94,18 L92,32 Z" />
+</vector>

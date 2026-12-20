@@ -181,7 +181,7 @@ class SchoolLogicTest {
     assertEquals("Бейнеу ауданы", kk.schoolSubtitle)
     assertEquals("Жиенов Коблан Нурниязович", kk.projectAuthorName)
     assertEquals("https://www.instagram.com/koblan_zhienov", kk.projectAuthorInstagramUrl)
-    assertEquals("Бұрынғыларын көру", kk.loadOlderNewsBtn)
+    assertEquals("Бұрынғыларды ашу", kk.loadOlderNewsBtn)
     assertEquals("Показать более ранние", ru.loadOlderNewsBtn)
     assertTrue(kk.navSchedule.isNotBlank())
     assertTrue(ru.navSchedule.isNotBlank())
@@ -2069,5 +2069,738 @@ class SchoolLogicTest {
     )
     assertEquals("Алгебра", merged.first().subject)
   }
+
+  @Test
+  fun googleBooksRepository_parsesVolumesNormalizesHttpsAndBuildsTop100() = runBlocking {
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    try {
+      server.createContext("/volumes") { exchange ->
+        val query = exchange.requestURI.rawQuery.orEmpty()
+        val start = Regex("startIndex=(\\d+)").find(query)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val maxRes = Regex("maxResults=(\\d+)").find(query)?.groupValues?.get(1)?.toIntOrNull() ?: 40
+        val itemsJson =
+          (0 until maxRes).joinToString(",") { offset ->
+            val idx = start + offset
+            """
+            {
+              "id": "gb_id_$idx",
+              "volumeInfo": {
+                "title": "Абай жолы $idx",
+                "subtitle": "Роман-эпопея",
+                "authors": ["Мұхтар Әуезов"],
+                "description": "<p>Қазақ әдебиетінің классикалық туындысы №$idx.</p>",
+                "publishedDate": "2024-05-10",
+                "pageCount": 420,
+                "categories": ["Fiction"],
+                "averageRating": 4.9,
+                "ratingsCount": 120,
+                "language": "kk",
+                "imageLinks": {
+                  "thumbnail": "http://books.google.com/books/content?id=gb_id_$idx&edge=curl"
+                },
+                "previewLink": "http://books.google.com/books?id=gb_id_$idx",
+                "infoLink": "http://books.google.com/books?id=gb_id_$idx&hl=kk"
+              }
+            }
+            """.trimIndent()
+          }
+        val payload = """{"totalItems": 150, "items": [$itemsJson]}""".toByteArray(Charsets.UTF_8)
+        exchange.responseHeaders.add("Content-Type", "application/json")
+        exchange.sendResponseHeaders(200, payload.size.toLong())
+        exchange.responseBody.use { it.write(payload) }
+      }
+      server.start()
+
+      val baseUrl = "http://127.0.0.1:${server.address.port}"
+      val booksRepo = com.example.data.GoogleBooksRepository(baseUrl = baseUrl)
+
+      val top100 =
+        booksRepo.fetchBooksByCategory(
+          language = com.example.model.BookLanguageFilter.EN,
+          genre = com.example.model.BookGenreFilter.TOP_100,
+        )
+      assertEquals(100, top100.books.size)
+      assertEquals(1, top100.books.first().rankNumber)
+      assertEquals(100, top100.books.last().rankNumber)
+      assertEquals("Абай жолы 0: Роман-эпопея", top100.books.first().title)
+      assertEquals("Мұхтар Әуезов", top100.books.first().authors.first())
+      assertEquals(
+        "https://books.google.com/books/content?id=gb_id_0",
+        top100.books.first().thumbnailUrl,
+      )
+      assertEquals(
+        "https://books.google.com/books?id=gb_id_0",
+        top100.books.first().previewLink,
+      )
+      assertFalse(top100.books.first().description.contains("<p>"))
+
+      val searchRes =
+        booksRepo.searchBooks(
+          query = "Абай",
+          languageFilter = com.example.model.BookLanguageFilter.KK,
+          startIndex = 0,
+          maxResults = 15,
+        )
+      assertEquals(15, searchRes.books.size)
+    } finally {
+      server.stop(0)
+    }
+  }
+
+  @Test
+  fun newsFeedSupplement_guaranteesAtLeastEightInitialItemsAndArchivePagination() {
+    val schoolRepo = SchoolRepository()
+    assertTrue(schoolRepo.baselineNews.size >= 24)
+    assertEquals(8, com.example.ui.MainViewModel.INITIAL_NEWS_PAGE_SIZE)
+    assertEquals(8, com.example.ui.MainViewModel.NEWS_PAGE_STEP)
+
+    val singleLiveFacebookPost =
+      com.example.model.SchoolNewsItem(
+        id = "fb_only_one",
+        title = com.example.model.LocalizedText("Facebook жаңа хабарландыруы", "Новость Facebook"),
+        dateLabel = "Facebook",
+        category = com.example.model.LocalizedText("Facebook", "Facebook"),
+        summary = com.example.model.LocalizedText("Бүгінгі мектеп оқиғасы", "Событие дня"),
+        imageUrl = null,
+        articleUrl = "https://www.facebook.com/kuikenom/posts/12345",
+        isLiveFromWeb = true,
+        publishedAtMillis = 0L,
+      )
+
+    val supplemented =
+      com.example.ui.MainViewModel.supplementNewsFeedItems(
+        primaryLiveItems = listOf(singleLiveFacebookPost),
+        siteItems = emptyList(),
+        archiveItems = schoolRepo.baselineNews,
+        nowMillis = 2_000_000_000_000L,
+      )
+
+    assertTrue(supplemented.size >= 24)
+    assertEquals("fb_only_one", supplemented.first().id)
+    val initialVisible = supplemented.take(com.example.ui.MainViewModel.INITIAL_NEWS_PAGE_SIZE)
+    assertEquals(8, initialVisible.size)
+    val afterLoadOlder =
+      supplemented.take(
+        com.example.ui.MainViewModel.INITIAL_NEWS_PAGE_SIZE +
+          com.example.ui.MainViewModel.NEWS_PAGE_STEP,
+      )
+    assertEquals(16, afterLoadOlder.size)
+    assertTrue(supplemented.size > afterLoadOlder.size)
+  }
+
+  @Test
+  fun googleBooksRepository_recoversFromHttp429UsingFallbacksAndReadableContent() = runBlocking {
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    try {
+      server.createContext("/volumes") { exchange ->
+        val err = """{"error":{"code":429,"message":"Rate Limit Exceeded"}}""".toByteArray(Charsets.UTF_8)
+        exchange.responseHeaders.add("Content-Type", "application/json")
+        exchange.sendResponseHeaders(429, err.size.toLong())
+        exchange.responseBody.use { it.write(err) }
+      }
+      server.createContext("/search.json") { exchange ->
+        val olJson =
+          """
+          {
+            "docs": [
+              {
+                "key": "/works/OL999W",
+                "title": "Abai Philosophy Notes",
+                "author_name": ["Abai Kunanbayev"],
+                "first_publish_year": 1909,
+                "cover_i": 10521270,
+                "ia": ["abai_notes_01"],
+                "subject": ["Philosophy", "Ethics"],
+                "number_of_pages_median": 180
+              }
+            ]
+          }
+          """.trimIndent().toByteArray(Charsets.UTF_8)
+        exchange.responseHeaders.add("Content-Type", "application/json")
+        exchange.sendResponseHeaders(200, olJson.size.toLong())
+        exchange.responseBody.use { it.write(olJson) }
+      }
+      server.start()
+
+      val baseUrl = "http://127.0.0.1:${server.address.port}"
+      val booksRepo =
+        com.example.data.GoogleBooksRepository(
+          baseUrl = baseUrl,
+          openLibraryBaseUrl = baseUrl,
+          gutendexBaseUrl = "",
+          enableCuratedFallback = true,
+        )
+
+      val kkFiction =
+        booksRepo.fetchBooksByCategory(
+          language = com.example.model.BookLanguageFilter.KK,
+          genre = com.example.model.BookGenreFilter.FICTION,
+        )
+      assertNull(kkFiction.errorMessage)
+      assertTrue(kkFiction.books.isNotEmpty())
+      assertTrue(kkFiction.books.any { !it.inlineText.isNullOrBlank() })
+
+      val firstBook = kkFiction.books.first { !it.inlineText.isNullOrBlank() }
+      val content = booksRepo.fetchReadableBookContent(firstBook)
+      assertTrue(content.length > 100)
+      assertTrue(com.example.ui.screens.paginateBookText(content, targetCharsPerPage = 400).size >= 2)
+    } finally {
+      server.stop(0)
+    }
+  }
+
+  @Test
+  fun offlineBookRepository_savesReadsTracksProgressAndDeletes() = runBlocking {
+    val tempDir = Files.createTempDirectory("offline_books_test").toFile()
+    try {
+      val offlineRepo = com.example.data.OfflineBookRepository(tempDir)
+      assertTrue(offlineRepo.savedBooks.value.isEmpty())
+
+      val sampleBook =
+        com.example.model.GoogleBookItem(
+          id = "kk_test_book_1",
+          title = "Қара сөздер",
+          authors = listOf("Абай Құнанбайұлы"),
+          description = "Таңдамалы қара сөздер",
+          thumbnailUrl = null,
+          previewLink = "https://kk.wikisource.org/wiki/Abai",
+          infoLink = "https://kk.wikisource.org/wiki/Abai",
+          publishedDate = "1890",
+          pageCount = 120,
+          categories = listOf("FICTION"),
+          averageRating = 5.0,
+          ratingsCount = 500,
+          language = "kk",
+        )
+
+      val savedText = "БІРІНШІ СӨЗ\n\nБілім-ғылым үйренбекке талап қылушыларға әуелі білмек керек."
+      offlineRepo.saveBookForOffline(sampleBook, savedText)
+      assertTrue(offlineRepo.isSaved("kk_test_book_1"))
+      assertEquals(1, offlineRepo.savedBooks.value.size)
+
+      val readBack = offlineRepo.readOfflineText("kk_test_book_1")
+      assertEquals(savedText, readBack)
+
+      offlineRepo.saveReadingPosition("kk_test_book_1", 3)
+      assertEquals(3, offlineRepo.readingProgress.value["kk_test_book_1"])
+
+      // Reload from disk in a fresh repository instance to verify persistence across restarts
+      val reloadedRepo = com.example.data.OfflineBookRepository(tempDir)
+      assertTrue(reloadedRepo.isSaved("kk_test_book_1"))
+      assertEquals(3, reloadedRepo.readingProgress.value["kk_test_book_1"])
+      assertEquals(savedText, reloadedRepo.readOfflineText("kk_test_book_1"))
+
+      reloadedRepo.removeOfflineBook("kk_test_book_1")
+      assertFalse(reloadedRepo.isSaved("kk_test_book_1"))
+      assertNull(reloadedRepo.readOfflineText("kk_test_book_1"))
+    } finally {
+      tempDir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun googleBooksSanitizer_stripsHtmlJsGutenbergBoilerplateAndArchiveUsesDownloadTxt() {
+    val dirtyHtmlBook =
+      """
+      <!doctype html>
+      <html>
+      <head><title>Sherlock</title><script>var secret=1; window.__state={};</script><style>.h{color:red}</style></head>
+      <body>
+      *** START OF THE PROJECT GUTENBERG EBOOK ADVENTURES OF SHERLOCK HOLMES ***
+      <p>To Sherlock Holmes she is always <em>the</em> woman.&mdash;&ldquo;It was a dark night&rdquo;&#39;s tale.</p>
+      <p>Chapter I &amp; II&hellip;</p>
+      *** END OF THE PROJECT GUTENBERG EBOOK ADVENTURES OF SHERLOCK HOLMES ***
+      <p>End Gutenberg License Footer</p>
+      </body>
+      </html>
+      """.trimIndent()
+
+    val clean = com.example.data.GoogleBooksRepository.sanitizeBookReadableText(dirtyHtmlBook)
+    assertFalse(clean.contains("<script", ignoreCase = true))
+    assertFalse(clean.contains("<html", ignoreCase = true))
+    assertFalse(clean.contains("var secret", ignoreCase = true))
+    assertFalse(clean.contains("START OF THE PROJECT GUTENBERG", ignoreCase = true))
+    assertFalse(clean.contains("End Gutenberg License Footer", ignoreCase = true))
+    assertTrue(clean.contains("To Sherlock Holmes she is always the woman."))
+    assertTrue(clean.contains("—"))
+    assertTrue(clean.contains("Chapter I & II…"))
+
+    val repo = com.example.data.GoogleBooksRepository(enableCuratedFallback = false)
+    val openLibraryJson =
+      """
+      {
+        "docs": [
+          {
+            "key": "/works/OL42W",
+            "title": "Treasure Island",
+            "author_name": ["Robert Louis Stevenson"],
+            "ia": ["treasure_island_ia"]
+          }
+        ]
+      }
+      """.trimIndent()
+    val parsedOl = repo.parseOpenLibraryResponse(openLibraryJson)
+    assertEquals(1, parsedOl.size)
+    assertEquals(
+      "https://archive.org/download/treasure_island_ia/treasure_island_ia_djvu.txt",
+      parsedOl.first().fullTextUrl,
+    )
+  }
+
+  @Test
+  fun googleBooksRepository_prioritizesKazakhThenRussianThenEnglish() {
+    val repo = com.example.data.GoogleBooksRepository(enableCuratedFallback = false)
+    val enBook =
+      com.example.model.GoogleBookItem(
+        id = "en_1",
+        title = "Pride and Prejudice",
+        authors = listOf("Jane Austen"),
+        description = "Classic English novel",
+        thumbnailUrl = null,
+        previewLink = null,
+        infoLink = null,
+        publishedDate = "1813",
+        pageCount = 300,
+        categories = listOf("FICTION"),
+        averageRating = 4.9,
+        ratingsCount = 100,
+        language = "en",
+      )
+    val ruBook =
+      enBook.copy(
+        id = "ru_1",
+        title = "Война и мир",
+        authors = listOf("Лев Толстой"),
+        description = "Роман эпопея",
+        language = "ru",
+      )
+    val kkBook =
+      enBook.copy(
+        id = "kk_1",
+        title = "Абай жолы",
+        authors = listOf("Мұхтар Әуезов"),
+        description = "Қазақ әдебиетінің классикасы",
+        language = "kk",
+      )
+
+    val ordered = repo.prioritizeByPreferredLanguages(listOf(enBook, ruBook, kkBook))
+    assertEquals(listOf("kk_1", "ru_1", "en_1"), ordered.map { it.id })
+  }
+
+  @Test
+  fun offlineBookRepository_persistsPerUserFavoritesBookmarksAndFinishedBooks() = runBlocking {
+    val tempDir = Files.createTempDirectory("user_library_test").toFile()
+    try {
+      val repo = com.example.data.OfflineBookRepository(tempDir)
+      val book =
+        com.example.model.GoogleBookItem(
+          id = "kk_abai_book",
+          title = "Қара сөздер",
+          authors = listOf("Абай Құнанбайұлы"),
+          description = "Таңдамалы жинақ",
+          thumbnailUrl = null,
+          previewLink = null,
+          infoLink = null,
+          publishedDate = "1909",
+          pageCount = 150,
+          categories = listOf("FICTION"),
+          averageRating = 5.0,
+          ratingsCount = 300,
+          language = "kk",
+          inlineText = "Бірінші бет мәтіні\n\nЕкінші бөлім",
+        )
+
+      repo.loadUserLibrarySync("user_a")
+      assertTrue(repo.toggleFavorite("user_a", book))
+      repo.saveBookmark("user_a", book, pageIndex = 4, totalPages = 12)
+      repo.markBookFinished("user_a", book)
+
+      val stateA = repo.userLibraryData.value
+      assertEquals(1, stateA.favorites.size)
+      assertEquals(4, stateA.bookmarks[book.id]?.pageIndex)
+      assertEquals(12, stateA.bookmarks[book.id]?.totalPages)
+      assertEquals(1, stateA.finishedBooks.size)
+
+      // Switching to another user must keep data strictly isolated per user
+      repo.loadUserLibrarySync("user_b")
+      val stateB = repo.userLibraryData.value
+      assertTrue(stateB.favorites.isEmpty())
+      assertTrue(stateB.bookmarks.isEmpty())
+      assertTrue(stateB.finishedBooks.isEmpty())
+
+      // Reloading disk repository restores user_a's favorites, bookmark page, inlineText, and finished status
+      val reloaded = com.example.data.OfflineBookRepository(tempDir)
+      reloaded.loadUserLibrarySync("user_a")
+      val restoredA = reloaded.userLibraryData.value
+      assertEquals(1, restoredA.favorites.size)
+      assertEquals(book.inlineText, restoredA.favorites.first().inlineText)
+      assertEquals(4, restoredA.bookmarks[book.id]?.pageIndex)
+      assertEquals(1, restoredA.finishedBooks.size)
+
+      // Removing bookmark and un-favoriting works cleanly
+      reloaded.removeBookmark("user_a", book.id)
+      assertFalse(reloaded.userLibraryData.value.bookmarks.containsKey(book.id))
+      assertFalse(reloaded.toggleFavorite("user_a", book))
+      assertTrue(reloaded.userLibraryData.value.favorites.isEmpty())
+    } finally {
+      tempDir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun personalScheduleAndDailyKtzhWidget_resolveTeacherMergeTempTopicsAndLiveStatus() {
+    val schoolRepo = SchoolRepository()
+    val teacherA =
+      com.example.model.TeacherSchedule(
+        teacherId = 10,
+        teacherName = "Жиенов К",
+        defaultRoom = "№21",
+        homeroomClass = "7 «А»",
+        days =
+          listOf(
+            // Monday (dayIndex = 0)
+            listOf(
+              com.example.model.TeacherLessonItem(
+                id = "mon_1",
+                lessonNumber = 1,
+                timeRange = "08:00 – 08:40",
+                shift = 1,
+                className = "7 «А»",
+                subject = "Алгебра",
+                room = "№21",
+              ),
+              com.example.model.TeacherLessonItem(
+                id = "mon_2",
+                lessonNumber = 2,
+                timeRange = "08:45 – 09:25",
+                shift = 1,
+                className = "8 «Б»",
+                subject = "Физика",
+                room = "№14",
+              ),
+              com.example.model.TeacherLessonItem(
+                id = "mon_3",
+                lessonNumber = 3,
+                timeRange = "09:30 – 10:10",
+                shift = 1,
+                className = "9 «А»",
+                subject = "Геометрия",
+                room = "№21",
+              ),
+            ),
+            // Tuesday (dayIndex = 1)
+            listOf(
+              com.example.model.TeacherLessonItem(
+                id = "tue_1",
+                lessonNumber = 1,
+                timeRange = "08:00 – 08:40",
+                shift = 1,
+                className = "7 «А»",
+                subject = "Алгебра",
+                room = "№21",
+              ),
+            ),
+            emptyList(),
+            emptyList(),
+            emptyList(),
+          ),
+      )
+    val teacherB = teacherA.copy(teacherId = 20, teacherName = "Ахметова Н")
+
+    // Personal teacher picker map takes priority and round-trips serialization cleanly
+    val serializedMap =
+      com.example.data.PersonalScheduleHelper.serializePersonalTeacherMap(mapOf("u_teacher" to 10))
+    val parsedMap = com.example.data.PersonalScheduleHelper.parsePersonalTeacherMap(serializedMap)
+    assertEquals(10, parsedMap["u_teacher"])
+    assertEquals(
+      10,
+      com.example.data.PersonalScheduleHelper.resolvePersonalTeacherId(
+        teachers = listOf(teacherA, teacherB),
+        userId = "u_teacher",
+        personalTeacherByUser = parsedMap,
+        cloudLinkedTeacherId = 20,
+      ),
+    )
+
+    // Temp substitution lesson chosen in "Уақытша сабақ" active on Monday 2026-11-23
+    val tempLesson =
+      com.example.model.PersonalTempLesson(
+        id = "tmp_mon_4",
+        userId = "u_teacher",
+        startDateIso = "2026-11-23",
+        endDateIso = "2026-11-23",
+        dayIndex = 0,
+        lessonNumber = 4,
+        shift = 1,
+        timeRange = "10:20 – 11:00",
+        subject = "Математика",
+        className = "5 «А»",
+        room = "№12",
+      )
+
+    val ktzhPlans =
+      listOf(
+        // Exact class match on Monday
+        com.example.model.ShortTermPlanItem(
+          id = "ktzh_mon_7a",
+          userId = "u_teacher",
+          dateIso = "2026-11-23",
+          subject = "Алгебра",
+          className = "7 «А»",
+          topic = "Бүтін көрсеткішті дәреже (7 «А»)",
+          objective = "7.1.2.1",
+        ),
+        // Grade-level fallback on Monday for 8-сынып (matches 8 «Б»)
+        com.example.model.ShortTermPlanItem(
+          id = "ktzh_mon_8_grade",
+          userId = "u_teacher",
+          dateIso = "2026-11-23",
+          subject = "Физика",
+          className = "8-сынып",
+          topic = "Жылу мөлшері",
+          objective = "8.3.2.1",
+        ),
+        // Topic on Tuesday (next day offset = +1)
+        com.example.model.ShortTermPlanItem(
+          id = "ktzh_tue_7a",
+          userId = "u_teacher",
+          dateIso = "2026-11-24",
+          subject = "Алгебра",
+          className = "7 «А»",
+          topic = "Келесі күн тақырыбы: Дәреже қасиеттері",
+          objective = "7.1.2.2",
+        ),
+      )
+
+    // Monday 2026-11-23 at 09:00 -> lesson 1 PAST, lesson 2 ACTIVE (25 min left), lesson 3 & temp lesson 4 UPCOMING
+    val mondayNow =
+      Calendar.getInstance().apply {
+        set(Calendar.YEAR, 2026)
+        set(Calendar.MONTH, Calendar.NOVEMBER)
+        set(Calendar.DAY_OF_MONTH, 23)
+        set(Calendar.HOUR_OF_DAY, 9)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+      }
+
+    val todaySummary =
+      com.example.data.PersonalScheduleHelper.buildDailyLessonsWithTopicsAndStatus(
+        teacher = teacherA,
+        userTempLessons = listOf(tempLesson),
+        userSwaps = emptyList(),
+        allShortTermPlans = ktzhPlans,
+        userId = "u_teacher",
+        firstShiftPeriods = schoolRepo.firstShiftPeriods,
+        secondShiftPeriods = schoolRepo.secondShiftPeriods,
+        dayOffset = 0,
+        nowCalendar = mondayNow,
+      )
+    assertFalse(todaySummary.isWeekend)
+    assertEquals("2026-11-23", todaySummary.targetDateIso)
+    assertEquals(4, todaySummary.entries.size)
+    assertEquals(com.example.data.DailyLessonRunStatus.PAST, todaySummary.entries[0].runStatus)
+    assertEquals(com.example.data.DailyLessonRunStatus.ACTIVE, todaySummary.entries[1].runStatus)
+    assertEquals(25, todaySummary.entries[1].minutesRemaining)
+    assertEquals(com.example.data.DailyLessonRunStatus.UPCOMING, todaySummary.entries[2].runStatus)
+    assertEquals(30, todaySummary.entries[2].minutesUntilStart)
+    assertTrue(todaySummary.entries[3].item.isTemporary)
+    assertEquals("5 «А»", todaySummary.entries[3].item.lesson.className)
+    assertEquals("Бүтін көрсеткішті дәреже (7 «А»)", todaySummary.entries[0].matchedTopics.first().topic)
+    assertEquals("Жылу мөлшері", todaySummary.entries[1].matchedTopics.first().topic)
+
+    // Next day (Tuesday 2026-11-24, dayOffset = +1) excludes Monday-only temp lesson and shows Tuesday КТЖ topic
+    val tomorrowSummary =
+      com.example.data.PersonalScheduleHelper.buildDailyLessonsWithTopicsAndStatus(
+        teacher = teacherA,
+        userTempLessons = listOf(tempLesson),
+        userSwaps = emptyList(),
+        allShortTermPlans = ktzhPlans,
+        userId = "u_teacher",
+        firstShiftPeriods = schoolRepo.firstShiftPeriods,
+        secondShiftPeriods = schoolRepo.secondShiftPeriods,
+        dayOffset = +1,
+        nowCalendar = mondayNow,
+      )
+    assertEquals("2026-11-24", tomorrowSummary.targetDateIso)
+    assertEquals(1, tomorrowSummary.entries.size)
+    assertEquals(com.example.data.DailyLessonRunStatus.UPCOMING, tomorrowSummary.entries.first().runStatus)
+    assertEquals(
+      "Келесі күн тақырыбы: Дәреже қасиеттері",
+      tomorrowSummary.entries.first().matchedTopics.first().topic,
+    )
+
+    // Previous day (Sunday 2026-11-22, dayOffset = -1) detects weekend cleanly
+    val yesterdaySummary =
+      com.example.data.PersonalScheduleHelper.buildDailyLessonsWithTopicsAndStatus(
+        teacher = teacherA,
+        userTempLessons = listOf(tempLesson),
+        userSwaps = emptyList(),
+        allShortTermPlans = ktzhPlans,
+        userId = "u_teacher",
+        firstShiftPeriods = schoolRepo.firstShiftPeriods,
+        secondShiftPeriods = schoolRepo.secondShiftPeriods,
+        dayOffset = -1,
+        nowCalendar = mondayNow,
+      )
+    assertEquals("2026-11-22", yesterdaySummary.targetDateIso)
+    assertTrue(yesterdaySummary.isWeekend)
+
+    // Lock screen personal notification content includes live running lesson + КТЖ topic underneath + temp badge
+    val lockContent =
+      com.example.notifications.LockScreenScheduleNotifier.buildPersonalLockScreenContent(
+        now = mondayNow,
+        language = AppLanguage.KK,
+        teacher = teacherA,
+        userTempLessons = listOf(tempLesson),
+        userSwaps = emptyList(),
+        allShortTermPlans = ktzhPlans,
+        userId = "u_teacher",
+        firstShift = schoolRepo.firstShiftPeriods,
+        secondShift = schoolRepo.secondShiftPeriods,
+        dayOffset = 0,
+      )
+    assertTrue(lockContent.opensPersonalScheduleTab)
+    assertTrue(lockContent.title.contains("8 «Б»"))
+    assertTrue(lockContent.title.contains("Физика"))
+    assertTrue(lockContent.title.contains("25 мин қалды"))
+    assertTrue(lockContent.summary.contains("Жылу мөлшері"))
+    assertTrue(lockContent.bigText.contains("Бүтін көрсеткішті дәреже (7 «А»)"))
+    assertTrue(lockContent.bigText.contains("5 «А»"))
+  }
+
+  @Test
+  fun ktzhRenameAndLinkClass_updatesGroupKeyMatchesLessonsAndAppearsInDailyWidget() {
+    val schoolRepo = SchoolRepository()
+    val teacher =
+      com.example.model.TeacherSchedule(
+        teacherId = 15,
+        teacherName = "Жиенов К",
+        defaultRoom = "№21",
+        homeroomClass = "7 «А»",
+        days =
+          listOf(
+            listOf(
+              com.example.model.TeacherLessonItem(
+                id = "mon_7a_alg",
+                lessonNumber = 1,
+                timeRange = "08:00 – 08:40",
+                shift = 1,
+                className = "7 «А»",
+                subject = "Алгебра",
+                room = "№21",
+              ),
+            ),
+            emptyList(),
+            emptyList(),
+            emptyList(),
+            emptyList(),
+          ),
+      )
+
+    val rawPlans =
+      listOf(
+        // Generic scanned subject + missing class initially
+        com.example.model.ShortTermPlanItem(
+          id = "p_1",
+          userId = "u_1",
+          dateIso = "2026-11-23",
+          subject = "Құжат",
+          className = "",
+          topic = "Рационал сандарды қосу",
+          objective = "7.1.2.5",
+        ),
+        // Second unrelated КТЖ on the same date for a different class (must appear in unmatchedDayKtzhPlans)
+        com.example.model.ShortTermPlanItem(
+          id = "p_2",
+          userId = "u_1",
+          dateIso = "2026-11-23",
+          subject = "Сынып сағаты",
+          className = "8 «Б»",
+          topic = "Қауіпсіздік ережелері",
+          objective = "Тәрбие",
+        ),
+      )
+
+    val updated =
+      com.example.data.PersonalScheduleHelper.updateKtzhGroupMetadata(
+        allPlans = rawPlans,
+        userId = "u_1",
+        targetIds = setOf("p_1"),
+        newCustomTitle = "7А Алгебра (2-тоқсан)",
+        newClassName = "7 а",
+        newSubject = null,
+        nowMillis = 9999L,
+      )
+
+    val p1 = updated.first { it.id == "p_1" }
+    assertEquals("7А Алгебра (2-тоқсан)", p1.customTitle)
+    assertEquals("7 «А»", p1.className)
+    assertEquals("Құжат", p1.subject)
+
+    val groups = com.example.data.PersonalScheduleHelper.groupKtzhByClassAndSubject(updated, "u_1")
+    val g1 = groups.first { it.rows.any { r -> r.id == "p_1" } }
+    assertEquals("7А Алгебра (2-тоқсан)", g1.customTitle)
+    assertEquals(
+      com.example.data.PersonalScheduleHelper.computeKtzhGroupKey("7 «А»", "Құжат", "7А Алгебра (2-тоқсан)"),
+      g1.groupKey,
+    )
+
+    val mondayNow =
+      Calendar.getInstance().apply {
+        set(Calendar.YEAR, 2026)
+        set(Calendar.MONTH, Calendar.NOVEMBER)
+        set(Calendar.DAY_OF_MONTH, 23)
+        set(Calendar.HOUR_OF_DAY, 8)
+        set(Calendar.MINUTE, 10)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+      }
+
+    val summary =
+      com.example.data.PersonalScheduleHelper.buildDailyLessonsWithTopicsAndStatus(
+        teacher = teacher,
+        userTempLessons = emptyList(),
+        userSwaps = emptyList(),
+        allShortTermPlans = updated,
+        userId = "u_1",
+        firstShiftPeriods = schoolRepo.firstShiftPeriods,
+        secondShiftPeriods = schoolRepo.secondShiftPeriods,
+        dayOffset = 0,
+        nowCalendar = mondayNow,
+      )
+
+    // Linked КТЖ matches 7 «А» Алгебра even with generic original subject
+    assertEquals(1, summary.entries.size)
+    assertEquals(1, summary.entries.first().matchedTopics.size)
+    assertEquals("7А Алгебра (2-тоқсан)", summary.entries.first().matchedTopics.first().customTitle)
+    assertEquals("Рационал сандарды қосу", summary.entries.first().matchedTopics.first().topic)
+
+    // Unmatched linked КТЖ for another class still surfaces for the widget
+    assertEquals(1, summary.unmatchedDayKtzhPlans.size)
+    assertEquals("8 «Б»", summary.unmatchedDayKtzhPlans.first().className)
+    assertEquals("Қауіпсіздік ережелері", summary.unmatchedDayKtzhPlans.first().topic)
+
+    val lockContent =
+      com.example.notifications.LockScreenScheduleNotifier.buildPersonalLockScreenContent(
+        now = mondayNow,
+        language = AppLanguage.KK,
+        teacher = teacher,
+        userTempLessons = emptyList(),
+        userSwaps = emptyList(),
+        allShortTermPlans = updated,
+        userId = "u_1",
+        firstShift = schoolRepo.firstShiftPeriods,
+        secondShift = schoolRepo.secondShiftPeriods,
+        dayOffset = 0,
+      )
+    assertTrue(lockContent.summary.contains("Рационал сандарды қосу"))
+    assertFalse(lockContent.summary.contains("[7А Алгебра (2-тоқсан)]"))
+    assertTrue(lockContent.bigText.contains("Рационал сандарды қосу"))
+    assertFalse(lockContent.bigText.contains("[7А Алгебра (2-тоқсан)]"))
+    assertTrue(lockContent.bigText.contains("Қауіпсіздік ережелері"))
+  }
 }
+
+
 

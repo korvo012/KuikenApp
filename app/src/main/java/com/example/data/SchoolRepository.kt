@@ -955,8 +955,406 @@ class SchoolRepository(
         isLiveFromWeb = false,
         publishedAtMillis = parseDateLabelToMillis("22.11.2026 • 09:00"),
       ),
+      SchoolNewsItem(
+        id = "fb_baseline_5",
+        title =
+          LocalizedText(
+            kk = "Аудандық пән олимпиадасы: Күйкен мектебінің оқушылары жүлделі орындарға ие болды",
+            ru = "Районная предметная олимпиада: ученики школы Куйкен заняли призовые места",
+          ),
+        dateLabel = "20.11.2026",
+        category = LocalizedText(kk = "Олимпиада", ru = "Олимпиада"),
+        summary =
+          LocalizedText(
+            kk = "Математика, физика, информатика және қазақ тілі пәндері бойынша аудандық кезеңде жоғары нәтиже көрсеткен оқушылар облыстық кезеңге жолдама алды.",
+            ru = "Победители районного этапа по математике, физике, информатике и казахскому языку получили путёвки на областную олимпиаду.",
+          ),
+        imageUrl = null,
+        articleUrl = BASE_URL,
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("20.11.2026 • 15:30"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_6",
+        title =
+          LocalizedText(
+            kk = "«Оқуға құштар мектеп» жобасы аясында кітап оқу марафоны басталды",
+            ru = "В рамках проекта «Читающая школа» стартовал читательский марафон",
+          ),
+        dateLabel = "18.11.2026",
+        category = LocalizedText(kk = "Кітапхана", ru = "Библиотека"),
+        summary =
+          LocalizedText(
+            kk = "5–11 сынып оқушылары көркем әдебиет пен ғылыми-танымдық кітаптарды оқып, сыныпаралық талқылау өткізуде. Кітаптар топтамасын «Мектеп → Кітапхана» бөлімінен көруге болады.",
+            ru = "Ученики 5–11 классов читают художественную и научную литературу и проводят классные обсуждения. Подборка доступна в разделе «Школа → Библиотека».",
+          ),
+        imageUrl = null,
+        articleUrl = BASE_URL,
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("18.11.2026 • 11:15"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_7",
+        title =
+          LocalizedText(
+            kk = "11-сынып түлектеріне арналған ҰБТ-ға дайындық байқау тестілеуі өтті",
+            ru = "Для выпускников 11 классов прошло пробное тестирование подготовки к ЕНТ",
+          ),
+        dateLabel = "15.11.2026",
+        category = LocalizedText(kk = "ҰБТ", ru = "ЕНТ"),
+        summary =
+          LocalizedText(
+            kk = "Бейіндік және негізгі пәндер бойынша талдау жасалып, қосымша ішіндегі «ҰБТ дайындық» бөліміне жаңа жаттығу нұсқалары енгізілді.",
+            ru = "Проведён анализ результатов по профильным и основным предметам, в раздел «Подготовка к ЕНТ» добавлены новые тренировочные варианты.",
+          ),
+        imageUrl = null,
+        articleUrl = PORTAL_URL,
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("15.11.2026 • 14:00"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_8",
+        title =
+          LocalizedText(
+            kk = "Мектептің волейбол және футзал командалары аудандық турнирде жеңіске жетті",
+            ru = "Школьные команды по волейболу и футзалу победили на районном турнире",
+          ),
+        dateLabel = "12.11.2026",
+        category = LocalizedText(kk = "Спорт", ru = "Спорт"),
+        summary =
+          LocalizedText(
+            kk = "Дене шынықтыру пәні мұғалімдерінің жетекшілігімен жаттыққан мектеп құрамалары Бейнеу аудандық спартакиадасында жүлделі бірінші орын алды.",
+            ru = "Сборные команды школы под руководством учителей физкультуры заняли первое место на районной спартакиаде Бейнеуского района.",
+          ),
+        imageUrl = null,
+        articleUrl = defaultFacebookUrl(),
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("12.11.2026 • 16:45"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_9",
+        title =
+          LocalizedText(
+            kk = "Жас информатиктер: «Робототехника және Python» апталығының қорытындысы",
+            ru = "Юные информатики: итоги недели «Робототехника и Python»",
+          ),
+        dateLabel = "09.11.2026",
+        category = LocalizedText(kk = "Іс-шара", ru = "Мероприятие"),
+        summary =
+          LocalizedText(
+            kk = "Оқушылар өздері құрастырған автоматтандырылған макеттер мен веб-қосымша жобаларын қорғап, арнайы сертификаттармен марапатталды.",
+            ru = "Школьники представили собранные робототехнические модели и учебные проекты и получили именные сертификаты.",
+          ),
+        imageUrl = null,
+        articleUrl = BASE_URL,
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("09.11.2026 • 13:20"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_10",
+        title =
+          LocalizedText(
+            kk = "Жалпы мектепішілік ата-аналар жиналысы: І тоқсан қорытындысы",
+            ru = "Общешкольное родительское собрание: итоги I четверти",
+          ),
+        dateLabel = "05.11.2026",
+        category = LocalizedText(kk = "Хабарландыру", ru = "Объявление"),
+        summary =
+          LocalizedText(
+            kk = "І оқу тоқсанының білім сапасы, сабаққа қатысу тәртібі, мектеп формасы және жол қауіпсіздігі мәселелері қарастырылды.",
+            ru = "Рассмотрены показатели качества знаний за I четверть, посещаемость, соблюдение школьной формы и правила безопасности.",
+          ),
+        imageUrl = null,
+        articleUrl = BASE_URL,
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("05.11.2026 • 10:30"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_11",
+        title =
+          LocalizedText(
+            kk = "«Абай оқулары» көркемсөз шеберлерінің байқауы өткізілді",
+            ru = "Проведён школьный конкурс чтецов «Абайские чтения»",
+          ),
+        dateLabel = "02.11.2026",
+        category = LocalizedText(kk = "Мәдениет", ru = "Культура"),
+        summary =
+          LocalizedText(
+            kk = "Қазақ әдебиеті бірлестігі ұйымдастырған әдеби кеште оқушылар Абай Құнанбайұлының өлеңдері мен қара сөздерін жатқа оқыды.",
+            ru = "На литературном вечере учащиеся выразительно прочитали стихотворения и слова назидания Абая Кунанбаева.",
+          ),
+        imageUrl = null,
+        articleUrl = defaultFacebookUrl(),
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("02.11.2026 • 11:00"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_12",
+        title =
+          LocalizedText(
+            kk = "Цифрлық қауіпсіздік және буллингке қарсы тәрбие сағаттары",
+            ru = "Классные часы по цифровой безопасности и профилактике буллинга",
+          ),
+        dateLabel = "29.10.2026",
+        category = LocalizedText(kk = "Қауіпсіздік", ru = "Безопасность"),
+        summary =
+          LocalizedText(
+            kk = "Мектеп психологтары мен сынып жетекшілері 5–11 сыныптарда интернеттегі қауіпсіздік және сенім телефондары туралы тренинг өткізді.",
+            ru = "Школьные психологи и классные руководители провели тренинги по кибербезопасности и работе телефонов доверия.",
+          ),
+        imageUrl = null,
+        articleUrl = BASE_URL,
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("29.10.2026 • 09:45"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_13",
+        title =
+          LocalizedText(
+            kk = "Республика күніне орай салтанатты мерекелік жиын өтті",
+            ru = "Состоялась торжественная линейка ко Дню Республики",
+          ),
+        dateLabel = "24.10.2026",
+        category = LocalizedText(kk = "Мереке", ru = "Праздник"),
+        summary =
+          LocalizedText(
+            kk = "Мектеп ұжымы мен оқушылары «Қыран елім — Қазақстаным» атты патриоттық концерт пен сурет көрмесін ұйымдастырды.",
+            ru = "Коллектив и ученики школы организовали праздничный концерт и тематическую выставку рисунков.",
+          ),
+        imageUrl = null,
+        articleUrl = defaultFacebookUrl(),
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("24.10.2026 • 10:00"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_14",
+        title =
+          LocalizedText(
+            kk = "ОЖСБ және PISA дайындық тапсырмалары жаңартылды",
+            ru = "Обновлены задания для подготовки к МОДО и PISA",
+          ),
+        dateLabel = "20.10.2026",
+        category = LocalizedText(kk = "Білім сапасы", ru = "Качество знаний"),
+        summary =
+          LocalizedText(
+            kk = "4 және 9-сынып оқушылары үшін математикалық, оқу және жаратылыстану сауаттылығы бойынша жаңа тапсырмалар жинағы қолжетімді.",
+            ru = "Для учеников 4 и 9 классов обновлены сборники заданий по математической, читательской и естественнонаучной грамотности.",
+          ),
+        imageUrl = null,
+        articleUrl = BASE_URL,
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("20.10.2026 • 12:10"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_15",
+        title =
+          LocalizedText(
+            kk = "Мектеп асханасында дәрумендік теңгерімді мәзір бақылауы өтті",
+            ru = "Проведён контроль сбалансированного меню в школьной столовой",
+          ),
+        dateLabel = "16.10.2026",
+        category = LocalizedText(kk = "Асхана", ru = "Столовая"),
+        summary =
+          LocalizedText(
+            kk = "Ата-аналар комитеті мен мектеп медбикесі 1–4 сынып оқушыларына берілетін тегін ыстық тамақтың сапасын тексерді.",
+            ru = "Родительский комитет и медсестра школы проверили качество бесплатного горячего питания для учащихся 1–4 классов.",
+          ),
+        imageUrl = null,
+        articleUrl = BASE_URL,
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("16.10.2026 • 11:40"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_16",
+        title =
+          LocalizedText(
+            kk = "«Жас сарбаз» әскери-патриоттық клубының ашық жаттығуы",
+            ru = "Открытая тренировка военно-патриотического клуба «Жас сарбаз»",
+          ),
+        dateLabel = "12.10.2026",
+        category = LocalizedText(kk = "Үйірмелер", ru = "Кружки"),
+        summary =
+          LocalizedText(
+            kk = "Жоғары сынып оқушылары саптық дайындық пен алғашқы медициналық көмек көрсету дағдыларынан көрсетілім жасады.",
+            ru = "Старшеклассники продемонстрировали навыки строевой подготовки и оказания первой медицинской помощи.",
+          ),
+        imageUrl = null,
+        articleUrl = defaultFacebookUrl(),
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("12.10.2026 • 15:00"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_17",
+        title =
+          LocalizedText(
+            kk = "Мұғалімдер күні: ұстаздарға арналған мерекелік құттықтау",
+            ru = "День учителя: праздничное поздравление педагогов",
+          ),
+        dateLabel = "05.10.2026",
+        category = LocalizedText(kk = "Мереке", ru = "Праздник"),
+        summary =
+          LocalizedText(
+            kk = "«Ұстаз — ұлы есім» атты дублёр күні мен мерекелік концертте үздік педагогтар алғыс хаттармен марапатталды.",
+            ru = "В рамках дня самоуправления и праздничного концерта лучшие педагоги школы отмечены почётными грамотами.",
+          ),
+        imageUrl = null,
+        articleUrl = defaultFacebookUrl(),
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("05.10.2026 • 10:15"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_18",
+        title =
+          LocalizedText(
+            kk = "Шахмат және тоғызқұмалақ үйірмелеріне жаңа қабылдау ашылды",
+            ru = "Открыт набор в кружки шахмат и тогызкумалак",
+          ),
+        dateLabel = "01.10.2026",
+        category = LocalizedText(kk = "Үйірмелер", ru = "Кружки"),
+        summary =
+          LocalizedText(
+            kk = "Барлық ниет білдірген 2–10 сынып оқушылары дүйсенбі, сәрсенбі және жұма күндері өтетін тегін үйірмелерге жазыла алады.",
+            ru = "Желающие ученики 2–10 классов могут записаться на бесплатные занятия по понедельникам, средам и пятницам.",
+          ),
+        imageUrl = null,
+        articleUrl = BASE_URL,
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("01.10.2026 • 14:30"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_19",
+        title =
+          LocalizedText(
+            kk = "«Алтын күз» мектеп жәрмеңкесі және эко-акция өтті",
+            ru = "Состоялась школьная ярмарка «Золотая осень» и эко-акция",
+          ),
+        dateLabel = "26.09.2026",
+        category = LocalizedText(kk = "Мектеп өмірі", ru = "Школьная жизнь"),
+        summary =
+          LocalizedText(
+            kk = "Сыныптар мектеп ауласын көгалдандыруға қатысып, шығармашылық көрме ұйымдастырды.",
+            ru = "Классы приняли участие в озеленении школьного двора и организовали творческую выставку.",
+          ),
+        imageUrl = null,
+        articleUrl = defaultFacebookUrl(),
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("26.09.2026 • 11:00"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_20",
+        title =
+          LocalizedText(
+            kk = "Тілдер мерекесі: «Үш тілді меңгеру — заман талабы» апталығы",
+            ru = "День языков: неделя «Знание трёх языков — требование времени»",
+          ),
+        dateLabel = "21.09.2026",
+        category = LocalizedText(kk = "Іс-шара", ru = "Мероприятие"),
+        summary =
+          LocalizedText(
+            kk = "Қазақ, орыс және ағылшын тілдерінде ашық сабақтар, дебаттар және аударма сайыстары өткізілді.",
+            ru = "Прошли открытые уроки, дебаты и конкурсы переводов на казахском, русском и английском языках.",
+          ),
+        imageUrl = null,
+        articleUrl = BASE_URL,
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("21.09.2026 • 10:00"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_21",
+        title =
+          LocalizedText(
+            kk = "«Абайлаңыз, балалар!» жол қозғалысы қауіпсіздігі онкүндігі",
+            ru = "Декада безопасности дорожного движения «Внимание, дети!»",
+          ),
+        dateLabel = "15.09.2026",
+        category = LocalizedText(kk = "Қауіпсіздік", ru = "Безопасность"),
+        summary =
+          LocalizedText(
+            kk = "Бастауыш сынып оқушыларына жаяу жүргіншілер өткелінен өту ережелері мен жол белгілері түсіндірілді.",
+            ru = "Ученикам начальных классов напомнили правила перехода дороги и значения дорожных знаков.",
+          ),
+        imageUrl = null,
+        articleUrl = BASE_URL,
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("15.09.2026 • 09:30"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_22",
+        title =
+          LocalizedText(
+            kk = "Жаратылыстану-математика бағытындағы дарынды оқушылар форумы",
+            ru = "Форум одарённых учащихся естественно-математического направления",
+          ),
+        dateLabel = "10.09.2026",
+        category = LocalizedText(kk = "Ғылым", ru = "Наука"),
+        summary =
+          LocalizedText(
+            kk = "Химия, биология және физика кабинеттерінде тәжірибелік шеберлік сағаттары өткізілді.",
+            ru = "В кабинетах химии, биологии и физики проведены практические мастер-классы.",
+          ),
+        imageUrl = null,
+        articleUrl = BASE_URL,
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("10.09.2026 • 13:00"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_23",
+        title =
+          LocalizedText(
+            kk = "Отбасы күніне орай «Толағай» отбасылық спорттық сайысы өтті",
+            ru = "Ко Дню семьи прошёл спортивный конкурс «Толагай»",
+          ),
+        dateLabel = "06.09.2026",
+        category = LocalizedText(kk = "Спорт", ru = "Спорт"),
+        summary =
+          LocalizedText(
+            kk = "Ата-аналар мен балалар бірігіп эстафеталық жарыстарға қатысып, көңілді демалыс өткізді.",
+            ru = "Родители вместе с детьми приняли участие в весёлых семейных спортивных эстафетах.",
+          ),
+        imageUrl = null,
+        articleUrl = defaultFacebookUrl(),
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("06.09.2026 • 11:00"),
+      ),
+      SchoolNewsItem(
+        id = "fb_baseline_24",
+        title =
+          LocalizedText(
+            kk = "1 қыркүйек — Білім күні: жаңа оқу жылы құтты болсын!",
+            ru = "1 сентября — День знаний: поздравляем с новым учебным годом!",
+          ),
+        dateLabel = "01.09.2026",
+        category = LocalizedText(kk = "Мереке", ru = "Праздник"),
+        summary =
+          LocalizedText(
+            kk = "«Күйкен жалпы білім беретін мектеп» КММ-де 1-сынып бүлдіршіндері мен барлық оқушылар үшін алғашқы қоңырау салтанаты өтті.",
+            ru = "В КГУ «Общеобразовательная школа Куйкен» прошла торжественная линейка первого звонка для первоклассников и всех учеников.",
+          ),
+        imageUrl = null,
+        articleUrl = BASE_URL,
+        isLiveFromWeb = false,
+        publishedAtMillis = parseDateLabelToMillis("01.09.2026 • 09:00"),
+      ),
     )
   }
+
+  suspend fun fetchSchoolSiteNewsItems(language: AppLanguage): List<SchoolNewsItem> =
+    withContext(Dispatchers.IO) {
+      val acceptLang = if (language == AppLanguage.KK) "kk-KZ,kk,ru;q=0.8" else "ru-RU,ru,kk;q=0.8"
+      val mobileUa =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+      val diag = Collections.synchronizedList(mutableListOf<String>())
+      runCatching {
+        fetchSchoolSiteNews(
+          language = language,
+          siteBase = BASE_URL,
+          customRssOverride = null,
+          mobileUa = mobileUa,
+          acceptLang = acceptLang,
+          diagnostics = diag,
+        ).items
+      }.getOrDefault(emptyList())
+    }
 
   suspend fun fetchPortalNews(language: AppLanguage): NewsFetchResult = fetchFacebookNews(language)
 

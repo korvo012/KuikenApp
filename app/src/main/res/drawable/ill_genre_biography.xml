@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <path
+        android:fillColor="#DBE8FF"
+        android:pathData="M60,18 A42,42 0 1,1 59.9,18 Z" />
+    <!-- Hardcover memoir book -->
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M30,24 L86,24 Q92,24 92,30 L92,90 Q92,96 86,96 L30,96 Q24,96 24,90 L24,30 Q24,24 30,24 Z" />
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M34,24 L86,24 Q92,24 92,30 L92,90 Q92,96 86,96 L34,96 Z" />
+    <!-- Portrait frame on cover -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M63,34 A16,16 0 1,1 62.9,34 Z" />
+    <!-- Person bust inside medallion -->
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M63,40 A5.5,5.5 0 1,1 62.9,40 Z M52,61 C52,55 57,52 63,52 C69,52 74,55 74,61 Z" />
+    <!-- Golden title stripe -->
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M44,74 L82,74 L82,81 L44,81 Z" />
+</vector>

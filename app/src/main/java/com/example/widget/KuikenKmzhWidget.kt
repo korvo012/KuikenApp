@@ -96,7 +96,7 @@ class KuikenKmzhWidget : GlanceAppWidget() {
         Intent(context, MainActivity::class.java).apply {
           putExtra(MainActivity.EXTRA_START_DESTINATION, AppDestination.HOME.route)
           if (!activeUserId.isNullOrBlank()) {
-            putExtra(MainActivity.EXTRA_OPEN_PROFILE_TAB, 2)
+            putExtra(MainActivity.EXTRA_OPEN_PROFILE_TAB, 3)
           }
           flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -405,7 +405,10 @@ private fun KmzhWidgetContent(
                 }
                 Spacer(modifier = GlanceModifier.width(6.dp))
                 Text(
-                  text = summary.subject.ifBlank { classTitle },
+                  text =
+                    summary.customTitle.ifBlank {
+                      summary.subject.ifBlank { classTitle }
+                    },
                   style =
                     TextStyle(
                       color = textColor,

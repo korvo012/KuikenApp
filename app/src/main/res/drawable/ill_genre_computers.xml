@@ -1,0 +1,32 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <path
+        android:fillColor="#DBE8FF"
+        android:pathData="M60,18 A42,42 0 1,1 59.9,18 Z" />
+    <!-- Laptop screen -->
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M26,34 L94,34 Q98,34 98,38 L98,78 L22,78 L22,38 Q22,34 26,34 Z" />
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M28,40 L92,40 L92,72 L28,72 Z" />
+    <!-- Laptop base -->
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M16,80 L104,80 Q106,88 96,90 L24,90 Q14,88 16,80 Z" />
+    <!-- Code brackets </ > -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M48,49 L38,56 L48,63 M72,49 L82,56 L72,63" />
+    <path
+        android:strokeColor="#F7B500"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:pathData="M64,46 L56,66" />
+</vector>

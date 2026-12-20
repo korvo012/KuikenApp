@@ -17,6 +17,8 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.ClassScheduleRepository
+import com.example.data.DailyLessonRunStatus
+import com.example.data.PersonalScheduleHelper
 import com.example.data.ScheduleMutationHelper
 import com.example.data.SchoolRepository
 import com.example.data.UserPrefsRepository
@@ -24,7 +26,11 @@ import com.example.model.AppLanguage
 import com.example.model.BellPeriod
 import com.example.model.BellStatus
 import com.example.model.ClassSchedule
+import com.example.model.PersonalLessonSwapOverride
+import com.example.model.PersonalTempLesson
 import com.example.model.SchoolShift
+import com.example.model.ShortTermPlanItem
+import com.example.model.TeacherSchedule
 import com.example.ui.AppDestination
 import com.example.ui.stringsFor
 import java.util.Calendar
@@ -39,17 +45,22 @@ data class LockScreenScheduleContent(
   val summary: String,
   val bigText: String,
   val nextRefreshAtMillis: Long,
+  val opensPersonalScheduleTab: Boolean = false,
 )
 
 object LockScreenScheduleNotifier {
   const val CHANNEL_ID = "kuiken_lock_screen_schedule"
   const val ACTION_REFRESH = "com.example.notifications.ACTION_REFRESH_LOCK_SCHEDULE"
   const val ACTION_DISABLE = "com.example.notifications.ACTION_DISABLE_LOCK_SCHEDULE"
+  const val ACTION_PREV_DAY = "com.example.notifications.ACTION_PREV_DAY_LOCK_SCHEDULE"
+  const val ACTION_NEXT_DAY = "com.example.notifications.ACTION_NEXT_DAY_LOCK_SCHEDULE"
   private const val NOTIFICATION_ID = 7702
   private const val ALARM_REQUEST_CODE = 202611
   private const val ACTION_REFRESH_CODE = 202612
   private const val ACTION_DISABLE_CODE = 202613
   private const val TAP_OPEN_CODE = 202614
+  private const val ACTION_PREV_DAY_CODE = 202615
+  private const val ACTION_NEXT_DAY_CODE = 202616
 
   fun createNotificationChannel(context: Context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -78,6 +89,144 @@ object LockScreenScheduleNotifier {
     } else {
       true
     }
+  }
+
+  fun buildPersonalLockScreenContent(
+    now: Calendar,
+    language: AppLanguage,
+    teacher: TeacherSchedule?,
+    userTempLessons: List<PersonalTempLesson>,
+    userSwaps: List<PersonalLessonSwapOverride>,
+    allShortTermPlans: List<ShortTermPlanItem>,
+    userId: String,
+    firstShift: List<BellPeriod>,
+    secondShift: List<BellPeriod>,
+    dayOffset: Int = 0,
+  ): LockScreenScheduleContent {
+    val strings = stringsFor(language)
+    val summary =
+      PersonalScheduleHelper.buildDailyLessonsWithTopicsAndStatus(
+        teacher = teacher,
+        userTempLessons = userTempLessons,
+        userSwaps = userSwaps,
+        allShortTermPlans = allShortTermPlans,
+        userId = userId,
+        firstShiftPeriods = firstShift,
+        secondShiftPeriods = secondShift,
+        dayOffset = dayOffset,
+        nowCalendar = now,
+      )
+    val readableDate =
+      PersonalScheduleHelper.formatReadableTodayHeader(language, summary.targetDateIso)
+    val ownerLabel = teacher?.teacherName ?: strings.dailyWidgetTitle
+    val unitLabel = if (language == AppLanguage.KK) "-сабақ" else "-урок"
+
+    val usedShifts = summary.entries.map { it.item.lesson.shift }.toSet()
+    val relevantPeriods =
+      buildList {
+        if (1 in usedShifts || usedShifts.isEmpty()) addAll(firstShift)
+        if (2 in usedShifts) addAll(secondShift)
+      }
+    val nextRefreshAtMillis =
+      computeNextBoundaryMillis(
+        now = now,
+        isWeekend = summary.isWeekend || dayOffset != 0,
+        periods = relevantPeriods,
+      )
+
+    if (summary.isWeekend) {
+      val dayTag = if (dayOffset == 0) " (${strings.dailyWidgetTodayChip})" else ""
+      val title = "${strings.weekendLabel} • $readableDate$dayTag"
+      val line = "$ownerLabel • ${strings.weekendSubtitle}"
+      return LockScreenScheduleContent(
+        title = title,
+        summary = line,
+        bigText = line,
+        nextRefreshAtMillis = nextRefreshAtMillis,
+        opensPersonalScheduleTab = true,
+      )
+    }
+
+    val title =
+      when {
+        dayOffset < 0 -> "$readableDate • ${strings.dailyWidgetPastDayStatus}"
+        dayOffset > 0 -> "$readableDate • ${strings.dailyWidgetFutureDayStatus(summary.entries.size)}"
+        summary.activeEntry != null -> {
+          val active = summary.activeEntry
+          "▶ ${active.item.lesson.lessonNumber}$unitLabel: ${active.item.lesson.className} ${active.item.lesson.subject} • ${strings.dailyWidgetLessonRunning(active.minutesRemaining)}"
+        }
+        summary.nextEntry != null -> {
+          val next = summary.nextEntry
+          "⏳ ${strings.nextLessonPrefix}: ${next.item.lesson.lessonNumber}$unitLabel (${next.item.lesson.className} ${next.item.lesson.subject}) • ${strings.dailyWidgetLessonUpcoming(next.minutesUntilStart)}"
+        }
+        summary.entries.isNotEmpty() ->
+          "$ownerLabel • ${strings.afterSchoolLabel} ($readableDate)"
+        else -> "$ownerLabel • $readableDate"
+      }
+
+    val activeOrNextTopic =
+      summary.activeEntry?.matchedTopics?.firstOrNull()?.topic
+        ?: summary.nextEntry?.matchedTopics?.firstOrNull()?.topic
+        ?: summary.unmatchedDayKtzhPlans.firstOrNull()?.topic
+    val subLine =
+      when {
+        !activeOrNextTopic.isNullOrBlank() -> strings.dailyWidgetTopicPrefix(activeOrNextTopic)
+        summary.entries.isNotEmpty() -> "$ownerLabel • ${strings.lessonCountLabel(summary.entries.size)}"
+        else -> strings.noLessonsDayMsg
+      }
+
+    val bigLines = buildList {
+      val todaySuffix = if (dayOffset == 0) " • ${strings.dailyWidgetTodayChip}" else ""
+      add("$ownerLabel • $readableDate$todaySuffix")
+      if (summary.entries.isEmpty() && summary.unmatchedDayKtzhPlans.isEmpty()) {
+        add(strings.noLessonsDayMsg)
+      } else {
+        summary.entries.forEach { entry ->
+          val l = entry.item.lesson
+          val statusBadge =
+            when (entry.runStatus) {
+              DailyLessonRunStatus.ACTIVE -> "▶ ${strings.dailyWidgetLessonRunning(entry.minutesRemaining)}"
+              DailyLessonRunStatus.PAST -> "✓ ${strings.dailyWidgetLessonFinished}"
+              DailyLessonRunStatus.UPCOMING ->
+                if (dayOffset == 0 && entry.minutesUntilStart in 1..60) {
+                  "⏳ ${strings.dailyWidgetLessonUpcoming(entry.minutesUntilStart)}"
+                } else {
+                  "•"
+                }
+            }
+          val roomPart = l.room?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+          val tempPart = if (entry.item.isTemporary) " [${strings.tempBadgeShort}]" else ""
+          add("$statusBadge | ${l.lessonNumber}$unitLabel (${l.timeRange}) — ${l.className} • ${l.subject}$roomPart$tempPart")
+          val topicText =
+            if (entry.matchedTopics.isNotEmpty()) {
+              strings.dailyWidgetTopicPrefix(entry.matchedTopics.joinToString(" / ") { it.topic })
+            } else {
+              strings.dailyWidgetNoTopicLabel
+            }
+          add("   $topicText")
+        }
+        summary.unmatchedDayKtzhPlans.forEach { plan ->
+          val displayTitle =
+            PersonalScheduleHelper.formatKtzhDisplayTitle(
+              className = plan.className,
+              subject = plan.subject,
+              customTitle = plan.customTitle,
+              unspecifiedClassLabel = strings.kmzhClassUnspecified,
+            )
+          val clsTag = plan.className.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+          add("📘 $displayTitle$clsTag")
+          add("   ${strings.dailyWidgetTopicPrefix(plan.topic)}")
+        }
+      }
+    }
+
+    return LockScreenScheduleContent(
+      title = title,
+      summary = subLine,
+      bigText = bigLines.joinToString("\n"),
+      nextRefreshAtMillis = nextRefreshAtMillis,
+      opensPersonalScheduleTab = true,
+    )
   }
 
   fun buildLockScreenContent(
@@ -295,25 +444,68 @@ object LockScreenScheduleNotifier {
       val lang = prefs.languageFlow.first()
       val firstShift = prefs.customFirstShiftFlow.first() ?: schoolRepo.firstShiftPeriods
       val secondShift = prefs.customSecondShiftFlow.first() ?: schoolRepo.secondShiftPeriods
-      val customClasses = prefs.customClassSchedulesFlow.first()
-      val rawClasses =
-        customClasses
-          ?: runCatching { classRepo.loadBundleFromAssets(appContext).classes }
-            .getOrDefault(emptyList())
-      val syncedClasses = ScheduleMutationHelper.syncClassTimes(rawClasses, firstShift, secondShift)
-      val selectedClassName = prefs.selectedClassNameFlow.first()
-      val selectedClass =
-        selectedClassName?.let { name -> syncedClasses.firstOrNull { it.className == name } }
-          ?: syncedClasses.firstOrNull()
+      val baseBundle = runCatching { classRepo.loadBundleFromAssets(appContext) }.getOrNull()
+
+      val activeUid = prefs.activeWidgetUserIdFlow.first()?.trim().orEmpty()
+      val customTeachers = prefs.customTeachersFlow.first()
+      val teachers =
+        customTeachers
+          ?: baseBundle?.let { classRepo.buildTeacherSchedules(it, firstShift, secondShift) }
+          ?: emptyList()
+      val localReg = prefs.localRegistrationFlow.first()
+      val matchedReg = localReg?.takeIf { it.isLoggedIn && !it.isAdmin && it.userId == activeUid }
+      val teacherMap = prefs.personalTeacherByUserFlow.first()
+      val personalTeacherId =
+        PersonalScheduleHelper.resolvePersonalTeacherId(
+          teachers = teachers,
+          userId = activeUid,
+          personalTeacherByUser = teacherMap,
+          cloudLinkedTeacherId = null,
+          localLinkedTeacherId = matchedReg?.linkedTeacherId,
+          resolvedIin = matchedReg?.iin.orEmpty(),
+        )
+      val personalTeacher =
+        personalTeacherId?.let { tid -> teachers.firstOrNull { it.teacherId == tid } }
+      val userTempLessons =
+        if (activeUid.isNotBlank()) prefs.personalTempLessonsFlow.first().filter { it.userId == activeUid }
+        else emptyList()
+
+      val plans = prefs.shortTermPlansFlow.first()
+      val userHasPlans = activeUid.isNotBlank() && plans.any { it.userId == activeUid }
 
       val content =
-        buildLockScreenContent(
-          now = Calendar.getInstance(),
-          language = lang,
-          selectedClass = selectedClass,
-          firstShift = firstShift,
-          secondShift = secondShift,
-        )
+        if (activeUid.isNotBlank() && (personalTeacher != null || userTempLessons.isNotEmpty() || userHasPlans)) {
+          val dayOffset = prefs.lockScreenDayOffsetFlow.first()
+          val swaps = prefs.personalLessonSwapsFlow.first().filter { it.userId == activeUid }
+          buildPersonalLockScreenContent(
+            now = Calendar.getInstance(),
+            language = lang,
+            teacher = personalTeacher,
+            userTempLessons = userTempLessons,
+            userSwaps = swaps,
+            allShortTermPlans = plans,
+            userId = activeUid,
+            firstShift = firstShift,
+            secondShift = secondShift,
+            dayOffset = dayOffset,
+          )
+        } else {
+          val customClasses = prefs.customClassSchedulesFlow.first()
+          val rawClasses = customClasses ?: baseBundle?.classes.orEmpty()
+          val syncedClasses = ScheduleMutationHelper.syncClassTimes(rawClasses, firstShift, secondShift)
+          val selectedClassName = prefs.selectedClassNameFlow.first()
+          val selectedClass =
+            selectedClassName?.let { name -> syncedClasses.firstOrNull { it.className == name } }
+              ?: syncedClasses.firstOrNull()
+          buildLockScreenContent(
+            now = Calendar.getInstance(),
+            language = lang,
+            selectedClass = selectedClass,
+            firstShift = firstShift,
+            secondShift = secondShift,
+          )
+        }
+
       postNotification(appContext, content, lang)
       scheduleNextRefresh(appContext, content.nextRefreshAtMillis)
     }
@@ -329,7 +521,14 @@ object LockScreenScheduleNotifier {
 
     val tapIntent =
       Intent(context, MainActivity::class.java).apply {
-        putExtra(MainActivity.EXTRA_START_DESTINATION, AppDestination.SCHEDULE.route)
+        putExtra(
+          MainActivity.EXTRA_START_DESTINATION,
+          if (content.opensPersonalScheduleTab) AppDestination.HOME.route
+          else AppDestination.SCHEDULE.route,
+        )
+        if (content.opensPersonalScheduleTab) {
+          putExtra(MainActivity.EXTRA_OPEN_PROFILE_TAB, 1)
+        }
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
       }
     val tapPendingIntent =
@@ -340,13 +539,24 @@ object LockScreenScheduleNotifier {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
 
-    val refreshIntent =
-      Intent(context, LockScreenScheduleReceiver::class.java).apply { action = ACTION_REFRESH }
-    val refreshPendingIntent =
+    val strings = stringsFor(language)
+    val prevIntent =
+      Intent(context, LockScreenScheduleReceiver::class.java).apply { action = ACTION_PREV_DAY }
+    val prevPendingIntent =
       PendingIntent.getBroadcast(
         context,
-        ACTION_REFRESH_CODE,
-        refreshIntent,
+        ACTION_PREV_DAY_CODE,
+        prevIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
+    val nextIntent =
+      Intent(context, LockScreenScheduleReceiver::class.java).apply { action = ACTION_NEXT_DAY }
+    val nextPendingIntent =
+      PendingIntent.getBroadcast(
+        context,
+        ACTION_NEXT_DAY_CODE,
+        nextIntent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
 
@@ -360,10 +570,19 @@ object LockScreenScheduleNotifier {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
 
-    val refreshLabel = if (language == AppLanguage.KK) "Жаңарту" else "Обновить"
+    val refreshIntent =
+      Intent(context, LockScreenScheduleReceiver::class.java).apply { action = ACTION_REFRESH }
+    val refreshPendingIntent =
+      PendingIntent.getBroadcast(
+        context,
+        ACTION_REFRESH_CODE,
+        refreshIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+
     val hideLabel = if (language == AppLanguage.KK) "Өшіру" else "Скрыть"
 
-    val notification =
+    val builder =
       NotificationCompat.Builder(context, CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_widget_schedule)
         .setContentTitle(content.title)
@@ -376,11 +595,20 @@ object LockScreenScheduleNotifier {
         .setOnlyAlertOnce(true)
         .setShowWhen(false)
         .setContentIntent(tapPendingIntent)
+
+    if (content.opensPersonalScheduleTab) {
+      builder
+        .addAction(0, "« ${strings.dailyWidgetPrevDayBtn}", prevPendingIntent)
+        .addAction(0, "${strings.dailyWidgetNextDayBtn} »", nextPendingIntent)
+        .addAction(0, hideLabel, disablePendingIntent)
+    } else {
+      val refreshLabel = strings.refresh
+      builder
         .addAction(0, refreshLabel, refreshPendingIntent)
         .addAction(0, hideLabel, disablePendingIntent)
-        .build()
+    }
 
-    NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+    NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build())
   }
 
   private fun scheduleNextRefresh(context: Context, triggerAtMillis: Long) {
@@ -438,11 +666,23 @@ class LockScreenScheduleReceiver : BroadcastReceiver() {
     val pendingResult = goAsync()
     CoroutineScope(Dispatchers.IO).launch {
       try {
-        if (action == LockScreenScheduleNotifier.ACTION_DISABLE) {
-          UserPrefsRepository(appContext).setLockScreenWidgetEnabled(false)
-          LockScreenScheduleNotifier.cancel(appContext)
-        } else {
-          LockScreenScheduleNotifier.refreshFromPrefs(appContext)
+        val prefs = UserPrefsRepository(appContext)
+        when (action) {
+          LockScreenScheduleNotifier.ACTION_DISABLE -> {
+            prefs.setLockScreenWidgetEnabled(false)
+            LockScreenScheduleNotifier.cancel(appContext)
+          }
+          LockScreenScheduleNotifier.ACTION_PREV_DAY -> {
+            prefs.stepLockScreenDayOffset(-1)
+            LockScreenScheduleNotifier.refreshFromPrefs(appContext)
+          }
+          LockScreenScheduleNotifier.ACTION_NEXT_DAY -> {
+            prefs.stepLockScreenDayOffset(+1)
+            LockScreenScheduleNotifier.refreshFromPrefs(appContext)
+          }
+          else -> {
+            LockScreenScheduleNotifier.refreshFromPrefs(appContext)
+          }
         }
       } finally {
         pendingResult.finish()

@@ -104,10 +104,8 @@ fun PortalBrowserScreen(
 
   DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
-      when (event) {
-        Lifecycle.Event.ON_PAUSE -> webViewRef?.onPause()
-        Lifecycle.Event.ON_RESUME -> webViewRef?.onResume()
-        else -> Unit
+      if (event == Lifecycle.Event.ON_RESUME) {
+        webViewRef?.onResume()
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)

@@ -208,4 +208,96 @@ data class TeacherSchedule(
     get() = days.flatten().map { it.shift }.distinct().sorted()
 }
 
+enum class BookLanguageFilter(val apiCode: String) {
+  KK("kk"),
+  RU("ru"),
+  EN("en"),
+}
+
+enum class BookGenreFilter {
+  TOP_100,
+  FAVORITES,
+  FICTION,
+  SCIENCE,
+  HISTORY,
+  COMPUTERS,
+  PSYCHOLOGY,
+  JUVENILE,
+  BIOGRAPHY,
+  BUSINESS,
+  OFFLINE_SAVED,
+}
+
+@Immutable
+data class GoogleBookItem(
+  val id: String,
+  val title: String,
+  val authors: List<String>,
+  val description: String,
+  val thumbnailUrl: String?,
+  val previewLink: String?,
+  val infoLink: String?,
+  val publishedDate: String,
+  val pageCount: Int,
+  val categories: List<String>,
+  val averageRating: Double?,
+  val ratingsCount: Int,
+  val language: String,
+  val rankNumber: Int? = null,
+  val webReaderUrl: String? = null,
+  val fullTextUrl: String? = null,
+  val inlineText: String? = null,
+  val sourceLabel: String = "Google Books",
+) {
+  val bestOnlineReaderUrl: String?
+    get() = webReaderUrl ?: previewLink ?: infoLink
+}
+
+@Immutable
+data class OfflineBookRecord(
+  val book: GoogleBookItem,
+  val textFilePath: String,
+  val savedAtMillis: Long,
+  val charCount: Int,
+)
+
+@Immutable
+data class BookBookmarkRecord(
+  val book: GoogleBookItem,
+  val pageIndex: Int,
+  val totalPages: Int,
+  val updatedAtMillis: Long,
+)
+
+@Immutable
+data class FinishedBookRecord(
+  val book: GoogleBookItem,
+  val finishedAtMillis: Long,
+)
+
+@Immutable
+data class UserBookLibraryData(
+  val favorites: List<GoogleBookItem> = emptyList(),
+  val finishedBooks: List<FinishedBookRecord> = emptyList(),
+  val bookmarks: Map<String, BookBookmarkRecord> = emptyMap(),
+)
+
+@Immutable
+sealed interface LibraryBooksUiState {
+  data object Loading : LibraryBooksUiState
+
+  @Immutable
+  data class Success(
+    val books: List<GoogleBookItem>,
+    val isLoadingMore: Boolean = false,
+    val canLoadMore: Boolean = false,
+    val totalItems: Int = 0,
+  ) : LibraryBooksUiState
+
+  @Immutable
+  data class Error(val message: String) : LibraryBooksUiState
+}
+
+
+
 

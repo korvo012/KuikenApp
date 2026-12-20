@@ -40,4 +40,5 @@ data class ShortTermPlanItem(
   val pdfFileName: String = "",
   val pdfInternalPath: String = "",
   val updatedAtMillis: Long = 0L,
+  val customTitle: String = "",
 )

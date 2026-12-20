@@ -309,6 +309,8 @@ class UserPrefsRepository(private val context: Context) {
     val PERSONAL_TEMP_LESSONS_JSON = stringPreferencesKey("personal_temp_lessons_json")
     val PERSONAL_SWAPS_JSON = stringPreferencesKey("personal_swaps_json")
     val KMZH_PLANS_JSON = stringPreferencesKey("kmzh_plans_json")
+    val PERSONAL_TEACHER_MAP_JSON = stringPreferencesKey("personal_teacher_by_user_json")
+    val LOCK_SCREEN_DAY_OFFSET = intPreferencesKey("lock_screen_day_offset")
   }
 
   val languageFlow: Flow<AppLanguage> =
@@ -436,6 +438,14 @@ class UserPrefsRepository(private val context: Context) {
       .map { prefs -> PersonalScheduleHelper.parseShortTermPlans(prefs[Keys.KMZH_PLANS_JSON]) }
       .flowOn(Dispatchers.Default)
 
+  val personalTeacherByUserFlow: Flow<Map<String, Int>> =
+    context.dataStore.data
+      .map { prefs -> PersonalScheduleHelper.parsePersonalTeacherMap(prefs[Keys.PERSONAL_TEACHER_MAP_JSON]) }
+      .flowOn(Dispatchers.Default)
+
+  val lockScreenDayOffsetFlow: Flow<Int> =
+    context.dataStore.data.map { prefs -> prefs[Keys.LOCK_SCREEN_DAY_OFFSET] ?: 0 }
+
   suspend fun setLanguage(language: AppLanguage) {
     context.dataStore.edit { prefs -> prefs[Keys.LANGUAGE] = language.code }
   }
@@ -449,7 +459,54 @@ class UserPrefsRepository(private val context: Context) {
   }
 
   suspend fun setLockScreenWidgetEnabled(enabled: Boolean) {
-    context.dataStore.edit { prefs -> prefs[Keys.LOCK_SCREEN_WIDGET_ENABLED] = enabled }
+    context.dataStore.edit { prefs ->
+      prefs[Keys.LOCK_SCREEN_WIDGET_ENABLED] = enabled
+      if (!enabled) prefs[Keys.LOCK_SCREEN_DAY_OFFSET] = 0
+    }
+  }
+
+  suspend fun stepLockScreenDayOffset(delta: Int): Int {
+    var updated = 0
+    context.dataStore.edit { prefs ->
+      val current = prefs[Keys.LOCK_SCREEN_DAY_OFFSET] ?: 0
+      updated = (current + delta).coerceIn(-60, 60)
+      prefs[Keys.LOCK_SCREEN_DAY_OFFSET] = updated
+    }
+    return updated
+  }
+
+  suspend fun resetLockScreenDayOffset() {
+    context.dataStore.edit { prefs -> prefs[Keys.LOCK_SCREEN_DAY_OFFSET] = 0 }
+  }
+
+  suspend fun setPersonalTeacherForUser(userId: String, teacherId: Int?) {
+    val cleanUid = userId.trim()
+    if (cleanUid.isBlank()) return
+    context.dataStore.edit { prefs ->
+      val map =
+        PersonalScheduleHelper.parsePersonalTeacherMap(prefs[Keys.PERSONAL_TEACHER_MAP_JSON])
+          .toMutableMap()
+      if (teacherId == null || teacherId <= 0) {
+        map.remove(cleanUid)
+      } else {
+        map[cleanUid] = teacherId
+        prefs[Keys.SELECTED_TEACHER_ID] = teacherId
+      }
+      prefs[Keys.PERSONAL_TEACHER_MAP_JSON] =
+        PersonalScheduleHelper.serializePersonalTeacherMap(map)
+
+      // Also update linkedTeacherId on matching local registration account if present
+      val accounts = readAllAccountsFromPrefs(prefs).toMutableList()
+      val idx = accounts.indexOfFirst { it.userId == cleanUid }
+      if (idx >= 0) {
+        val updatedAcc = accounts[idx].copy(linkedTeacherId = teacherId)
+        accounts[idx] = updatedAcc
+        prefs[Keys.LOCAL_ACCOUNTS] = serializeAccounts(accounts)
+        if (prefs[Keys.ACTIVE_LOCAL_UID] == cleanUid) {
+          prefs[Keys.LOCAL_REG] = serializeRecord(updatedAcc)
+        }
+      }
+    }
   }
 
   suspend fun setSelectedClassName(className: String) {
@@ -1124,6 +1181,29 @@ class UserPrefsRepository(private val context: Context) {
         }
       }
       prefs[Keys.KMZH_PLANS_JSON] = PersonalScheduleHelper.serializeShortTermPlans(remaining)
+    }
+  }
+
+  suspend fun updateShortTermPlanGroup(
+    userId: String,
+    ids: Set<String>,
+    newCustomTitle: String,
+    newClassName: String,
+    newSubject: String? = null,
+  ) {
+    if (userId.isBlank() || ids.isEmpty()) return
+    context.dataStore.edit { prefs ->
+      val current = PersonalScheduleHelper.parseShortTermPlans(prefs[Keys.KMZH_PLANS_JSON])
+      val updated =
+        PersonalScheduleHelper.updateKtzhGroupMetadata(
+          allPlans = current,
+          userId = userId,
+          targetIds = ids,
+          newCustomTitle = newCustomTitle,
+          newClassName = newClassName,
+          newSubject = newSubject,
+        )
+      prefs[Keys.KMZH_PLANS_JSON] = PersonalScheduleHelper.serializeShortTermPlans(updated)
     }
   }
 

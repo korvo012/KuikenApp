@@ -1,0 +1,31 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <path
+        android:fillColor="#FFF3D1"
+        android:pathData="M60,18 A42,42 0 1,1 59.9,18 Z" />
+    <!-- Crown of Top 100 -->
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M34,42 L44,24 L60,36 L76,24 L86,42 L82,54 L38,54 Z" />
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M44,21 A3.5,3.5 0 1,1 43.9,21 Z M60,31 A3.5,3.5 0 1,1 59.9,31 Z M76,21 A3.5,3.5 0 1,1 75.9,21 Z" />
+    <!-- Featured hardcover book -->
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M30,54 L90,54 Q94,54 94,58 L94,94 Q94,98 90,98 L30,98 Q26,98 26,94 L26,58 Q26,54 30,54 Z" />
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M26,54 L38,54 L38,98 L26,98 Z" />
+    <!-- Star seal on cover -->
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M64,62 L67.5,70 L76,70.5 L69.5,76 L71.5,84.5 L64,79.8 L56.5,84.5 L58.5,76 L52,70.5 L60.5,70 Z" />
+    <!-- Sparkle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M64,68 L65.5,72 L70,73 L65.5,74.5 L64,78.5 L62.5,74.5 L58,73 L62.5,72 Z" />
+</vector>

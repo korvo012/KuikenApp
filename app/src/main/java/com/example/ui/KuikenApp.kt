@@ -90,6 +90,7 @@ import com.example.ui.components.AsyncDrawableImage
 import com.example.ui.theme.KazakhOrnamentBackground
 import com.example.ui.theme.LocalResponsiveUiSpec
 import com.example.ui.theme.isKuikenDarkTheme
+import com.example.ui.screens.BookReaderScreen
 import com.example.ui.screens.ClubsModuleScreen
 import com.example.ui.screens.ContactsScreen
 import com.example.ui.screens.EditTeacherProfileScreen
@@ -99,6 +100,7 @@ import com.example.ui.screens.FullScreenPage
 import com.example.ui.screens.FullScreenPhotoViewerScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InAppPdfViewerScreen
+import com.example.ui.screens.LibraryBookSearchScreen
 import com.example.ui.screens.LocalPdfFileViewerScreen
 import com.example.ui.screens.NewsFeedScreen
 import com.example.ui.screens.NewsPostDetailScreen
@@ -180,6 +182,32 @@ fun KuikenApp(
   val cloudNonAdminPurgeDone by viewModel.cloudNonAdminPurgeDone.collectAsStateWithLifecycle()
   val iinMergeMessage by viewModel.iinMergeMessage.collectAsStateWithLifecycle()
   val kmzhScanState by viewModel.kmzhScanState.collectAsStateWithLifecycle()
+  val libraryLanguage by viewModel.libraryLanguage.collectAsStateWithLifecycle()
+  val libraryGenre by viewModel.libraryGenre.collectAsStateWithLifecycle()
+  val libraryBooksState by viewModel.libraryBooksState.collectAsStateWithLifecycle()
+  val librarySearchQuery by viewModel.librarySearchQuery.collectAsStateWithLifecycle()
+  val librarySearchLanguage by viewModel.librarySearchLanguage.collectAsStateWithLifecycle()
+  val librarySearchState by viewModel.librarySearchState.collectAsStateWithLifecycle()
+  val offlineSavedBooks by viewModel.offlineSavedBooks.collectAsStateWithLifecycle()
+  val savedOfflineBookIds =
+    remember(offlineSavedBooks) { offlineSavedBooks.map { it.book.id }.toSet() }
+  val savingOfflineBookIds by viewModel.savingOfflineBookIds.collectAsStateWithLifecycle()
+  val bookReadingProgress by viewModel.bookReadingProgress.collectAsStateWithLifecycle()
+  val userBookLibraryData by viewModel.userBookLibraryData.collectAsStateWithLifecycle()
+  val favoriteBookIds =
+    remember(userBookLibraryData.favorites) {
+      userBookLibraryData.favorites.map { it.id }.toSet()
+    }
+  val finishedBookIds =
+    remember(userBookLibraryData.finishedBooks) {
+      userBookLibraryData.finishedBooks.map { it.book.id }.toSet()
+    }
+  val bookmarkedPages =
+    remember(userBookLibraryData.bookmarks) {
+      userBookLibraryData.bookmarks.mapValues { it.value.pageIndex }
+    }
+  val readerBookText by viewModel.readerBookText.collectAsStateWithLifecycle()
+  val isReaderTextLoading by viewModel.isReaderTextLoading.collectAsStateWithLifecycle()
   val strings = stringsFor(uiState.language)
   val isRegisteredUser =
     currentUser != null || uiState.isAdmin || uiState.localRegistration?.isLoggedIn == true
@@ -192,6 +220,9 @@ fun KuikenApp(
   val activeUserId =
     currentUser?.uid
       ?: uiState.localRegistration?.takeIf { it.isLoggedIn }?.userId.orEmpty()
+  val effectiveBookUserId =
+    if (isRegisteredUser) activeUserId.ifBlank { if (uiState.isAdmin) "local_admin" else "" }
+    else ""
 
   val fullScreenStack = remember { mutableStateListOf<FullScreenPage>() }
   fun pushPage(page: FullScreenPage) {
@@ -298,6 +329,7 @@ fun KuikenApp(
       if (isRegisteredUser) activeUserId.ifBlank { if (uiState.isAdmin) "local_admin" else "" }
       else ""
     viewModel.syncActiveWidgetUserId(widgetUid.takeIf { it.isNotBlank() })
+    viewModel.syncBookUserSession(widgetUid)
   }
 
   LaunchedEffect(requestedProfileTab, isRegisteredUser) {
@@ -831,6 +863,31 @@ fun KuikenApp(
                   fullScreenStack.removeAll { it is FullScreenPage.Profile }
                   pushPage(FullScreenPage.Profile())
                 },
+                libraryLanguage = libraryLanguage,
+                libraryGenre = libraryGenre,
+                libraryBooksState = libraryBooksState,
+                savedOfflineBookIds = savedOfflineBookIds,
+                savingOfflineBookIds = savingOfflineBookIds,
+                favoriteBookIds = favoriteBookIds,
+                finishedBookIds = finishedBookIds,
+                bookmarkedPages = bookmarkedPages,
+                onEnsureLibraryLoaded = { viewModel.ensureLibraryLoaded() },
+                onSelectLibraryLanguage = { langFilter -> viewModel.selectLibraryLanguage(langFilter) },
+                onSelectLibraryGenre = { genre -> viewModel.selectLibraryGenre(genre) },
+                onRefreshLibraryBooks = { viewModel.refreshLibraryBooks() },
+                onLoadMoreLibraryBooks = { viewModel.loadMoreLibraryBooks() },
+                onReadBook = { book -> pushPage(FullScreenPage.BookReader(book)) },
+                onToggleSaveOfflineBook = { book -> viewModel.toggleSaveBookOffline(book) },
+                onToggleFavoriteBook = { book ->
+                  if (isRegisteredUser && effectiveBookUserId.isNotBlank()) {
+                    viewModel.toggleFavoriteBook(book)
+                  } else {
+                    Toast.makeText(context, strings.libraryAuthRequiredMsg, Toast.LENGTH_SHORT).show()
+                    fullScreenStack.removeAll { it is FullScreenPage.Profile }
+                    pushPage(FullScreenPage.Profile())
+                  }
+                },
+                onOpenLibrarySearch = { pushPage(FullScreenPage.LibraryBookSearch()) },
               )
             AppDestination.PORTAL ->
               PortalBrowserScreen(
@@ -967,9 +1024,25 @@ fun KuikenApp(
                 onDismissKmzhScanState = { viewModel.clearKmzhScanState() },
                 onDeleteKmzhPlan = { id -> viewModel.deleteShortTermPlan(id) },
                 onDeleteKmzhGroup = { ids -> viewModel.deleteShortTermPlanGroup(effectiveUid, ids) },
+                onUpdateKmzhGroup = { ids, newTitle, newClassName, newSubject ->
+                  viewModel.updateShortTermPlanGroup(
+                    userId = effectiveUid,
+                    ids = ids,
+                    newCustomTitle = newTitle,
+                    newClassName = newClassName,
+                    newSubject = newSubject,
+                  )
+                },
                 onOpenLocalPdf = { path, title, sub ->
                   pushPage(FullScreenPage.LocalPdfViewer(path, title, sub))
                 },
+                userBookLibraryData = userBookLibraryData,
+                savedOfflineBookIds = savedOfflineBookIds,
+                onOpenBook = { book -> pushPage(FullScreenPage.BookReader(book)) },
+                onToggleFavoriteBook = { book -> viewModel.toggleFavoriteBook(book) },
+                onRemoveBookBookmark = { bookId -> viewModel.removeBookBookmark(bookId) },
+                onSelectPersonalTeacher = { tid -> viewModel.selectPersonalTeacher(effectiveUid, tid) },
+                onToggleLockScreenWidget = { enabled -> viewModel.setLockScreenWidgetEnabled(enabled) },
                 onDismiss = ::popPage,
               )
             } else {
@@ -1159,6 +1232,69 @@ fun KuikenApp(
                 showTeachersTab = true
                 pushPage(FullScreenPage.TeacherProfile(teacher.teacherId))
               },
+              onBack = ::popPage,
+            )
+          }
+          is FullScreenPage.LibraryBookSearch -> {
+            LibraryBookSearchScreen(
+              initialQuery = activePage.initialQuery.ifBlank { librarySearchQuery },
+              selectedLanguageFilter = librarySearchLanguage,
+              searchState = librarySearchState,
+              savedOfflineIds = savedOfflineBookIds,
+              savingOfflineIds = savingOfflineBookIds,
+              favoriteBookIds = if (isRegisteredUser) favoriteBookIds else emptySet(),
+              finishedBookIds = if (isRegisteredUser) finishedBookIds else emptySet(),
+              bookmarkedPages = if (isRegisteredUser) bookmarkedPages else emptyMap(),
+              strings = strings,
+              onQuerySearch = { q, langFilter -> viewModel.searchLibraryBooks(q, langFilter) },
+              onSelectLanguageFilter = { langFilter -> viewModel.setLibrarySearchLanguage(langFilter) },
+              onReadBook = { book -> pushPage(FullScreenPage.BookReader(book)) },
+              onToggleSaveOffline = { book -> viewModel.toggleSaveBookOffline(book) },
+              onToggleFavorite = { book ->
+                if (isRegisteredUser && effectiveBookUserId.isNotBlank()) {
+                  viewModel.toggleFavoriteBook(book)
+                } else {
+                  Toast.makeText(context, strings.libraryAuthRequiredMsg, Toast.LENGTH_SHORT).show()
+                  fullScreenStack.removeAll { it is FullScreenPage.Profile }
+                  pushPage(FullScreenPage.Profile())
+                }
+              },
+              onBack = ::popPage,
+            )
+          }
+          is FullScreenPage.BookReader -> {
+            LaunchedEffect(activePage.book.id) {
+              viewModel.prepareBookForReader(activePage.book)
+            }
+            val savedBookmarkForBook =
+              if (isRegisteredUser) userBookLibraryData.bookmarks[activePage.book.id] else null
+            BookReaderScreen(
+              book = activePage.book,
+              readableText = readerBookText,
+              isLoadingText = isReaderTextLoading,
+              isSavedOffline = savedOfflineBookIds.contains(activePage.book.id),
+              isSavingOffline = savingOfflineBookIds.contains(activePage.book.id),
+              initialPageIndex =
+                savedBookmarkForBook?.pageIndex
+                  ?: (bookReadingProgress[activePage.book.id] ?: 0),
+              strings = strings,
+              isRegistered = isRegisteredUser,
+              isFavorite = isRegisteredUser && favoriteBookIds.contains(activePage.book.id),
+              isFinished = isRegisteredUser && finishedBookIds.contains(activePage.book.id),
+              savedBookmark = savedBookmarkForBook,
+              onToggleFavorite = { viewModel.toggleFavoriteBook(activePage.book) },
+              onSaveBookmark = { pageIdx, total ->
+                viewModel.saveBookBookmark(activePage.book, pageIdx, total)
+              },
+              onRemoveBookmark = { viewModel.removeBookBookmark(activePage.book.id) },
+              onFinishBook = { viewModel.markBookFinished(activePage.book) },
+              onRequireRegistration = {
+                fullScreenStack.removeAll { it is FullScreenPage.Profile }
+                pushPage(FullScreenPage.Profile())
+              },
+              onSaveOffline = { viewModel.toggleSaveBookOffline(activePage.book) },
+              onRemoveOffline = { viewModel.toggleSaveBookOffline(activePage.book) },
+              onPageChanged = { pageIdx -> viewModel.saveBookReadingPage(activePage.book.id, pageIdx) },
               onBack = ::popPage,
             )
           }

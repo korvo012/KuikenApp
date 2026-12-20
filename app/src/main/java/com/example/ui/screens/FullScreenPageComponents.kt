@@ -46,6 +46,10 @@ sealed interface FullScreenPage {
 
   data class SchoolSearch(val initialQuery: String = "") : FullScreenPage
 
+  data class LibraryBookSearch(val initialQuery: String = "") : FullScreenPage
+
+  data class BookReader(val book: com.example.model.GoogleBookItem) : FullScreenPage
+
   data class ClubsModule(val moduleType: ClubsModuleType) : FullScreenPage
 
   data class PdfViewer(val resource: OlympiadPdfResource) : FullScreenPage

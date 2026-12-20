@@ -1,0 +1,31 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <path
+        android:fillColor="#FFF3D1"
+        android:pathData="M60,18 A42,42 0 1,1 59.9,18 Z" />
+    <!-- Rocket nose & body -->
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M60,20 C72,32 76,50 74,72 L46,72 C44,50 48,32 60,20 Z" />
+    <!-- Rocket fins -->
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M46,56 L32,74 L46,72 Z M74,56 L88,74 L74,72 Z" />
+    <!-- Window -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M60,40 A8,8 0 1,1 59.9,40 Z" />
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M52,72 L68,72 L65,80 L55,80 Z" />
+    <!-- Flame & stars -->
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M54,80 L66,80 L60,96 Z" />
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M28,36 L31,41 L36,42 L31,44 L28,49 L26,44 L21,42 L26,41 Z M90,32 L92,36 L96,37 L92,39 L90,43 L88,39 L84,37 L88,36 Z" />
+</vector>

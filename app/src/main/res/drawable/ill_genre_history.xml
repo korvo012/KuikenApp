@@ -1,0 +1,27 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <path
+        android:fillColor="#FFF3D1"
+        android:pathData="M60,18 A42,42 0 1,1 59.9,18 Z" />
+    <!-- Classical columns / Heritage facade -->
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M24,88 L96,88 L96,95 L24,95 Z M28,42 L92,42 L60,24 Z" />
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M34,46 L44,46 L44,86 L34,86 Z M55,46 L65,46 L65,86 L55,86 Z M76,46 L86,46 L86,86 L76,86 Z" />
+    <!-- Parchment scroll overlay -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#1E242E"
+        android:strokeWidth="2.8"
+        android:pathData="M56,56 L96,56 Q102,56 102,62 L102,88 Q102,94 96,94 L56,94 Q50,94 50,88 L50,62 Q50,56 56,56 Z" />
+    <path
+        android:strokeColor="#F7B500"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M60,67 L90,67 M60,75 L90,75 M60,83 L80,83" />
+</vector>

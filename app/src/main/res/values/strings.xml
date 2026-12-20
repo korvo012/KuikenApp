@@ -8,4 +8,6 @@
     <string name="widget_teacher_description">Таңдалған мұғалімнің бүгінгі сабақ кестесі мен кабинеті</string>
     <string name="widget_kmzh_name">Күнделікті КТЖ • Күйкен</string>
     <string name="widget_kmzh_description">Жеке кабинетке салынған күнтізбелік-тақырыптық жоспардың күнделікті виджеті</string>
+    <string name="widget_daily_lesson_name">Сабақ кестесі мен тақырып • Күйкен</string>
+    <string name="widget_daily_lesson_description">Жеке сабақ кестесі, сол күнгі КТЖ тақырыбы, сабақтың өтіп жатқан уақыты және құлыптау экраны виджеті</string>
 </resources>

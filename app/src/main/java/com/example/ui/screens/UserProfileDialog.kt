@@ -84,8 +84,11 @@ import androidx.compose.material.icons.filled.TableChart
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.KmzhAiScanState
 import com.example.data.MergedPersonalLesson
+import com.example.data.PersonalScheduleHelper
 import com.example.data.TeacherProfileHelper
+import com.example.model.GoogleBookItem
 import com.example.model.RegistrationFormInput
+import com.example.model.UserBookLibraryData
 import com.example.model.UserRegistration
 import com.example.ui.AppStrings
 import com.example.ui.CommunityViewModel
@@ -147,7 +150,20 @@ fun UserProfileScreen(
   onDismissKmzhScanState: () -> Unit = {},
   onDeleteKmzhPlan: (String) -> Unit = {},
   onDeleteKmzhGroup: (List<String>) -> Unit = {},
+  onUpdateKmzhGroup: (
+    ids: List<String>,
+    newCustomTitle: String,
+    newClassName: String,
+    newSubject: String?,
+  ) -> Unit = { _, _, _, _ -> },
   onOpenLocalPdf: (filePath: String, title: String, subtitle: String) -> Unit = { _, _, _ -> },
+  userBookLibraryData: UserBookLibraryData = UserBookLibraryData(),
+  savedOfflineBookIds: Set<String> = emptySet(),
+  onOpenBook: (GoogleBookItem) -> Unit = {},
+  onToggleFavoriteBook: (GoogleBookItem) -> Unit = {},
+  onRemoveBookBookmark: (String) -> Unit = {},
+  onSelectPersonalTeacher: (Int?) -> Unit = {},
+  onToggleLockScreenWidget: (Boolean) -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   DisposableEffect(Unit) {
@@ -157,7 +173,7 @@ fun UserProfileScreen(
     }
   }
 
-  var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
+  var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 5)) }
   val localReg = uiState.localRegistration?.takeIf { it.isLoggedIn }
   val isLocalEditableAccount = localReg != null && !uiState.isAdmin
 
@@ -259,26 +275,19 @@ fun UserProfileScreen(
     remember(
       uiState.teacherSchedules,
       activeUserId,
+      uiState.personalTeacherByUser,
       cloudProfile,
       localReg,
       resolvedIin,
     ) {
-      val explicitId = cloudProfile?.linkedTeacherId ?: localReg?.linkedTeacherId
-      when {
-        explicitId != null && uiState.teacherSchedules.any { it.teacherId == explicitId } -> explicitId
-        activeUserId.isNotBlank() ->
-          uiState.teacherSchedules.firstOrNull { it.linkedUserId == activeUserId }?.teacherId
-            ?: if (resolvedIin.length == 12) {
-              uiState.teacherSchedules.firstOrNull {
-                TeacherProfileHelper.normalizeIin(it.iin.orEmpty()) == resolvedIin
-              }?.teacherId
-            } else null
-        resolvedIin.length == 12 ->
-          uiState.teacherSchedules.firstOrNull {
-            TeacherProfileHelper.normalizeIin(it.iin.orEmpty()) == resolvedIin
-          }?.teacherId
-        else -> null
-      }
+      PersonalScheduleHelper.resolvePersonalTeacherId(
+        teachers = uiState.teacherSchedules,
+        userId = activeUserId,
+        personalTeacherByUser = uiState.personalTeacherByUser,
+        cloudLinkedTeacherId = cloudProfile?.linkedTeacherId,
+        localLinkedTeacherId = localReg?.linkedTeacherId,
+        resolvedIin = resolvedIin,
+      )
     }
 
   val isIinMerged =
@@ -312,7 +321,7 @@ fun UserProfileScreen(
     backButtonTestTag = "profile_close_btn",
   ) {
     Column(modifier = Modifier.fillMaxSize()) {
-      // 4-tab header
+      // 6-tab header
       val chipColors =
         FilterChipDefaults.filterChipColors(
           selectedContainerColor = MaterialTheme.colorScheme.primary,
@@ -337,9 +346,9 @@ fun UserProfileScreen(
             selected = selectedTab == 1,
             onClick = { selectedTab = 1 },
             colors = chipColors,
-            label = { Text(strings.profileTabTempSchedule, maxLines = 1, softWrap = false) },
+            label = { Text(strings.profileTabPersonalSchedule, maxLines = 1, softWrap = false) },
             modifier =
-              Modifier.minimumInteractiveComponentSize().testTag("tab_profile_temp_schedule"),
+              Modifier.minimumInteractiveComponentSize().testTag("tab_profile_personal_schedule"),
           )
         }
         item(key = "tab_2") {
@@ -347,8 +356,9 @@ fun UserProfileScreen(
             selected = selectedTab == 2,
             onClick = { selectedTab = 2 },
             colors = chipColors,
-            label = { Text(strings.profileTabKmzh, maxLines = 1, softWrap = false) },
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_kmzh"),
+            label = { Text(strings.profileTabTempSchedule, maxLines = 1, softWrap = false) },
+            modifier =
+              Modifier.minimumInteractiveComponentSize().testTag("tab_profile_temp_schedule"),
           )
         }
         item(key = "tab_3") {
@@ -356,10 +366,35 @@ fun UserProfileScreen(
             selected = selectedTab == 3,
             onClick = { selectedTab = 3 },
             colors = chipColors,
+            label = { Text(strings.profileTabKmzh, maxLines = 1, softWrap = false) },
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_kmzh"),
+          )
+        }
+        item(key = "tab_4") {
+          FilterChip(
+            selected = selectedTab == 4,
+            onClick = { selectedTab = 4 },
+            colors = chipColors,
             label = {
               Text(strings.profileTabResults(userResultsCount), maxLines = 1, softWrap = false)
             },
             modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_results"),
+          )
+        }
+        item(key = "tab_5") {
+          val libCount =
+            userBookLibraryData.favorites.size +
+              userBookLibraryData.bookmarks.size +
+              userBookLibraryData.finishedBooks.size
+          val tabLabel =
+            if (libCount > 0) "${strings.profileTabLibrary} ($libCount)"
+            else strings.profileTabLibrary
+          FilterChip(
+            selected = selectedTab == 5,
+            onClick = { selectedTab = 5 },
+            colors = chipColors,
+            label = { Text(tabLabel, maxLines = 1, softWrap = false) },
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_library"),
           )
         }
       }
@@ -424,6 +459,24 @@ fun UserProfileScreen(
           )
         }
         1 -> {
+          PersonalScheduleTabContent(
+            activeUserId = activeUserId,
+            matchedTeacher = matchedTeacher,
+            allTeachers = uiState.teacherSchedules,
+            tempLessons = uiState.personalTempLessons,
+            userSwaps = userSwaps,
+            shortTermPlans = uiState.shortTermPlans,
+            firstShiftPeriods = uiState.firstShiftPeriods,
+            secondShiftPeriods = uiState.secondShiftPeriods,
+            lockScreenWidgetEnabled = uiState.lockScreenWidgetEnabled,
+            strings = strings,
+            onSelectPersonalTeacher = onSelectPersonalTeacher,
+            onToggleLockScreenWidget = onToggleLockScreenWidget,
+            onOpenTempScheduleTab = { selectedTab = 2 },
+            modifier = Modifier.fillMaxWidth().weight(1f),
+          )
+        }
+        2 -> {
           TempScheduleTabContent(
             activeUserId = activeUserId,
             matchedTeacher = matchedTeacher,
@@ -442,13 +495,14 @@ fun UserProfileScreen(
             modifier = Modifier.fillMaxWidth().weight(1f),
           )
         }
-        2 -> {
+        3 -> {
           KmzhPlansTabContent(
             activeUserId = activeUserId,
             defaultSubject =
               resolvedTeachingSubject.ifBlank {
                 matchedTeacher?.taughtSubjects?.firstOrNull().orEmpty()
               },
+            allClassNames = allClassNames,
             allPlans = uiState.shortTermPlans,
             scanState = kmzhScanState,
             strings = strings,
@@ -456,11 +510,12 @@ fun UserProfileScreen(
             onDismissScanState = onDismissKmzhScanState,
             onDeletePlan = onDeleteKmzhPlan,
             onDeletePlanGroup = onDeleteKmzhGroup,
+            onUpdatePlanGroup = onUpdateKmzhGroup,
             onOpenPdfFile = onOpenLocalPdf,
             modifier = Modifier.fillMaxWidth().weight(1f),
           )
         }
-        else -> {
+        4 -> {
           Box(
             modifier =
               Modifier.fillMaxWidth()
@@ -476,6 +531,17 @@ fun UserProfileScreen(
               modifier = Modifier.fillMaxSize(),
             )
           }
+        }
+        else -> {
+          ProfileLibraryTabContent(
+            userLibraryData = userBookLibraryData,
+            savedOfflineIds = savedOfflineBookIds,
+            strings = strings,
+            onReadBook = onOpenBook,
+            onRemoveFavorite = onToggleFavoriteBook,
+            onRemoveBookmark = onRemoveBookBookmark,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+          )
         }
       }
     }

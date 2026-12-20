@@ -208,6 +208,7 @@ data class AppStrings(
   val adminTeacherBioLabel: String,
   val extended: AppExtendedStrings,
   val planner: AppPlannerStrings,
+  val library: AppLibraryStrings,
 ) {
   val openFacebookPageBtn: String get() = extended.openFacebookPageBtn
   val publishToFacebookToggle: String get() = extended.publishToFacebookToggle
@@ -525,7 +526,171 @@ data class AppStrings(
   val kmzhClassesGridTitle: String get() = planner.kmzhClassesGridTitle
   val widgetPrevBtn: String get() = planner.widgetPrevBtn
   val widgetNextBtn: String get() = planner.widgetNextBtn
+  val profileTabPersonalSchedule: String get() = planner.profileTabPersonalSchedule
+  val personalScheduleTitle: String get() = planner.personalScheduleTitle
+  val personalSchedulePickTeacherTitle: String get() = planner.personalSchedulePickTeacherTitle
+  val personalSchedulePickTeacherSubtitle: String get() = planner.personalSchedulePickTeacherSubtitle
+  val personalScheduleChooseTeacherBtn: String get() = planner.personalScheduleChooseTeacherBtn
+  val personalScheduleChangeTeacherBtn: String get() = planner.personalScheduleChangeTeacherBtn
+  val personalScheduleDialogTitle: String get() = planner.personalScheduleDialogTitle
+  val personalScheduleTempMergedBadge: (Int) -> String get() = planner.personalScheduleTempMergedBadge
+  val personalScheduleAddTempShortcut: String get() = planner.personalScheduleAddTempShortcut
+  val personalScheduleLockScreenCardTitle: String get() = planner.personalScheduleLockScreenCardTitle
+  val personalScheduleLockScreenCardSubtitle: String get() = planner.personalScheduleLockScreenCardSubtitle
+  val personalSchedulePinDailyWidgetBtn: String get() = planner.personalSchedulePinDailyWidgetBtn
+  val dailyWidgetTitle: String get() = planner.dailyWidgetTitle
+  val dailyWidgetSelectTeacherHint: String get() = planner.dailyWidgetSelectTeacherHint
+  val dailyWidgetTodayChip: String get() = planner.dailyWidgetTodayChip
+  val dailyWidgetPastDayStatus: String get() = planner.dailyWidgetPastDayStatus
+  val dailyWidgetFutureDayStatus: (Int) -> String get() = planner.dailyWidgetFutureDayStatus
+  val dailyWidgetLessonRunning: (Int) -> String get() = planner.dailyWidgetLessonRunning
+  val dailyWidgetLessonFinished: String get() = planner.dailyWidgetLessonFinished
+  val dailyWidgetLessonUpcoming: (Int) -> String get() = planner.dailyWidgetLessonUpcoming
+  val dailyWidgetLessonUpcomingBadge: String get() = planner.dailyWidgetLessonUpcomingBadge
+  val dailyWidgetNoTopicLabel: String get() = planner.dailyWidgetNoTopicLabel
+  val dailyWidgetTopicPrefix: (String) -> String get() = planner.dailyWidgetTopicPrefix
+  val dailyWidgetPrevDayBtn: String get() = planner.dailyWidgetPrevDayBtn
+  val dailyWidgetNextDayBtn: String get() = planner.dailyWidgetNextDayBtn
+  val kmzhEditGroupBtn: String get() = planner.kmzhEditGroupBtn
+  val kmzhEditGroupDialogTitle: String get() = planner.kmzhEditGroupDialogTitle
+  val kmzhCustomTitleLabel: String get() = planner.kmzhCustomTitleLabel
+  val kmzhCustomTitleHint: String get() = planner.kmzhCustomTitleHint
+  val kmzhLinkClassLabel: String get() = planner.kmzhLinkClassLabel
+  val kmzhNoClassLinkedOption: String get() = planner.kmzhNoClassLinkedOption
+  val kmzhCustomClassPlaceholder: String get() = planner.kmzhCustomClassPlaceholder
+  val kmzhSubjectMatchLabel: String get() = planner.kmzhSubjectMatchLabel
+  val kmzhLinkedClassBadge: (String) -> String get() = planner.kmzhLinkedClassBadge
+  val kmzhUnmatchedWidgetSection: String get() = planner.kmzhUnmatchedWidgetSection
+  val libraryTitle: String get() = library.libraryTitle
+  val librarySubtitle: String get() = library.librarySubtitle
+  val libraryLangKk: String get() = library.libraryLangKk
+  val libraryLangEn: String get() = library.libraryLangEn
+  val libraryLangRu: String get() = library.libraryLangRu
+  val libraryLangAll: String get() = library.libraryLangAll
+  val libraryGenreTop100: String get() = library.libraryGenreTop100
+  val libraryGenreFiction: String get() = library.libraryGenreFiction
+  val libraryGenreScience: String get() = library.libraryGenreScience
+  val libraryGenreHistory: String get() = library.libraryGenreHistory
+  val libraryGenreComputers: String get() = library.libraryGenreComputers
+  val libraryGenrePsychology: String get() = library.libraryGenrePsychology
+  val libraryGenreJuvenile: String get() = library.libraryGenreJuvenile
+  val libraryGenreBiography: String get() = library.libraryGenreBiography
+  val libraryGenreBusiness: String get() = library.libraryGenreBusiness
+  val librarySearchBooksTitle: String get() = library.librarySearchBooksTitle
+  val librarySearchBooksHint: String get() = library.librarySearchBooksHint
+  val librarySearchBooksAction: String get() = library.librarySearchBooksAction
+  val librarySearchFabDesc: String get() = library.librarySearchFabDesc
+  val libraryLoadingBooks: String get() = library.libraryLoadingBooks
+  val libraryLoadMoreBooksBtn: String get() = library.libraryLoadMoreBooksBtn
+  val libraryEmptyBooks: String get() = library.libraryEmptyBooks
+  val libraryRetryBtn: String get() = library.libraryRetryBtn
+  val libraryPagesBadge: (Int) -> String get() = library.libraryPagesBadge
+  val libraryOpenBookBtn: String get() = library.libraryOpenBookBtn
+  val libraryAuthorsUnknown: String get() = library.libraryAuthorsUnknown
+  val libraryNoDescription: String get() = library.libraryNoDescription
+  val libraryBooksCountBadge: (Int) -> String get() = library.libraryBooksCountBadge
+  val librarySearchPromptTip: String get() = library.librarySearchPromptTip
+  val libraryGenreOffline: String get() = library.libraryGenreOffline
+  val libraryOfflineEmptyMsg: String get() = library.libraryOfflineEmptyMsg
+  val libraryOfflineSaveBtn: String get() = library.libraryOfflineSaveBtn
+  val libraryOfflineSavedBadge: String get() = library.libraryOfflineSavedBadge
+  val libraryOfflineRemoveBtn: String get() = library.libraryOfflineRemoveBtn
+  val libraryOfflineSavingMsg: String get() = library.libraryOfflineSavingMsg
+  val libraryReaderReadBtn: String get() = library.libraryReaderReadBtn
+  val libraryReaderTextMode: String get() = library.libraryReaderTextMode
+  val libraryReaderWebMode: String get() = library.libraryReaderWebMode
+  val libraryReaderPageCounter: (Int, Int) -> String get() = library.libraryReaderPageCounter
+  val libraryReaderPrevPage: String get() = library.libraryReaderPrevPage
+  val libraryReaderNextPage: String get() = library.libraryReaderNextPage
+  val libraryReaderLoadingText: String get() = library.libraryReaderLoadingText
+  val libraryReaderPaperLight: String get() = library.libraryReaderPaperLight
+  val libraryReaderPaperSepia: String get() = library.libraryReaderPaperSepia
+  val libraryReaderPaperDark: String get() = library.libraryReaderPaperDark
+  val libraryGenreFavorites: String get() = library.libraryGenreFavorites
+  val libraryFavoritesEmptyMsg: String get() = library.libraryFavoritesEmptyMsg
+  val libraryAddFavoriteBtn: String get() = library.libraryAddFavoriteBtn
+  val libraryRemoveFavoriteBtn: String get() = library.libraryRemoveFavoriteBtn
+  val libraryBookmarkBtn: String get() = library.libraryBookmarkBtn
+  val libraryBookmarkedBadge: (Int) -> String get() = library.libraryBookmarkedBadge
+  val libraryResumeFromBookmarkBtn: (Int) -> String get() = library.libraryResumeFromBookmarkBtn
+  val libraryFinishBookBtn: String get() = library.libraryFinishBookBtn
+  val libraryFinishedBadge: String get() = library.libraryFinishedBadge
+  val libraryAuthRequiredMsg: String get() = library.libraryAuthRequiredMsg
+  val profileTabLibrary: String get() = library.profileTabLibrary
+  val profileFinishedBooksTitle: String get() = library.profileFinishedBooksTitle
+  val profileBookmarksTitle: String get() = library.profileBookmarksTitle
+  val profileFavoritesEmptyMsg: String get() = library.profileFavoritesEmptyMsg
+  val profileFinishedEmptyMsg: String get() = library.profileFinishedEmptyMsg
+  val profileBookmarksEmptyMsg: String get() = library.profileBookmarksEmptyMsg
+  val libraryBookmarkSavedToast: (Int) -> String get() = library.libraryBookmarkSavedToast
+  val libraryBookFinishedToast: String get() = library.libraryBookFinishedToast
 }
+
+data class AppLibraryStrings(
+  val libraryTitle: String,
+  val librarySubtitle: String,
+  val libraryLangKk: String,
+  val libraryLangEn: String,
+  val libraryLangRu: String,
+  val libraryLangAll: String,
+  val libraryGenreTop100: String,
+  val libraryGenreFiction: String,
+  val libraryGenreScience: String,
+  val libraryGenreHistory: String,
+  val libraryGenreComputers: String,
+  val libraryGenrePsychology: String,
+  val libraryGenreJuvenile: String,
+  val libraryGenreBiography: String,
+  val libraryGenreBusiness: String,
+  val librarySearchBooksTitle: String,
+  val librarySearchBooksHint: String,
+  val librarySearchBooksAction: String,
+  val librarySearchFabDesc: String,
+  val libraryLoadingBooks: String,
+  val libraryLoadMoreBooksBtn: String,
+  val libraryEmptyBooks: String,
+  val libraryRetryBtn: String,
+  val libraryPagesBadge: (Int) -> String,
+  val libraryOpenBookBtn: String,
+  val libraryAuthorsUnknown: String,
+  val libraryNoDescription: String,
+  val libraryBooksCountBadge: (Int) -> String,
+  val librarySearchPromptTip: String,
+  val libraryGenreOffline: String,
+  val libraryOfflineEmptyMsg: String,
+  val libraryOfflineSaveBtn: String,
+  val libraryOfflineSavedBadge: String,
+  val libraryOfflineRemoveBtn: String,
+  val libraryOfflineSavingMsg: String,
+  val libraryReaderReadBtn: String,
+  val libraryReaderTextMode: String,
+  val libraryReaderWebMode: String,
+  val libraryReaderPageCounter: (Int, Int) -> String,
+  val libraryReaderPrevPage: String,
+  val libraryReaderNextPage: String,
+  val libraryReaderLoadingText: String,
+  val libraryReaderPaperLight: String,
+  val libraryReaderPaperSepia: String,
+  val libraryReaderPaperDark: String,
+  val libraryGenreFavorites: String,
+  val libraryFavoritesEmptyMsg: String,
+  val libraryAddFavoriteBtn: String,
+  val libraryRemoveFavoriteBtn: String,
+  val libraryBookmarkBtn: String,
+  val libraryBookmarkedBadge: (Int) -> String,
+  val libraryResumeFromBookmarkBtn: (Int) -> String,
+  val libraryFinishBookBtn: String,
+  val libraryFinishedBadge: String,
+  val libraryAuthRequiredMsg: String,
+  val profileTabLibrary: String,
+  val profileFinishedBooksTitle: String,
+  val profileBookmarksTitle: String,
+  val profileFavoritesEmptyMsg: String,
+  val profileFinishedEmptyMsg: String,
+  val profileBookmarksEmptyMsg: String,
+  val libraryBookmarkSavedToast: (Int) -> String,
+  val libraryBookFinishedToast: String,
+)
 
 data class AppPlannerStrings(
   val widgetAuthRequiredTitle: String,
@@ -607,6 +772,41 @@ data class AppPlannerStrings(
   val kmzhClassesGridTitle: String,
   val widgetPrevBtn: String,
   val widgetNextBtn: String,
+  val profileTabPersonalSchedule: String,
+  val personalScheduleTitle: String,
+  val personalSchedulePickTeacherTitle: String,
+  val personalSchedulePickTeacherSubtitle: String,
+  val personalScheduleChooseTeacherBtn: String,
+  val personalScheduleChangeTeacherBtn: String,
+  val personalScheduleDialogTitle: String,
+  val personalScheduleTempMergedBadge: (Int) -> String,
+  val personalScheduleAddTempShortcut: String,
+  val personalScheduleLockScreenCardTitle: String,
+  val personalScheduleLockScreenCardSubtitle: String,
+  val personalSchedulePinDailyWidgetBtn: String,
+  val dailyWidgetTitle: String,
+  val dailyWidgetSelectTeacherHint: String,
+  val dailyWidgetTodayChip: String,
+  val dailyWidgetPastDayStatus: String,
+  val dailyWidgetFutureDayStatus: (Int) -> String,
+  val dailyWidgetLessonRunning: (Int) -> String,
+  val dailyWidgetLessonFinished: String,
+  val dailyWidgetLessonUpcoming: (Int) -> String,
+  val dailyWidgetLessonUpcomingBadge: String,
+  val dailyWidgetNoTopicLabel: String,
+  val dailyWidgetTopicPrefix: (String) -> String,
+  val dailyWidgetPrevDayBtn: String,
+  val dailyWidgetNextDayBtn: String,
+  val kmzhEditGroupBtn: String,
+  val kmzhEditGroupDialogTitle: String,
+  val kmzhCustomTitleLabel: String,
+  val kmzhCustomTitleHint: String,
+  val kmzhLinkClassLabel: String,
+  val kmzhNoClassLinkedOption: String,
+  val kmzhCustomClassPlaceholder: String,
+  val kmzhSubjectMatchLabel: String,
+  val kmzhLinkedClassBadge: (String) -> String,
+  val kmzhUnmatchedWidgetSection: String,
 )
 
 data class AppExtendedStrings(
@@ -1167,7 +1367,7 @@ fun stringsFor(language: AppLanguage): AppStrings =
             olympiadPdfErrorMsg = "PDF файлын жүктеу мүмкін болмады. Интернетті тексеріңіз.",
             olympiadPdfPagesCount = { count -> "$count бет" },
             olympiadPdfPageLabel = { page, total -> "$page / $total бет" },
-            loadOlderNewsBtn = "Бұрынғыларын көру",
+            loadOlderNewsBtn = "Бұрынғыларды ашу",
             loadingOlderNews = "Бұрынғы жазбалар жүктелуде...",
             loginIdentifierLabel = "Логин, телефон немесе почта",
             forgotPasswordBtn = "Құпиясөзді ұмыттыңыз ба?",
@@ -1384,6 +1584,107 @@ fun stringsFor(language: AppLanguage): AppStrings =
             kmzhClassesGridTitle = "Сыныптар мен пәндер",
             widgetPrevBtn = "Артқа",
             widgetNextBtn = "Алдыға",
+            profileTabPersonalSchedule = "Сабақ кестесі",
+            personalScheduleTitle = "Менің сабақ кестем",
+            personalSchedulePickTeacherTitle = "Мұғалімдер тізімінен таңдау",
+            personalSchedulePickTeacherSubtitle = "Мұғалімдер тізімінен өз есіміңізді таңдаңыз — сабақ кестеңіз бен уақытша сабақтар осында және виджетте көрінеді.",
+            personalScheduleChooseTeacherBtn = "Өз есімімді таңдау",
+            personalScheduleChangeTeacherBtn = "Ауыстыру",
+            personalScheduleDialogTitle = "Мұғалімдер тізімінен өз есіміңізді таңдаңыз",
+            personalScheduleTempMergedBadge = { n -> "Уақытша сабақтар қосылды: $n" },
+            personalScheduleAddTempShortcut = "Уақытша сабақ қосу / өңдеу",
+            personalScheduleLockScreenCardTitle = "Құлыптау экраны және виджет",
+            personalScheduleLockScreenCardSubtitle = "Телефон бұғаттаулы (блокировка) бетінде және негізгі экранда сол күнгі сабақтар, тақырып және өтіп жатқан уақыты көрінеді.",
+            personalSchedulePinDailyWidgetBtn = "Сабақ кестесі + КТЖ виджетін қосу",
+            dailyWidgetTitle = "Сабақ кестесі • КТЖ",
+            dailyWidgetSelectTeacherHint = "Профиль → «Сабақ кестесі» ішінен мұғалімдер тізімінен өз есіміңізді таңдаңыз.",
+            dailyWidgetTodayChip = "Бүгін",
+            dailyWidgetPastDayStatus = "Өткен күн • Сабақтар өтіп кеткен",
+            dailyWidgetFutureDayStatus = { n -> "Алдағы күн • $n сабақ" },
+            dailyWidgetLessonRunning = { m -> "Өтіп жатыр • $m мин қалды" },
+            dailyWidgetLessonFinished = "Өтті ✓",
+            dailyWidgetLessonUpcoming = { m -> "$m мин кейін" },
+            dailyWidgetLessonUpcomingBadge = "Алда",
+            dailyWidgetNoTopicLabel = "КТЖ тақырыбы осы күнге табылмады",
+            dailyWidgetTopicPrefix = { t -> "Тақырып: $t" },
+            dailyWidgetPrevDayBtn = "Алдыңғы",
+            dailyWidgetNextDayBtn = "Келесі",
+            kmzhEditGroupBtn = "Өзгерту",
+            kmzhEditGroupDialogTitle = "КТЖ атауы мен сыныбы",
+            kmzhCustomTitleLabel = "КТЖ атауы",
+            kmzhCustomTitleHint = "Мыс: 7 «А» Алгебра (2-тоқсан)",
+            kmzhLinkClassLabel = "Байланыстырылған сынып",
+            kmzhNoClassLinkedOption = "Сынып таңдалмаған",
+            kmzhCustomClassPlaceholder = "немесе сыныпты жазыңыз (мыс: 7 «А»)",
+            kmzhSubjectMatchLabel = "Пән атауы (кестемен байланыстыру)",
+            kmzhLinkedClassBadge = { cls -> "Сынып: $cls" },
+            kmzhUnmatchedWidgetSection = "Бүгінгі КТЖ тақырыптары",
+          ),
+        library =
+          AppLibraryStrings(
+            libraryTitle = "Мектеп кітапханасы",
+        librarySubtitle = "Google Books • Қазақ, ағылшын, орыс кітаптары және Топ 100",
+        libraryLangKk = "Қазақша",
+        libraryLangEn = "Ағылшынша",
+        libraryLangRu = "Орысша",
+        libraryLangAll = "Барлық тіл",
+        libraryGenreTop100 = "Топ 100",
+        libraryGenreFiction = "Көркем әдебиет",
+        libraryGenreScience = "Ғылым",
+        libraryGenreHistory = "Тарих",
+        libraryGenreComputers = "IT және Код",
+        libraryGenrePsychology = "Психология",
+        libraryGenreJuvenile = "Балалар әдебиеті",
+        libraryGenreBiography = "Өмірбаян",
+        libraryGenreBusiness = "Бизнес",
+        librarySearchBooksTitle = "Кітаптарды іздеу",
+        librarySearchBooksHint = "Кітап атауын немесе авторын енгізіңіз...",
+        librarySearchBooksAction = "Іздеу",
+        librarySearchFabDesc = "Кітап іздеу",
+        libraryLoadingBooks = "Google Books-тан кітаптар жүктелуде...",
+        libraryLoadMoreBooksBtn = "Тағы кітаптарды ашу",
+        libraryEmptyBooks = "Сұраныс бойынша кітаптар табылмады",
+        libraryRetryBtn = "Қайта жүктеу",
+        libraryPagesBadge = { pages -> "$pages бет" },
+        libraryOpenBookBtn = "Кітапты ашу / Оқу",
+        libraryAuthorsUnknown = "Авторы көрсетілмеген",
+        libraryNoDescription = "Бұл кітап бойынша сипаттама әзірге қолжетімсіз.",
+        libraryBooksCountBadge = { count -> "$count кітап" },
+        librarySearchPromptTip = "Тек кітапханадағы кітаптарды атауы немесе авторы бойынша іздеңіз.",
+        libraryGenreOffline = "Оффлайн кітаптар",
+        libraryOfflineEmptyMsg = "Оффлайн оқуға сақталған кітаптар әлі жоқ. Кез келген кітаптан «Оффлайн сақтау» батырмасын басыңыз.",
+        libraryOfflineSaveBtn = "Оффлайн сақтау",
+        libraryOfflineSavedBadge = "Оффлайнда бар",
+        libraryOfflineRemoveBtn = "Оффлайннан өшіру",
+        libraryOfflineSavingMsg = "Кітап оффлайн оқуға сақталуда...",
+        libraryReaderReadBtn = "Оқу",
+        libraryReaderTextMode = "Мәтін",
+        libraryReaderWebMode = "Веб-нұсқа",
+        libraryReaderPageCounter = { cur, tot -> "$cur / $tot-бет" },
+        libraryReaderPrevPage = "Алдыңғы бет",
+        libraryReaderNextPage = "Келесі бет",
+        libraryReaderLoadingText = "Кітап мәтіні дайындалуда...",
+        libraryReaderPaperLight = "Ақ",
+        libraryReaderPaperSepia = "Сепия",
+        libraryReaderPaperDark = "Түнгі",
+        libraryGenreFavorites = "Таңдаулы",
+        libraryFavoritesEmptyMsg = "Таңдаулы кітаптар әлі бос. Кез келген кітаптағы жүрекшені басып таңдаулыға қосыңыз.",
+        libraryAddFavoriteBtn = "Таңдаулыға қосу",
+        libraryRemoveFavoriteBtn = "Таңдаулыдан алу",
+        libraryBookmarkBtn = "Закладка",
+        libraryBookmarkedBadge = { p -> "Закладка: $p-бет" },
+        libraryResumeFromBookmarkBtn = { p -> "Тоқтаған жерден: $p-бет" },
+        libraryFinishBookBtn = "Оқып болдым ✓",
+        libraryFinishedBadge = "Оқып болдым ✓",
+        libraryAuthRequiredMsg = "Таңдаулы, закладка және оқып болған кітаптар жеке профильде сақталуы үшін тіркеліңіз немесе кіріңіз.",
+        profileTabLibrary = "Кітаптар",
+        profileFinishedBooksTitle = "Оқып болған кітаптар",
+        profileBookmarksTitle = "Закладкалар (тоқтаған жері)",
+        profileFavoritesEmptyMsg = "Таңдаулыға әлі кітап қосылмаған.",
+        profileFinishedEmptyMsg = "Оқып бітірген кітаптар әлі жоқ. Кітап соңындағы «Оқып болдым» батырмасын басыңыз.",
+        profileBookmarksEmptyMsg = "Закладкалар әлі қойылмаған. Онлайн немесе оффлайн оқу кезінде «Закладка» батырмасын басыңыз.",
+        libraryBookmarkSavedToast = { p -> "Закладка $p-бетке сақталды ✓" },
+        libraryBookFinishedToast = "Кітап «Оқып болған кітаптар» тізіміне қосылды ✓",
           ),
       )
     AppLanguage.RU ->
@@ -1919,6 +2220,107 @@ fun stringsFor(language: AppLanguage): AppStrings =
             kmzhClassesGridTitle = "Классы и предметы",
             widgetPrevBtn = "Назад",
             widgetNextBtn = "Вперёд",
+            profileTabPersonalSchedule = "Расписание",
+            personalScheduleTitle = "Моё расписание уроков",
+            personalSchedulePickTeacherTitle = "Выбор из списка учителей",
+            personalSchedulePickTeacherSubtitle = "Выберите своё имя из списка учителей — ваше расписание и уроки замены будут отображаться здесь и в виджете.",
+            personalScheduleChooseTeacherBtn = "Выбрать своё имя",
+            personalScheduleChangeTeacherBtn = "Сменить",
+            personalScheduleDialogTitle = "Выберите себя из списка учителей",
+            personalScheduleTempMergedBadge = { n -> "Добавлены уроки замены: $n" },
+            personalScheduleAddTempShortcut = "Добавить / изменить замену",
+            personalScheduleLockScreenCardTitle = "Экран блокировки и виджет",
+            personalScheduleLockScreenCardSubtitle = "Отображает уроки выбранного дня, темы КТП и текущее время урока на экране блокировки и главном экране.",
+            personalSchedulePinDailyWidgetBtn = "Добавить виджет расписания и КТП",
+            dailyWidgetTitle = "Расписание • КТП",
+            dailyWidgetSelectTeacherHint = "Выберите своё имя из списка учителей в разделе Профиль → «Расписание».",
+            dailyWidgetTodayChip = "Сегодня",
+            dailyWidgetPastDayStatus = "Прошедший день • Уроки завершены",
+            dailyWidgetFutureDayStatus = { n -> "Предстоящий день • $n ур." },
+            dailyWidgetLessonRunning = { m -> "Идёт сейчас • осталось $m мин" },
+            dailyWidgetLessonFinished = "Прошёл ✓",
+            dailyWidgetLessonUpcoming = { m -> "через $m мин" },
+            dailyWidgetLessonUpcomingBadge = "Далее",
+            dailyWidgetNoTopicLabel = "Тема КТП на этот день не указана",
+            dailyWidgetTopicPrefix = { t -> "Тема: $t" },
+            dailyWidgetPrevDayBtn = "Предыдущий",
+            dailyWidgetNextDayBtn = "Следующий",
+            kmzhEditGroupBtn = "Изменить",
+            kmzhEditGroupDialogTitle = "Название и класс КТП",
+            kmzhCustomTitleLabel = "Название КТП",
+            kmzhCustomTitleHint = "Напр: 7 «А» Алгебра (2 четверть)",
+            kmzhLinkClassLabel = "Привязанный класс",
+            kmzhNoClassLinkedOption = "Класс не выбран",
+            kmzhCustomClassPlaceholder = "или введите класс (напр: 7 «А»)",
+            kmzhSubjectMatchLabel = "Предмет (для связи с расписанием)",
+            kmzhLinkedClassBadge = { cls -> "Класс: $cls" },
+            kmzhUnmatchedWidgetSection = "Темы КТП на этот день",
+          ),
+        library =
+          AppLibraryStrings(
+            libraryTitle = "Школьная библиотека",
+        librarySubtitle = "Google Books • Книги на казахском, английском, русском и Топ 100",
+        libraryLangKk = "Казахский",
+        libraryLangEn = "Английский",
+        libraryLangRu = "Русский",
+        libraryLangAll = "Все языки",
+        libraryGenreTop100 = "Топ 100",
+        libraryGenreFiction = "Художественная",
+        libraryGenreScience = "Наука",
+        libraryGenreHistory = "История",
+        libraryGenreComputers = "IT и Код",
+        libraryGenrePsychology = "Психология",
+        libraryGenreJuvenile = "Детские книги",
+        libraryGenreBiography = "Биографии",
+        libraryGenreBusiness = "Бизнес",
+        librarySearchBooksTitle = "Поиск книг",
+        librarySearchBooksHint = "Введите название книги или автора...",
+        librarySearchBooksAction = "Найти",
+        librarySearchFabDesc = "Поиск книг",
+        libraryLoadingBooks = "Загружаем книги из Google Books...",
+        libraryLoadMoreBooksBtn = "Загрузить ещё книги",
+        libraryEmptyBooks = "Книги по запросу не найдены",
+        libraryRetryBtn = "Повторить",
+        libraryPagesBadge = { pages -> "$pages стр." },
+        libraryOpenBookBtn = "Открыть книгу / Читать",
+        libraryAuthorsUnknown = "Автор не указан",
+        libraryNoDescription = "Описание для этой книги пока отсутствует.",
+        libraryBooksCountBadge = { count -> "$count книг" },
+        librarySearchPromptTip = "Ищите только книги по названию, автору или тематике.",
+        libraryGenreOffline = "Офлайн-книги",
+        libraryOfflineEmptyMsg = "Пока нет сохранённых книг для чтения офлайн. Нажмите «Сохранить офлайн» в любой книге.",
+        libraryOfflineSaveBtn = "Сохранить офлайн",
+        libraryOfflineSavedBadge = "Доступно офлайн",
+        libraryOfflineRemoveBtn = "Удалить офлайн",
+        libraryOfflineSavingMsg = "Сохраняем книгу для офлайн-чтения...",
+        libraryReaderReadBtn = "Читать",
+        libraryReaderTextMode = "Текст",
+        libraryReaderWebMode = "Веб-читалка",
+        libraryReaderPageCounter = { cur, tot -> "Стр. $cur / $tot" },
+        libraryReaderPrevPage = "Назад",
+        libraryReaderNextPage = "Далее",
+        libraryReaderLoadingText = "Подготавливаем текст книги...",
+        libraryReaderPaperLight = "Светлая",
+        libraryReaderPaperSepia = "Сепия",
+        libraryReaderPaperDark = "Ночная",
+        libraryGenreFavorites = "Избранное",
+        libraryFavoritesEmptyMsg = "В избранном пока нет книг. Нажмите на сердце в карточке или читалке, чтобы добавить книгу.",
+        libraryAddFavoriteBtn = "В избранное",
+        libraryRemoveFavoriteBtn = "Убрать из избранного",
+        libraryBookmarkBtn = "Закладка",
+        libraryBookmarkedBadge = { p -> "Закладка: стр. $p" },
+        libraryResumeFromBookmarkBtn = { p -> "Продолжить со стр. $p" },
+        libraryFinishBookBtn = "Прочитал(а) ✓",
+        libraryFinishedBadge = "Прочитано ✓",
+        libraryAuthRequiredMsg = "Зарегистрируйтесь или войдите в аккаунт, чтобы сохранять избранные книги, закладки и прочитанные книги в профиле.",
+        profileTabLibrary = "Книги",
+        profileFinishedBooksTitle = "Прочитанные книги",
+        profileBookmarksTitle = "Закладки (где остановились)",
+        profileFavoritesEmptyMsg = "Список избранных книг пуст.",
+        profileFinishedEmptyMsg = "Прочитанных книг пока нет. Нажмите «Прочитал(а)» в конце книги.",
+        profileBookmarksEmptyMsg = "Закладок пока нет. Нажмите «Закладка» во время онлайн или офлайн чтения.",
+        libraryBookmarkSavedToast = { p -> "Закладка сохранена на стр. $p ✓" },
+        libraryBookFinishedToast = "Книга добавлена в список прочитанных ✓",
           ),
       )
   }

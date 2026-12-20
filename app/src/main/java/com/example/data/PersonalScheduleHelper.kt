@@ -46,6 +46,7 @@ data class KtzhClassGroup(
   val chapterTitle: String,
   val pdfFiles: List<Pair<String, String>>,
   val rows: List<ShortTermPlanItem>,
+  val customTitle: String = "",
 )
 
 @Immutable
@@ -55,6 +56,38 @@ data class KtzhDailySummaryItem(
   val subject: String,
   val todayLessons: List<ShortTermPlanItem>,
   val nextLesson: ShortTermPlanItem?,
+  val customTitle: String = "",
+)
+
+enum class DailyLessonRunStatus {
+  PAST,
+  ACTIVE,
+  UPCOMING,
+}
+
+@Immutable
+data class DailyWidgetLessonEntry(
+  val item: MergedPersonalLesson,
+  val matchedTopics: List<ShortTermPlanItem>,
+  val runStatus: DailyLessonRunStatus,
+  val startTotalMinutes: Int?,
+  val endTotalMinutes: Int?,
+  val minutesRemaining: Int,
+  val minutesUntilStart: Int,
+)
+
+@Immutable
+data class DailyWidgetScheduleSummary(
+  val targetDateIso: String,
+  val dayOffset: Int,
+  val weekdayIndex: Int,
+  val isWeekend: Boolean,
+  val entries: List<DailyWidgetLessonEntry>,
+  val activeEntry: DailyWidgetLessonEntry?,
+  val nextEntry: DailyWidgetLessonEntry?,
+  val finishedCount: Int,
+  val remainingCount: Int,
+  val unmatchedDayKtzhPlans: List<ShortTermPlanItem> = emptyList(),
 )
 
 object PersonalScheduleHelper {
@@ -736,6 +769,66 @@ object PersonalScheduleHelper {
     return listOf(cleanClass, cleanSubject).filter { it.isNotBlank() }.joinToString(" ")
   }
 
+  fun formatKtzhDisplayTitle(
+    className: String,
+    subject: String,
+    customTitle: String,
+    unspecifiedClassLabel: String = "",
+  ): String {
+    val cleanCustom = customTitle.trim()
+    if (cleanCustom.isNotBlank()) return cleanCustom
+    return formatKtzhClassSubjectTitle(
+      className = className,
+      subject = subject,
+      unspecifiedClassLabel = unspecifiedClassLabel,
+    )
+  }
+
+  fun computeKtzhGroupKey(
+    className: String,
+    subject: String,
+    customTitle: String,
+    fallbackId: String = "",
+  ): String {
+    val normClass = normalizeClassNameLabel(className)
+    val normKeySubject = cleanKtzhSubjectLabel(subject).ifBlank { subject.trim() }
+    val normCustom = customTitle.trim().lowercase(Locale.ROOT)
+    return if (normClass.isBlank() && normKeySubject.isBlank() && normCustom.isBlank()) {
+      "file:$fallbackId"
+    } else {
+      "cls:${normClass.lowercase(Locale.ROOT)}|subj:${normKeySubject.lowercase(Locale.ROOT)}|title:$normCustom"
+    }
+  }
+
+  fun updateKtzhGroupMetadata(
+    allPlans: List<ShortTermPlanItem>,
+    userId: String,
+    targetIds: Set<String>,
+    newCustomTitle: String,
+    newClassName: String,
+    newSubject: String? = null,
+    nowMillis: Long = System.currentTimeMillis(),
+  ): List<ShortTermPlanItem> {
+    if (userId.isBlank() || targetIds.isEmpty()) return allPlans
+    val cleanTitle = newCustomTitle.trim()
+    val normalizedClass = normalizeClassNameLabel(newClassName)
+    val cleanSubjectOverride = newSubject?.let { cleanKtzhSubjectLabel(it).ifBlank { it.trim() } }
+    return allPlans.map { item ->
+      if (item.userId == userId && item.id in targetIds) {
+        item.copy(
+          customTitle = cleanTitle,
+          className = normalizedClass,
+          subject =
+            if (cleanSubjectOverride != null && cleanSubjectOverride.isNotBlank()) cleanSubjectOverride
+            else item.subject,
+          updatedAtMillis = nowMillis,
+        )
+      } else {
+        item
+      }
+    }
+  }
+
   fun groupKtzhByClassAndSubject(
     allPlans: List<ShortTermPlanItem>,
     userId: String,
@@ -746,13 +839,12 @@ object PersonalScheduleHelper {
 
     return owned
       .groupBy { item ->
-        val normClass = normalizeClassNameLabel(item.className)
-        val normKeySubject = cleanKtzhSubjectLabel(item.subject).ifBlank { item.subject.trim() }
-        if (normClass.isBlank() && normKeySubject.isBlank()) {
-          "file:${item.pdfInternalPath.ifBlank { item.id }}"
-        } else {
-          "cls:${normClass.lowercase(Locale.ROOT)}|subj:${normKeySubject.lowercase(Locale.ROOT)}"
-        }
+        computeKtzhGroupKey(
+          className = item.className,
+          subject = item.subject,
+          customTitle = item.customTitle,
+          fallbackId = item.pdfInternalPath.ifBlank { item.id },
+        )
       }
       .entries
       .map { (key, rows) ->
@@ -772,6 +864,10 @@ object PersonalScheduleHelper {
               cleanKtzhSubjectLabel(it.subject).ifBlank { it.subject.trim() }.takeIf { s -> s.isNotBlank() }
             }
             .orEmpty()
+        val displayCustomTitle =
+          sortedRows
+            .firstNotNullOfOrNull { it.customTitle.trim().takeIf { t -> t.isNotBlank() } }
+            .orEmpty()
         val firstChapter =
           sortedRows.firstNotNullOfOrNull { it.chapter.trim().takeIf { c -> c.isNotBlank() } }.orEmpty()
         val pdfFiles =
@@ -786,12 +882,13 @@ object PersonalScheduleHelper {
           chapterTitle = firstChapter,
           pdfFiles = pdfFiles,
           rows = sortedRows,
+          customTitle = displayCustomTitle,
         )
       }
       .sortedWith(
         compareBy<KtzhClassGroup> { extractClassSortGrade(it.className) }
           .thenBy { it.className.lowercase(Locale.ROOT) }
-          .thenBy { it.subject.lowercase(Locale.ROOT) }
+          .thenBy { it.customTitle.ifBlank { it.subject }.lowercase(Locale.ROOT) }
       )
   }
 
@@ -815,6 +912,7 @@ object PersonalScheduleHelper {
         subject = group.subject,
         todayLessons = onDate,
         nextLesson = next,
+        customTitle = group.customTitle,
       )
     }
 
@@ -1006,6 +1104,7 @@ object PersonalScheduleHelper {
               put("pdfFileName", item.pdfFileName)
               put("pdfInternalPath", item.pdfInternalPath)
               put("updatedAtMillis", item.updatedAtMillis)
+              put("customTitle", item.customTitle)
             }
           )
         }
@@ -1032,12 +1131,325 @@ object PersonalScheduleHelper {
               pdfFileName = o.optString("pdfFileName", ""),
               pdfInternalPath = o.optString("pdfInternalPath", ""),
               updatedAtMillis = o.optLong("updatedAtMillis", 0L),
+              customTitle = o.optString("customTitle", ""),
             )
           )
         }
       }
     } catch (_: Exception) {
       emptyList()
+    }
+  }
+
+  private val COMPACT_CLASS_SUFFIX_REGEX =
+    Regex("(?iu)(?:сынып|сыныбы|класс|кл\\.?|сын\\.?)")
+
+  private fun compactClassToken(raw: String): String =
+    raw
+      .trim()
+      .lowercase(Locale.ROOT)
+      .replace(COMPACT_CLASS_SUFFIX_REGEX, "")
+      .replace(Regex("[«»\"'()\\[\\]\\s\\-–—.]"), "")
+
+  private val SUBJECT_EQUIVALENT_STEMS: List<Set<String>> =
+    listOf(
+      setOf("алгебра"),
+      setOf("геометрия"),
+      setOf("математика", "матем"),
+      setOf("физика"),
+      setOf("химия"),
+      setOf("биология"),
+      setOf("география"),
+      setOf("информатика", "икт", "цифрлық сауаттылық"),
+      setOf("қазақ тілі", "каз тілі", "қаз. тілі"),
+      setOf("қазақ әдебиеті", "әдебиет", "қаз. әдебиеті"),
+      setOf("орыс тілі", "русский язык", "орыс тілі мен әдебиеті"),
+      setOf("ағылшын тілі", "ағылшын", "английский язык", "ш.тілі", "шет тілі"),
+      setOf("қазақстан тарихы", "қ.тарих", "история казахстана"),
+      setOf("дүниежүзі тарихы", "дүниежүзілік тарих", "д.тарих", "всемирная история"),
+      setOf("дене шынықтыру", "дене", "физкультура"),
+      setOf("көркем еңбек", "еңбек", "трудовое обучение"),
+      setOf("жаһандық құзыреттілік", "жаһандық құзырет"),
+      setOf("аәд", "нвп", "бастапқы әскери дайындық"),
+    )
+
+  private fun subjectsMatchForDailyTopic(lessonSubject: String, planSubject: String): Boolean {
+    val sLesson = cleanKtzhSubjectLabel(lessonSubject).lowercase(Locale.ROOT)
+    val sPlan = cleanKtzhSubjectLabel(planSubject).lowercase(Locale.ROOT)
+    if (sLesson.isBlank() || sPlan.isBlank()) return false
+    if (sLesson == sPlan) return true
+    if (sLesson.length >= 4 && sPlan.length >= 4 && (sLesson.contains(sPlan) || sPlan.contains(sLesson))) {
+      return true
+    }
+    return SUBJECT_EQUIVALENT_STEMS.any { group ->
+      val matchLesson = group.any { stem -> sLesson == stem || sLesson.contains(stem) }
+      val matchPlan = group.any { stem -> sPlan == stem || sPlan.contains(stem) }
+      matchLesson && matchPlan
+    }
+  }
+
+  fun resolvePersonalTeacherId(
+    teachers: List<TeacherSchedule>,
+    userId: String,
+    personalTeacherByUser: Map<String, Int>,
+    cloudLinkedTeacherId: Int? = null,
+    localLinkedTeacherId: Int? = null,
+    resolvedIin: String = "",
+  ): Int? {
+    if (teachers.isEmpty()) return null
+    val explicitPersonalId = if (userId.isNotBlank()) personalTeacherByUser[userId] else null
+    if (explicitPersonalId != null && teachers.any { it.teacherId == explicitPersonalId }) {
+      return explicitPersonalId
+    }
+    val explicitRegId = cloudLinkedTeacherId ?: localLinkedTeacherId
+    if (explicitRegId != null && teachers.any { it.teacherId == explicitRegId }) {
+      return explicitRegId
+    }
+    if (userId.isNotBlank()) {
+      teachers.firstOrNull { it.linkedUserId == userId }?.let { return it.teacherId }
+    }
+    val normIin = TeacherProfileHelper.normalizeIin(resolvedIin)
+    if (normIin.length == 12) {
+      teachers.firstOrNull { TeacherProfileHelper.normalizeIin(it.iin.orEmpty()) == normIin }
+        ?.let { return it.teacherId }
+    }
+    return null
+  }
+
+  private val GENERIC_KTZH_SUBJECTS =
+    setOf("құжат", "ктж", "жоспар", "пән", "документ", "ктп", "план", "предмет", "pdf")
+
+  private fun isGenericSubjectLabel(raw: String): Boolean {
+    val clean = cleanKtzhSubjectLabel(raw).lowercase(Locale.ROOT)
+    return clean.isBlank() || clean in GENERIC_KTZH_SUBJECTS
+  }
+
+  /**
+   * Finds КТЖ topics uploaded by [userId] on [targetDateIso] matching the lesson's [className] and
+   * [subject] (or renamed [ShortTermPlanItem.customTitle]). Exact class-letter matches take
+   * priority over grade-wide matches (e.g. "7 сынып").
+   */
+  fun findMatchingKtzhTopicsForLesson(
+    allPlans: List<ShortTermPlanItem>,
+    userId: String,
+    targetDateIso: String,
+    className: String,
+    subject: String,
+  ): List<ShortTermPlanItem> {
+    if (userId.isBlank() || targetDateIso.isBlank()) return emptyList()
+    val lessonCompact = compactClassToken(className)
+    val lessonGrade = extractClassSortGrade(className).takeIf { it != Int.MAX_VALUE }
+
+    val scored =
+      allPlans.mapNotNull { plan ->
+        if (plan.userId != userId || plan.dateIso != targetDateIso || plan.topic.isBlank()) {
+          return@mapNotNull null
+        }
+
+        val planCompact = compactClassToken(plan.className)
+        val planGrade = extractClassSortGrade(plan.className).takeIf { it != Int.MAX_VALUE }
+        val exactClassMatch = lessonCompact.isNotBlank() && planCompact == lessonCompact
+
+        val subjectMatched =
+          subjectsMatchForDailyTopic(subject, plan.subject) ||
+            (plan.customTitle.isNotBlank() && subjectsMatchForDailyTopic(subject, plan.customTitle))
+
+        val classScore =
+          when {
+            subjectMatched && exactClassMatch -> 4
+            !subjectMatched && exactClassMatch && isGenericSubjectLabel(plan.subject) -> 3
+            subjectMatched &&
+              lessonGrade != null &&
+              planGrade != null &&
+              planGrade == lessonGrade &&
+              planCompact.all { it.isDigit() } -> 2
+            subjectMatched && lessonGrade != null && planCompact.isBlank() -> 1
+            else -> 0
+          }
+        if (classScore == 0) null else classScore to plan
+      }
+
+    if (scored.isEmpty()) return emptyList()
+    val bestTier = scored.maxOf { it.first }
+    return scored
+      .filter { it.first == bestTier }
+      .map { it.second }
+      .distinctBy { it.topic.trim().lowercase(Locale.ROOT) }
+  }
+
+  fun buildDailyLessonsWithTopicsAndStatus(
+    teacher: TeacherSchedule?,
+    userTempLessons: List<PersonalTempLesson>,
+    userSwaps: List<PersonalLessonSwapOverride>,
+    allShortTermPlans: List<ShortTermPlanItem>,
+    userId: String,
+    firstShiftPeriods: List<BellPeriod>,
+    secondShiftPeriods: List<BellPeriod>,
+    dayOffset: Int = 0,
+    nowCalendar: Calendar = Calendar.getInstance(),
+  ): DailyWidgetScheduleSummary {
+    val targetDateIso = offsetDaysIso(dayOffset, nowCalendar)
+    val weekdayIdx = weekdayIndexForIso(targetDateIso)
+    val isWeekend = weekdayIdx >= 5
+
+    val dayOwnedPlans =
+      if (userId.isBlank()) emptyList()
+      else {
+        allShortTermPlans
+          .filter { it.userId == userId && it.dateIso == targetDateIso && it.topic.isNotBlank() }
+          .distinctBy {
+            listOf(
+              compactClassToken(it.className),
+              it.customTitle.ifBlank { it.subject }.trim().lowercase(Locale.ROOT),
+              it.topic.trim().lowercase(Locale.ROOT),
+            )
+          }
+      }
+
+    if (isWeekend) {
+      return DailyWidgetScheduleSummary(
+        targetDateIso = targetDateIso,
+        dayOffset = dayOffset,
+        weekdayIndex = weekdayIdx,
+        isWeekend = true,
+        entries = emptyList(),
+        activeEntry = null,
+        nextEntry = null,
+        finishedCount = 0,
+        remainingCount = 0,
+        unmatchedDayKtzhPlans = dayOwnedPlans,
+      )
+    }
+
+    val merged =
+      buildMergedPersonalSchedule(
+        teacher = teacher,
+        userTempLessons = userTempLessons,
+        userSwaps = userSwaps,
+        firstShiftPeriods = firstShiftPeriods,
+        secondShiftPeriods = secondShiftPeriods,
+        referenceDateIso = targetDateIso,
+      )
+    val dayItems = merged.days.getOrElse(weekdayIdx) { emptyList() }
+    val nowMinutes =
+      nowCalendar.get(Calendar.HOUR_OF_DAY) * 60 + nowCalendar.get(Calendar.MINUTE)
+    val matchedIds = mutableSetOf<String>()
+
+    val entries =
+      dayItems.map { item ->
+        val shiftList = if (item.lesson.shift == 2) secondShiftPeriods else firstShiftPeriods
+        val fallbackPeriod = shiftList.firstOrNull { it.lessonNumber == item.lesson.lessonNumber }
+        val interval =
+          parseTimeIntervalMinutes(item.lesson.timeRange)
+            ?: fallbackPeriod?.let { it.startTotalMinutes to it.endTotalMinutes }
+        val startMin = interval?.first
+        val endMin = interval?.second
+
+        var minsRemaining = 0
+        var minsUntilStart = 0
+        val runStatus =
+          when {
+            dayOffset < 0 -> DailyLessonRunStatus.PAST
+            dayOffset > 0 -> DailyLessonRunStatus.UPCOMING
+            startMin != null && endMin != null -> {
+              when {
+                nowMinutes >= endMin -> DailyLessonRunStatus.PAST
+                nowMinutes in startMin until endMin -> {
+                  minsRemaining = (endMin - nowMinutes).coerceAtLeast(1)
+                  DailyLessonRunStatus.ACTIVE
+                }
+                else -> {
+                  minsUntilStart = (startMin - nowMinutes).coerceAtLeast(1)
+                  DailyLessonRunStatus.UPCOMING
+                }
+              }
+            }
+            else -> DailyLessonRunStatus.UPCOMING
+          }
+
+        val topics =
+          findMatchingKtzhTopicsForLesson(
+            allPlans = allShortTermPlans,
+            userId = userId,
+            targetDateIso = targetDateIso,
+            className = item.lesson.className,
+            subject = item.lesson.subject,
+          )
+        topics.forEach { matchedIds.add(it.id) }
+
+        DailyWidgetLessonEntry(
+          item = item,
+          matchedTopics = topics,
+          runStatus = runStatus,
+          startTotalMinutes = startMin,
+          endTotalMinutes = endMin,
+          minutesRemaining = minsRemaining,
+          minutesUntilStart = minsUntilStart,
+        )
+      }
+
+    val matchedTopicSignatures =
+      entries
+        .flatMap { it.matchedTopics }
+        .map {
+          listOf(
+            compactClassToken(it.className),
+            it.customTitle.ifBlank { it.subject }.trim().lowercase(Locale.ROOT),
+            it.topic.trim().lowercase(Locale.ROOT),
+          )
+        }
+        .toSet()
+
+    val unmatchedPlans =
+      dayOwnedPlans.filterNot { plan ->
+        plan.id in matchedIds ||
+          listOf(
+            compactClassToken(plan.className),
+            plan.customTitle.ifBlank { plan.subject }.trim().lowercase(Locale.ROOT),
+            plan.topic.trim().lowercase(Locale.ROOT),
+          ) in matchedTopicSignatures
+      }
+
+    val activeEntry = entries.firstOrNull { it.runStatus == DailyLessonRunStatus.ACTIVE }
+    val nextEntry = entries.firstOrNull { it.runStatus == DailyLessonRunStatus.UPCOMING }
+    val finishedCount = entries.count { it.runStatus == DailyLessonRunStatus.PAST }
+    val remainingCount = entries.count { it.runStatus == DailyLessonRunStatus.UPCOMING }
+
+    return DailyWidgetScheduleSummary(
+      targetDateIso = targetDateIso,
+      dayOffset = dayOffset,
+      weekdayIndex = weekdayIdx,
+      isWeekend = false,
+      entries = entries,
+      activeEntry = activeEntry,
+      nextEntry = nextEntry,
+      finishedCount = finishedCount,
+      remainingCount = remainingCount,
+      unmatchedDayKtzhPlans = unmatchedPlans,
+    )
+  }
+
+  fun serializePersonalTeacherMap(map: Map<String, Int>): String {
+    val entries =
+      map.entries
+        .filter { it.key.isNotBlank() && it.value > 0 }
+        .joinToString(",") { (uid, tid) ->
+          val escaped = uid.replace("\\", "\\\\").replace("\"", "\\\"")
+          "\"$escaped\":$tid"
+        }
+    return "{$entries}"
+  }
+
+  private val JSON_MAP_ENTRY_REGEX = Regex("\"((?:\\\\.|[^\"\\\\])*)\"\\s*:\\s*(\\d+)")
+
+  fun parsePersonalTeacherMap(raw: String?): Map<String, Int> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return buildMap {
+      JSON_MAP_ENTRY_REGEX.findAll(raw).forEach { match ->
+        val uid = match.groupValues[1].replace("\\\"", "\"").replace("\\\\", "\\")
+        val tid = match.groupValues[2].toIntOrNull() ?: 0
+        if (uid.isNotBlank() && tid > 0) put(uid, tid)
+      }
     }
   }
 

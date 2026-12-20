@@ -19,10 +19,12 @@ import com.example.data.ClassScheduleBundle
 import com.example.data.ClassScheduleRepository
 import com.example.data.DeviceRuntimeEnv
 import com.example.data.FacebookWebViewExtractor
+import com.example.data.GoogleBooksRepository
 import com.example.data.KmzhAiScanState
 import com.example.data.KmzhPdfAiAnalyzer
 import com.example.data.LocalRegistrationRecord
 import com.example.data.MergedPersonalLesson
+import com.example.data.OfflineBookRepository
 import com.example.data.PersonalScheduleHelper
 import com.example.data.ScheduleMutationHelper
 import com.example.data.SchoolRepository
@@ -30,9 +32,16 @@ import com.example.data.TeacherProfileHelper
 import com.example.data.UserPrefsRepository
 import com.example.model.AppLanguage
 import com.example.model.BellPeriod
+import com.example.model.BookBookmarkRecord
+import com.example.model.BookGenreFilter
+import com.example.model.BookLanguageFilter
 import com.example.model.ClassLessonItem
 import com.example.model.ClassSchedule
+import com.example.model.FinishedBookRecord
+import com.example.model.GoogleBookItem
+import com.example.model.LibraryBooksUiState
 import com.example.model.LiveBellSummary
+import com.example.model.OfflineBookRecord
 import com.example.model.PersonalLessonSwapOverride
 import com.example.model.PersonalTempLesson
 import com.example.model.PortalQuickLink
@@ -47,8 +56,10 @@ import com.example.model.TeacherLessonItem
 import com.example.model.TeacherSchedule
 import com.example.model.TestAttemptRecord
 import com.example.model.ThemePreference
+import com.example.model.UserBookLibraryData
 import com.example.notifications.LessonReminderScheduler
 import com.example.notifications.LockScreenScheduleNotifier
+import com.example.widget.KuikenDailyLessonWidget
 import com.example.widget.KuikenKmzhWidget
 import com.example.widget.KuikenScheduleWidget
 import com.example.widget.KuikenTeacherWidget
@@ -58,9 +69,12 @@ import java.security.SecureRandom
 import java.util.Calendar
 import java.util.Collections
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -96,7 +110,7 @@ sealed interface NewsUiState {
     val errorDetail: String? = null,
     val diagnostics: List<String> = emptyList(),
     val isFacebookLive: Boolean = false,
-    val visibleLimit: Int = 6,
+    val visibleLimit: Int = MainViewModel.INITIAL_NEWS_PAGE_SIZE,
     val hasMoreToLoad: Boolean = false,
     val isLoadingMore: Boolean = false,
   ) : NewsUiState
@@ -201,6 +215,7 @@ data class MainUiState(
   val personalTempLessons: List<PersonalTempLesson> = emptyList(),
   val personalSwaps: List<PersonalLessonSwapOverride> = emptyList(),
   val shortTermPlans: List<ShortTermPlanItem> = emptyList(),
+  val personalTeacherByUser: Map<String, Int> = emptyMap(),
   val hasLoadedInitialPrefs: Boolean = false,
 )
 
@@ -208,6 +223,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private val prefsRepository = UserPrefsRepository(application.applicationContext)
   private val schoolRepository = SchoolRepository()
   private val classScheduleRepository = ClassScheduleRepository()
+  private val googleBooksRepository =
+    GoogleBooksRepository(cacheDir = File(application.applicationContext.cacheDir, "library_text_cache"))
+  private val offlineBookRepository =
+    OfflineBookRepository(File(application.applicationContext.filesDir, "offline_books"))
 
   private var clockOffsetMs: Long = 0L
   private var isOnlineTimeSynced: Boolean = false
@@ -253,6 +272,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private val _kmzhScanState = MutableStateFlow<KmzhAiScanState>(KmzhAiScanState.Idle)
   val kmzhScanState: StateFlow<KmzhAiScanState> = _kmzhScanState.asStateFlow()
   private var kmzhScanJob: Job? = null
+  private val _libraryLanguageFlow = MutableStateFlow(BookLanguageFilter.KK)
+  val libraryLanguage: StateFlow<BookLanguageFilter> = _libraryLanguageFlow.asStateFlow()
+  private val _libraryGenreFlow = MutableStateFlow<BookGenreFilter?>(null)
+  val libraryGenre: StateFlow<BookGenreFilter?> = _libraryGenreFlow.asStateFlow()
+  private val _libraryBooksStateFlow =
+    MutableStateFlow<LibraryBooksUiState>(LibraryBooksUiState.Loading)
+  val libraryBooksState: StateFlow<LibraryBooksUiState> = _libraryBooksStateFlow.asStateFlow()
+  private val _librarySearchQueryFlow = MutableStateFlow("")
+  val librarySearchQuery: StateFlow<String> = _librarySearchQueryFlow.asStateFlow()
+  private val _librarySearchLanguageFlow = MutableStateFlow<BookLanguageFilter?>(null)
+  val librarySearchLanguage: StateFlow<BookLanguageFilter?> = _librarySearchLanguageFlow.asStateFlow()
+  private val _librarySearchStateFlow =
+    MutableStateFlow<LibraryBooksUiState>(LibraryBooksUiState.Success(emptyList()))
+  val librarySearchState: StateFlow<LibraryBooksUiState> = _librarySearchStateFlow.asStateFlow()
+  private val networkScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  val offlineSavedBooks: StateFlow<List<OfflineBookRecord>> = offlineBookRepository.savedBooks
+  val bookReadingProgress: StateFlow<Map<String, Int>> = offlineBookRepository.readingProgress
+  val userBookLibraryData: StateFlow<UserBookLibraryData> = offlineBookRepository.userLibraryData
+  private val _savingOfflineIdsFlow = MutableStateFlow<Set<String>>(emptySet())
+  val savingOfflineBookIds: StateFlow<Set<String>> = _savingOfflineIdsFlow.asStateFlow()
+  private val _readerBookTextFlow = MutableStateFlow<String?>(null)
+  val readerBookText: StateFlow<String?> = _readerBookTextFlow.asStateFlow()
+  private val _isReaderTextLoadingFlow = MutableStateFlow(false)
+  val isReaderTextLoading: StateFlow<Boolean> = _isReaderTextLoadingFlow.asStateFlow()
+  private var readerLoadJob: Job? = null
+  private var libraryLoadJob: Job? = null
+  private var librarySearchJob: Job? = null
+  private var hasTriggeredInitialLibraryLoad = false
+  private var activeBookUserId: String = ""
   private var activeOtpHash: String? = null
   private var activeOtpSalt: String? = null
   private val otpSecureRandom by lazy { SecureRandom() }
@@ -429,8 +477,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       prefsRepository.personalTempLessonsFlow,
       prefsRepository.personalLessonSwapsFlow,
       prefsRepository.shortTermPlansFlow,
-    ) { temps, swaps, plans ->
-      Triple(temps, swaps, plans)
+      prefsRepository.personalTeacherByUserFlow,
+    ) { temps, swaps, plans, teacherMap ->
+      Quad(temps, swaps, plans, teacherMap)
     }
 
   val uiState: StateFlow<MainUiState> =
@@ -466,7 +515,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         @Suppress("UNCHECKED_CAST")
         val personalPlanner =
           values[11]
-            as Triple<List<PersonalTempLesson>, List<PersonalLessonSwapOverride>, List<ShortTermPlanItem>>
+            as Quad<
+              List<PersonalTempLesson>,
+              List<PersonalLessonSwapOverride>,
+              List<ShortTermPlanItem>,
+              Map<String, Int>,
+            >
 
         val (lang, theme, bell, shift) = prefClock
         latestFirstShift = schedData.firstShift
@@ -551,6 +605,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             },
           personalSwaps = personalPlanner.second,
           shortTermPlans = personalPlanner.third,
+          personalTeacherByUser = personalPlanner.fourth,
           hasLoadedInitialPrefs = true,
         )
       }
@@ -582,6 +637,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       prefsRepository.purgeNonAdminAccountsOnUpgradeIfNeeded()
       if (prefsRepository.pruneExpiredPersonalTempLessons(PersonalScheduleHelper.todayIso())) {
         KuikenTeacherWidget.updateAllWidgets(getApplication())
+        KuikenDailyLessonWidget.updateAllWidgets(getApplication())
       }
     }
     loadClassScheduleBundle()
@@ -593,6 +649,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     viewModelScope.launch(Dispatchers.IO) {
       bellBoundaryFlow.collect {
+        KuikenDailyLessonWidget.updateAllWidgets(getApplication())
         if (prefsRepository.lockScreenWidgetEnabledFlow.first()) {
           LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
         }
@@ -733,19 +790,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
               },
           )
+        val siteItems =
+          if (result.items.size < 16) {
+            schoolRepository.fetchSchoolSiteNewsItems(language)
+          } else {
+            emptyList()
+          }
+        val mergedWithArchive =
+          supplementNewsFeedItems(
+            primaryLiveItems = result.items,
+            siteItems = siteItems,
+            archiveItems = schoolRepository.baselineNews,
+          )
         lastNewsSyncTimestampMs = System.currentTimeMillis()
         nextGraphPageUrl = result.nextPageUrl
         publicPaginationExhausted = !result.isFacebookLive || result.nextPageUrl != null
         val initialLimit = INITIAL_NEWS_PAGE_SIZE
         val canFetchMoreFromFb =
-          result.items.size > initialLimit ||
+          mergedWithArchive.size > initialLimit ||
             result.nextPageUrl != null ||
             (result.isFacebookLive &&
               result.items.isNotEmpty() &&
               result.sourceName != "Facebook Graph API")
         newsStateFlow.value =
           NewsUiState.Success(
-            items = result.items,
+            items = mergedWithArchive,
             isLive = result.isLiveConnected,
             isRefreshing = false,
             sourceName = result.sourceName,
@@ -905,6 +974,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       KuikenScheduleWidget.updateAllWidgets(getApplication())
       KuikenTeacherWidget.updateAllWidgets(getApplication())
       KuikenKmzhWidget.updateAllWidgets(getApplication())
+      KuikenDailyLessonWidget.updateAllWidgets(getApplication())
       LessonReminderScheduler.scheduleFromPrefs(getApplication())
       LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
     }
@@ -1015,6 +1085,313 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       selectedCategoryFlow.value = SchoolLifeCategory.ALL
       queryFlow.value = ""
     }
+  }
+
+  override fun onCleared() {
+    super.onCleared()
+    networkScope.cancel()
+  }
+
+  fun syncBookUserSession(userId: String) {
+    val clean = userId.trim()
+    if (clean == activeBookUserId) return
+    activeBookUserId = clean
+    offlineBookRepository.loadUserLibrarySync(clean)
+    if (_libraryGenreFlow.value == BookGenreFilter.FAVORITES) {
+      showFavoritesBooksList()
+    }
+  }
+
+  fun toggleFavoriteBook(book: GoogleBookItem) {
+    val uid = activeBookUserId
+    if (uid.isBlank()) return
+    networkScope.launch {
+      offlineBookRepository.toggleFavorite(uid, book)
+      if (_libraryGenreFlow.value == BookGenreFilter.FAVORITES) {
+        showFavoritesBooksList()
+      }
+    }
+  }
+
+  fun markBookFinished(book: GoogleBookItem) {
+    val uid = activeBookUserId
+    if (uid.isBlank()) return
+    networkScope.launch {
+      offlineBookRepository.markBookFinished(uid, book)
+    }
+  }
+
+  fun saveBookBookmark(book: GoogleBookItem, pageIndex: Int, totalPages: Int) {
+    val uid = activeBookUserId
+    if (uid.isBlank()) return
+    networkScope.launch {
+      offlineBookRepository.saveBookmark(uid, book, pageIndex, totalPages)
+    }
+  }
+
+  fun removeBookBookmark(bookId: String) {
+    val uid = activeBookUserId
+    if (uid.isBlank()) return
+    networkScope.launch {
+      offlineBookRepository.removeBookmark(uid, bookId)
+    }
+  }
+
+  fun ensureLibraryLoaded() {
+    offlineBookRepository.refreshIndexSync()
+    val activeGenre = _libraryGenreFlow.value ?: return
+    if (activeGenre == BookGenreFilter.OFFLINE_SAVED) {
+      showOfflineBooksList()
+      return
+    }
+    if (activeGenre == BookGenreFilter.FAVORITES) {
+      showFavoritesBooksList()
+      return
+    }
+    val cur = _libraryBooksStateFlow.value
+    if (!hasTriggeredInitialLibraryLoad || cur is LibraryBooksUiState.Error) {
+      loadLibraryBooks(
+        language = _libraryLanguageFlow.value,
+        genre = activeGenre,
+        forceRefresh = cur is LibraryBooksUiState.Error,
+      )
+    }
+  }
+
+  fun selectLibraryLanguage(language: BookLanguageFilter) {
+    if (_libraryLanguageFlow.value == language && _libraryBooksStateFlow.value is LibraryBooksUiState.Success) {
+      return
+    }
+    _libraryLanguageFlow.value = language
+    val activeGenre = _libraryGenreFlow.value ?: return
+    if (activeGenre != BookGenreFilter.OFFLINE_SAVED && activeGenre != BookGenreFilter.FAVORITES) {
+      loadLibraryBooks(language = language, genre = activeGenre, forceRefresh = false)
+    }
+  }
+
+  fun selectLibraryGenre(genre: BookGenreFilter?) {
+    if (genre == null) {
+      libraryLoadJob?.cancel()
+      _libraryGenreFlow.value = null
+      return
+    }
+    if (_libraryGenreFlow.value == genre && _libraryBooksStateFlow.value is LibraryBooksUiState.Success) {
+      return
+    }
+    _libraryGenreFlow.value = genre
+    when (genre) {
+      BookGenreFilter.OFFLINE_SAVED -> showOfflineBooksList()
+      BookGenreFilter.FAVORITES -> showFavoritesBooksList()
+      else -> loadLibraryBooks(language = _libraryLanguageFlow.value, genre = genre, forceRefresh = false)
+    }
+  }
+
+  fun refreshLibraryBooks() {
+    val activeGenre = _libraryGenreFlow.value ?: return
+    when (activeGenre) {
+      BookGenreFilter.OFFLINE_SAVED -> showOfflineBooksList()
+      BookGenreFilter.FAVORITES -> showFavoritesBooksList()
+      else ->
+        loadLibraryBooks(
+          language = _libraryLanguageFlow.value,
+          genre = activeGenre,
+          forceRefresh = true,
+        )
+    }
+  }
+
+  private fun showOfflineBooksList() {
+    libraryLoadJob?.cancel()
+    val saved = offlineBookRepository.savedBooks.value.map { it.book }
+    _libraryBooksStateFlow.value =
+      LibraryBooksUiState.Success(
+        books = saved,
+        isLoadingMore = false,
+        canLoadMore = false,
+        totalItems = saved.size,
+      )
+  }
+
+  private fun showFavoritesBooksList() {
+    libraryLoadJob?.cancel()
+    val favs = offlineBookRepository.userLibraryData.value.favorites
+    _libraryBooksStateFlow.value =
+      LibraryBooksUiState.Success(
+        books = favs,
+        isLoadingMore = false,
+        canLoadMore = false,
+        totalItems = favs.size,
+      )
+  }
+
+  private fun loadLibraryBooks(
+    language: BookLanguageFilter,
+    genre: BookGenreFilter,
+    forceRefresh: Boolean,
+  ) {
+    hasTriggeredInitialLibraryLoad = true
+    libraryLoadJob?.cancel()
+    libraryLoadJob =
+      networkScope.launch {
+        _libraryBooksStateFlow.value = LibraryBooksUiState.Loading
+        val result =
+          googleBooksRepository.fetchBooksByCategory(
+            language = language,
+            genre = genre,
+            forceRefresh = forceRefresh,
+            onPartialLoaded = { partialBooks ->
+              if (_libraryLanguageFlow.value == language && _libraryGenreFlow.value == genre) {
+                _libraryBooksStateFlow.value =
+                  LibraryBooksUiState.Success(
+                    books = partialBooks,
+                    isLoadingMore = partialBooks.size < 100,
+                    canLoadMore = false,
+                    totalItems = partialBooks.size,
+                  )
+              }
+            },
+          )
+        if (_libraryLanguageFlow.value != language || _libraryGenreFlow.value != genre) {
+          return@launch
+        }
+        _libraryBooksStateFlow.value =
+          if (result.books.isNotEmpty()) {
+            LibraryBooksUiState.Success(
+              books = result.books,
+              isLoadingMore = false,
+              canLoadMore = result.hasMore,
+              totalItems = result.totalItems,
+            )
+          } else if (result.errorMessage != null) {
+            LibraryBooksUiState.Error(result.errorMessage)
+          } else {
+            LibraryBooksUiState.Success(books = emptyList(), isLoadingMore = false, canLoadMore = false)
+          }
+      }
+  }
+
+  fun loadMoreLibraryBooks() {
+    val current = _libraryBooksStateFlow.value as? LibraryBooksUiState.Success ?: return
+    val genre = _libraryGenreFlow.value ?: return
+    if (
+      genre == BookGenreFilter.OFFLINE_SAVED ||
+        genre == BookGenreFilter.FAVORITES ||
+        current.isLoadingMore ||
+        !current.canLoadMore
+    ) {
+      return
+    }
+    val lang = _libraryLanguageFlow.value
+    libraryLoadJob?.cancel()
+    libraryLoadJob =
+      networkScope.launch {
+        _libraryBooksStateFlow.value = current.copy(isLoadingMore = true)
+        val result =
+          googleBooksRepository.fetchMoreBooksForGenre(
+            language = lang,
+            genre = genre,
+            existingBooks = current.books,
+          )
+        if (_libraryLanguageFlow.value != lang || _libraryGenreFlow.value != genre) return@launch
+        _libraryBooksStateFlow.value =
+          LibraryBooksUiState.Success(
+            books = result.books,
+            isLoadingMore = false,
+            canLoadMore = result.hasMore,
+            totalItems = result.totalItems,
+          )
+      }
+  }
+
+  fun prepareBookForReader(book: GoogleBookItem) {
+    readerLoadJob?.cancel()
+    readerLoadJob =
+      networkScope.launch {
+        _isReaderTextLoadingFlow.value = true
+        val offlineText = offlineBookRepository.readOfflineText(book.id)
+        if (!offlineText.isNullOrBlank()) {
+          _readerBookTextFlow.value = offlineText
+          _isReaderTextLoadingFlow.value = false
+          return@launch
+        }
+        _readerBookTextFlow.value = book.inlineText
+        val fetched = googleBooksRepository.fetchReadableBookContent(book)
+        _readerBookTextFlow.value = fetched
+        _isReaderTextLoadingFlow.value = false
+      }
+  }
+
+  fun toggleSaveBookOffline(book: GoogleBookItem) {
+    if (_savingOfflineIdsFlow.value.contains(book.id)) return
+    networkScope.launch {
+      if (offlineBookRepository.isSaved(book.id)) {
+        offlineBookRepository.removeOfflineBook(book.id)
+        if (_libraryGenreFlow.value == BookGenreFilter.OFFLINE_SAVED) {
+          showOfflineBooksList()
+        }
+        return@launch
+      }
+      _savingOfflineIdsFlow.value = _savingOfflineIdsFlow.value + book.id
+      try {
+        val text = googleBooksRepository.fetchReadableBookContent(book)
+        offlineBookRepository.saveBookForOffline(book, text)
+      } finally {
+        _savingOfflineIdsFlow.value = _savingOfflineIdsFlow.value - book.id
+      }
+    }
+  }
+
+  fun saveBookReadingPage(bookId: String, pageIndex: Int) {
+    networkScope.launch {
+      offlineBookRepository.saveReadingPosition(bookId, pageIndex)
+    }
+  }
+
+  fun setLibrarySearchLanguage(languageFilter: BookLanguageFilter?) {
+    _librarySearchLanguageFlow.value = languageFilter
+    val q = _librarySearchQueryFlow.value.trim()
+    if (q.isNotBlank()) {
+      searchLibraryBooks(q, languageFilter)
+    }
+  }
+
+  fun searchLibraryBooks(
+    query: String,
+    languageFilter: BookLanguageFilter? = _librarySearchLanguageFlow.value,
+  ) {
+    _librarySearchQueryFlow.value = query
+    _librarySearchLanguageFlow.value = languageFilter
+    librarySearchJob?.cancel()
+    val clean = query.trim()
+    if (clean.isBlank()) {
+      _librarySearchStateFlow.value = LibraryBooksUiState.Success(emptyList())
+      return
+    }
+    librarySearchJob =
+      networkScope.launch {
+        delay(280L)
+        _librarySearchStateFlow.value = LibraryBooksUiState.Loading
+        val result =
+          googleBooksRepository.searchBooks(
+            query = clean,
+            languageFilter = languageFilter,
+            startIndex = 0,
+            maxResults = 40,
+          )
+        _librarySearchStateFlow.value =
+          if (result.books.isNotEmpty()) {
+            LibraryBooksUiState.Success(
+              books = result.books,
+              isLoadingMore = false,
+              canLoadMore = false,
+              totalItems = result.totalItems,
+            )
+          } else if (result.errorMessage != null) {
+            LibraryBooksUiState.Error(result.errorMessage)
+          } else {
+            LibraryBooksUiState.Success(books = emptyList())
+          }
+      }
   }
 
   fun openPortalUrl(url: String) {
@@ -1333,6 +1710,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       KuikenScheduleWidget.updateAllWidgets(getApplication())
       KuikenTeacherWidget.updateAllWidgets(getApplication())
       KuikenKmzhWidget.updateAllWidgets(getApplication())
+      KuikenDailyLessonWidget.updateAllWidgets(getApplication(), resetDayToToday = true)
     }
   }
 
@@ -1351,11 +1729,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       KuikenScheduleWidget.updateAllWidgets(getApplication())
       KuikenTeacherWidget.updateAllWidgets(getApplication())
       KuikenKmzhWidget.updateAllWidgets(getApplication())
+      KuikenDailyLessonWidget.updateAllWidgets(getApplication(), resetDayToToday = true)
+    }
+  }
+
+  fun selectPersonalTeacher(userId: String, teacherId: Int?) {
+    val cleanUid = userId.trim()
+    if (cleanUid.isBlank()) return
+    viewModelScope.launch {
+      prefsRepository.setPersonalTeacherForUser(cleanUid, teacherId)
+      KuikenDailyLessonWidget.updateAllWidgets(getApplication())
+      KuikenTeacherWidget.updateAllWidgets(getApplication(), forcedTeacherId = teacherId)
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
     }
   }
 
   fun requestOpenProfileTab(tabIndex: Int) {
-    _requestedProfileTabFlow.value = tabIndex.coerceIn(0, 3)
+    _requestedProfileTabFlow.value = tabIndex.coerceIn(0, 5)
   }
 
   fun consumeRequestedProfileTab() {
@@ -1407,6 +1797,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       prefsRepository.upsertPersonalTempLesson(item)
       KuikenTeacherWidget.updateAllWidgets(getApplication())
+      KuikenDailyLessonWidget.updateAllWidgets(getApplication())
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
     }
   }
 
@@ -1438,6 +1830,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       prefsRepository.pruneExpiredPersonalTempLessons(PersonalScheduleHelper.todayIso())
       prefsRepository.upsertPersonalTempLessonsBatch(builtLessons)
       KuikenTeacherWidget.updateAllWidgets(getApplication())
+      KuikenDailyLessonWidget.updateAllWidgets(getApplication())
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
     }
   }
 
@@ -1446,6 +1840,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       prefsRepository.deletePersonalTempLesson(id)
       KuikenTeacherWidget.updateAllWidgets(getApplication())
+      KuikenDailyLessonWidget.updateAllWidgets(getApplication())
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
     }
   }
 
@@ -1472,6 +1868,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
       prefsRepository.savePersonalSwaps(userId, updated)
       KuikenTeacherWidget.updateAllWidgets(getApplication())
+      KuikenDailyLessonWidget.updateAllWidgets(getApplication())
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
     }
   }
 
@@ -1480,6 +1878,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       prefsRepository.resetPersonalSwapsForUser(userId)
       KuikenTeacherWidget.updateAllWidgets(getApplication())
+      KuikenDailyLessonWidget.updateAllWidgets(getApplication())
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
     }
   }
 
@@ -1532,6 +1932,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
           prefsRepository.upsertShortTermPlansBatch(extractedPlans)
           KuikenKmzhWidget.updateAllWidgets(getApplication())
+          KuikenDailyLessonWidget.updateAllWidgets(getApplication())
+          LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
           _kmzhScanState.value = KmzhAiScanState.Success(extractedPlans.size, pdfName)
         } catch (e: TimeoutCancellationException) {
           if (copiedFilePath.isNotBlank()) runCatching { File(copiedFilePath).delete() }
@@ -1614,6 +2016,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
       prefsRepository.upsertShortTermPlan(plan)
       KuikenKmzhWidget.updateAllWidgets(getApplication())
+      KuikenDailyLessonWidget.updateAllWidgets(getApplication())
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
       onSuccess()
     }
   }
@@ -1623,6 +2027,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       prefsRepository.deleteShortTermPlan(id)
       KuikenKmzhWidget.updateAllWidgets(getApplication())
+      KuikenDailyLessonWidget.updateAllWidgets(getApplication())
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
     }
   }
 
@@ -1632,6 +2038,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       prefsRepository.deleteShortTermPlanGroup(cleanUid, ids.toSet())
       KuikenKmzhWidget.updateAllWidgets(getApplication())
+      KuikenDailyLessonWidget.updateAllWidgets(getApplication())
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
+    }
+  }
+
+  fun updateShortTermPlanGroup(
+    userId: String,
+    ids: List<String>,
+    newCustomTitle: String,
+    newClassName: String,
+    newSubject: String? = null,
+  ) {
+    val cleanUid = userId.trim()
+    if (cleanUid.isBlank() || ids.isEmpty()) return
+    viewModelScope.launch {
+      prefsRepository.updateShortTermPlanGroup(
+        userId = cleanUid,
+        ids = ids.toSet(),
+        newCustomTitle = newCustomTitle,
+        newClassName = newClassName,
+        newSubject = newSubject,
+      )
+      KuikenKmzhWidget.updateAllWidgets(getApplication())
+      KuikenDailyLessonWidget.updateAllWidgets(getApplication())
+      LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
     }
   }
 
@@ -2227,6 +2658,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     KuikenScheduleWidget.updateAllWidgets(getApplication())
     KuikenTeacherWidget.updateAllWidgets(getApplication())
     KuikenKmzhWidget.updateAllWidgets(getApplication())
+    KuikenDailyLessonWidget.updateAllWidgets(getApplication())
     LessonReminderScheduler.scheduleFromPrefs(getApplication())
     LockScreenScheduleNotifier.refreshFromPrefs(getApplication())
   }
@@ -2271,8 +2703,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   )
 
   companion object {
-    private const val INITIAL_NEWS_PAGE_SIZE = 6
-    private const val NEWS_PAGE_STEP = 6
+    internal const val INITIAL_NEWS_PAGE_SIZE = 8
+    internal const val NEWS_PAGE_STEP = 8
+
+    internal fun supplementNewsFeedItems(
+      primaryLiveItems: List<SchoolNewsItem>,
+      siteItems: List<SchoolNewsItem>,
+      archiveItems: List<SchoolNewsItem>,
+      nowMillis: Long = System.currentTimeMillis(),
+      minDesiredCount: Int = 24,
+    ): List<SchoolNewsItem> {
+      val normalizedLive =
+        primaryLiveItems.mapIndexed { idx, item ->
+          val existingTs = SchoolRepository.effectivePublishedAtMillis(item)
+          if (existingTs <= 0L) {
+            item.copy(publishedAtMillis = nowMillis - idx * 60_000L)
+          } else {
+            item
+          }
+        }
+      val normalizedSite =
+        siteItems.mapIndexed { idx, item ->
+          val existingTs = SchoolRepository.effectivePublishedAtMillis(item)
+          if (existingTs <= 0L) {
+            item.copy(publishedAtMillis = nowMillis - (normalizedLive.size + idx + 1) * 60_000L)
+          } else {
+            item
+          }
+        }
+
+      val liveCombined = SchoolRepository.deduplicateFacebookItems(normalizedLive + normalizedSite)
+      if (liveCombined.size >= minDesiredCount) {
+        return SchoolRepository.sortNewsByPublishedTime(liveCombined)
+      }
+
+      val seenIds = liveCombined.map { it.id }.toHashSet()
+      val seenTitles =
+        liveCombined.map { it.title.kk.trim().lowercase() }.filter { it.isNotBlank() }.toHashSet()
+      val remainingArchive =
+        archiveItems.filter { item ->
+          val normTitle = item.title.kk.trim().lowercase()
+          item.id !in seenIds && (normTitle.isBlank() || normTitle !in seenTitles)
+        }
+      return SchoolRepository.sortNewsByPublishedTime(liveCombined + remainingArchive)
+    }
 
     internal fun findMatchingScheduleClassName(
       rawClass: String,

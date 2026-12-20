@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <path
+        android:fillColor="#FFF3D1"
+        android:pathData="M60,18 A42,42 0 1,1 59.9,18 Z" />
+    <!-- Hardcover book -->
+    <path
+        android:fillColor="#1366F1"
+        android:pathData="M28,32 L84,32 Q90,32 90,38 L90,90 Q90,96 84,96 L28,96 Q22,96 22,90 L22,38 Q22,32 28,32 Z" />
+    <path
+        android:fillColor="#1E242E"
+        android:pathData="M22,32 L34,32 L34,96 L22,96 Z" />
+    <!-- Heart / Favorite ribbon inside -->
+    <path
+        android:fillColor="#F7B500"
+        android:pathData="M62,76 C48,66 42,57 42,50 C42,43 47,38 54,38 C58,38 61,40 62,43 C63,40 66,38 70,38 C77,38 82,43 82,50 C82,57 76,66 62,76 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M48,84 L78,84 L78,89 L48,89 Z" />
+</vector>

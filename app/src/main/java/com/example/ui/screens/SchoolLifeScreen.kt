@@ -75,7 +75,11 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.TeacherProfileHelper
 import com.example.model.AppLanguage
+import com.example.model.BookGenreFilter
+import com.example.model.BookLanguageFilter
 import com.example.model.ClubsModuleType
+import com.example.model.GoogleBookItem
+import com.example.model.LibraryBooksUiState
 import com.example.model.SchoolLifeCategory
 import com.example.model.SchoolLifeSection
 import com.example.model.TeacherSchedule
@@ -119,6 +123,23 @@ fun SchoolLifeScreen(
   onFocusedBack: () -> Unit = { onSelectCategory(SchoolLifeCategory.ALL) },
   isRegistered: Boolean = false,
   onRequireRegistration: () -> Unit = {},
+  libraryLanguage: BookLanguageFilter = BookLanguageFilter.KK,
+  libraryGenre: BookGenreFilter? = null,
+  libraryBooksState: LibraryBooksUiState = LibraryBooksUiState.Loading,
+  savedOfflineBookIds: Set<String> = emptySet(),
+  savingOfflineBookIds: Set<String> = emptySet(),
+  favoriteBookIds: Set<String> = emptySet(),
+  finishedBookIds: Set<String> = emptySet(),
+  bookmarkedPages: Map<String, Int> = emptyMap(),
+  onEnsureLibraryLoaded: () -> Unit = {},
+  onSelectLibraryLanguage: (BookLanguageFilter) -> Unit = {},
+  onSelectLibraryGenre: (BookGenreFilter?) -> Unit = {},
+  onRefreshLibraryBooks: () -> Unit = {},
+  onLoadMoreLibraryBooks: () -> Unit = {},
+  onReadBook: (GoogleBookItem) -> Unit = {},
+  onToggleSaveOfflineBook: (GoogleBookItem) -> Unit = {},
+  onToggleFavoriteBook: (GoogleBookItem) -> Unit = {},
+  onOpenLibrarySearch: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val lang = uiState.language
@@ -162,9 +183,14 @@ fun SchoolLifeScreen(
     if (uiState.selectedCategory != SchoolLifeCategory.ALL) {
       onSetShowTeachersTab(false)
     }
+    if (uiState.selectedCategory == SchoolLifeCategory.LIBRARY) {
+      onEnsureLibraryLoaded()
+    }
   }
+  var selectedBookForDetail by remember { mutableStateOf<GoogleBookItem?>(null) }
 
   val isFocusedCategory = uiState.selectedCategory != SchoolLifeCategory.ALL && !showTeachersTab
+  val isLibraryMode = isFocusedCategory && uiState.selectedCategory == SchoolLifeCategory.LIBRARY
 
   BackHandler(enabled = showTeachersTab || isFocusedCategory) {
     when {
@@ -172,18 +198,25 @@ fun SchoolLifeScreen(
         onTeacherQueryChange("")
         onSetShowTeachersTab(false)
       }
+      isLibraryMode && libraryGenre != null -> {
+        onSelectLibraryGenre(null)
+      }
       isFocusedCategory -> onFocusedBack()
     }
   }
 
   val focusedCategoryTitle =
-    remember(uiState.selectedCategory, categories, uiState.filteredSchoolLife, lang) {
-      uiState.filteredSchoolLife
-        .firstOrNull { it.category == uiState.selectedCategory }
-        ?.title
-        ?.get(lang)
-        ?: categories.firstOrNull { it.first == uiState.selectedCategory }?.second
-        ?: strings.schoolLifeHeader
+    remember(uiState.selectedCategory, libraryGenre, categories, uiState.filteredSchoolLife, lang, strings) {
+      if (uiState.selectedCategory == SchoolLifeCategory.LIBRARY && libraryGenre != null) {
+        bookGenreLabel(libraryGenre, strings)
+      } else {
+        uiState.filteredSchoolLife
+          .firstOrNull { it.category == uiState.selectedCategory }
+          ?.title
+          ?.get(lang)
+          ?: categories.firstOrNull { it.first == uiState.selectedCategory }?.second
+          ?: strings.schoolLifeHeader
+      }
     }
 
   val hubTiles =
@@ -225,7 +258,7 @@ fun SchoolLifeScreen(
   val spec = LocalResponsiveUiSpec.current
   val gridColumns = if (spec.isTablet) 4 else 2
   val tileRows = remember(hubTiles, gridColumns) { hubTiles.chunked(gridColumns) }
-  val showBottomRightSearchFab = !isFocusedCategory
+  val showBottomRightSearchFab = !isFocusedCategory || isLibraryMode
 
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
@@ -247,7 +280,13 @@ fun SchoolLifeScreen(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             IconButton(
-              onClick = onFocusedBack,
+              onClick = {
+                if (isLibraryMode && libraryGenre != null) {
+                  onSelectLibraryGenre(null)
+                } else {
+                  onFocusedBack()
+                }
+              },
               modifier =
                 Modifier.minimumInteractiveComponentSize()
                   .testTag("school_life_focused_back_btn"),
@@ -322,6 +361,39 @@ fun SchoolLifeScreen(
           onDeleteTeacher = onDeleteTeacher,
           onResetTeachers = onResetTeachers,
         )
+      } else if (isLibraryMode) {
+        if (libraryGenre == null) {
+          libraryGenresGridItems(
+            selectedLanguage = libraryLanguage,
+            offlineSavedCount = savedOfflineBookIds.size,
+            favoritesCount = if (isRegistered) favoriteBookIds.size else 0,
+            gridColumns = gridColumns,
+            strings = strings,
+            onSelectLanguage = onSelectLibraryLanguage,
+            onSelectGenre = { genre -> onSelectLibraryGenre(genre) },
+          )
+        } else {
+          libraryBooksItems(
+            selectedLanguage = libraryLanguage,
+            selectedGenre = libraryGenre,
+            booksState = libraryBooksState,
+            savedOfflineIds = savedOfflineBookIds,
+            savingOfflineIds = savingOfflineBookIds,
+            isRegistered = isRegistered,
+            favoriteBookIds = if (isRegistered) favoriteBookIds else emptySet(),
+            finishedBookIds = if (isRegistered) finishedBookIds else emptySet(),
+            bookmarkedPages = if (isRegistered) bookmarkedPages else emptyMap(),
+            strings = strings,
+            onSelectLanguage = onSelectLibraryLanguage,
+            onRefreshBooks = onRefreshLibraryBooks,
+            onLoadMoreBooks = onLoadMoreLibraryBooks,
+            onReadBook = onReadBook,
+            onToggleSaveOffline = onToggleSaveOfflineBook,
+            onToggleFavorite = onToggleFavoriteBook,
+            onRequireRegistration = onRequireRegistration,
+            onBookDetailClick = { book -> selectedBookForDetail = book },
+          )
+        }
       } else if (isFocusedCategory) {
         items(
           items = uiState.filteredSchoolLife,
@@ -372,7 +444,13 @@ fun SchoolLifeScreen(
 
     if (showBottomRightSearchFab) {
       FloatingActionButton(
-        onClick = { onOpenSchoolSearch(if (showTeachersTab) teacherSearchQuery else "") },
+        onClick = {
+          if (isLibraryMode) {
+            onOpenLibrarySearch()
+          } else {
+            onOpenSchoolSearch(if (showTeachersTab) teacherSearchQuery else "")
+          }
+        },
         containerColor = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
         shape = CircleShape,
@@ -381,14 +459,31 @@ fun SchoolLifeScreen(
           Modifier.align(Alignment.BottomEnd)
             .padding(end = spec.horizontalPadding, bottom = 18.dp)
             .minimumInteractiveComponentSize()
-            .testTag("school_life_search_fab"),
+            .testTag(if (isLibraryMode) "library_books_search_fab" else "school_life_search_fab"),
       ) {
         Icon(
           imageVector = Icons.Filled.Search,
-          contentDescription = strings.searchHint,
+          contentDescription =
+            if (isLibraryMode) strings.librarySearchFabDesc else strings.searchHint,
         )
       }
     }
+  }
+
+  selectedBookForDetail?.let { book ->
+    GoogleBookDetailDialog(
+      book = book,
+      isSavedOffline = savedOfflineBookIds.contains(book.id),
+      isSavingOffline = savingOfflineBookIds.contains(book.id),
+      isFavorite = isRegistered && favoriteBookIds.contains(book.id),
+      isFinished = isRegistered && finishedBookIds.contains(book.id),
+      bookmarkedPageIndex = if (isRegistered) bookmarkedPages[book.id] else null,
+      strings = strings,
+      onReadBook = onReadBook,
+      onToggleSaveOffline = onToggleSaveOfflineBook,
+      onToggleFavorite = onToggleFavoriteBook,
+      onDismiss = { selectedBookForDetail = null },
+    )
   }
 }
 
