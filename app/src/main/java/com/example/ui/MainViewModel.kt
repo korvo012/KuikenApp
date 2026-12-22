@@ -26,6 +26,8 @@ import com.example.data.LocalRegistrationRecord
 import com.example.data.MergedPersonalLesson
 import com.example.data.OfflineBookRepository
 import com.example.data.PersonalScheduleHelper
+import com.example.data.QmzhCloudRepository
+import com.example.data.QmzhDocumentVerifier
 import com.example.data.ScheduleMutationHelper
 import com.example.data.SchoolRepository
 import com.example.data.TeacherProfileHelper
@@ -45,6 +47,11 @@ import com.example.model.OfflineBookRecord
 import com.example.model.PersonalLessonSwapOverride
 import com.example.model.PersonalTempLesson
 import com.example.model.PortalQuickLink
+import com.example.model.QmzhAccessHelper
+import com.example.model.QmzhCloudDoc
+import com.example.model.QmzhReviewStatus
+import com.example.model.QmzhSubmission
+import com.example.model.QmzhVerifyUiState
 import com.example.model.RegistrationFormInput
 import com.example.model.SchoolFacts
 import com.example.model.SchoolLifeCategory
@@ -299,7 +306,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private var readerLoadJob: Job? = null
   private var libraryLoadJob: Job? = null
   private var librarySearchJob: Job? = null
+  private var qmzhVerifyJob: Job? = null
   private var hasTriggeredInitialLibraryLoad = false
+  private val qmzhCloudRepository by lazy { QmzhCloudRepository(getApplication()) }
+  val qmzhSubmissions: StateFlow<List<QmzhSubmission>> =
+    prefsRepository.qmzhSubmissionsFlow.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(5000),
+      initialValue = emptyList(),
+    )
+  private val _qmzhVerifyState = MutableStateFlow<QmzhVerifyUiState>(QmzhVerifyUiState.Idle)
+  val qmzhVerifyState: StateFlow<QmzhVerifyUiState> = _qmzhVerifyState.asStateFlow()
+  val isZavuchAccount: StateFlow<Boolean> =
+    prefsRepository.isZavuchAccountFlow.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(5000),
+      initialValue = false,
+    )
+  private val _zavuchPanelUnlocked = MutableStateFlow(false)
+  val zavuchPanelUnlocked: StateFlow<Boolean> = _zavuchPanelUnlocked.asStateFlow()
   private var activeBookUserId: String = ""
   private var activeOtpHash: String? = null
   private var activeOtpSalt: String? = null
@@ -1652,12 +1677,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       val ok = prefsRepository.loginLocal(login, rawPassword)
       localLoginErrorFlow.value = !ok
       if (ok) {
+        if (cleanLogin.equals(UserPrefsRepository.ZAVUCH_LOGIN, ignoreCase = true)) {
+          _zavuchPanelUnlocked.value = true
+        }
         val activeClass = prefsRepository.localRegistrationFlow.first()?.schoolClass.orEmpty()
         if (activeClass.isNotBlank()) {
           applyStudentClassScheduleIfPresent(activeClass)
         }
       }
     }
+  }
+
+  fun unlockZavuchPanel(login: String, rawPassword: String): Boolean {
+    val ok = UserPrefsRepository.verifyZavuchCredentials(login, rawPassword)
+    if (ok) {
+      _zavuchPanelUnlocked.value = true
+    }
+    return ok
+  }
+
+  fun lockZavuchPanel() {
+    _zavuchPanelUnlocked.value = false
   }
 
   fun resetPasswordChangeState() {
@@ -1704,6 +1744,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       localLoginErrorFlow.value = false
       localRegErrorFlow.value = null
+      _zavuchPanelUnlocked.value = false
       prefsRepository.logoutLocal()
       prefsRepository.setLockScreenWidgetEnabled(false)
       LockScreenScheduleNotifier.cancel(getApplication())
@@ -1745,7 +1786,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun requestOpenProfileTab(tabIndex: Int) {
-    _requestedProfileTabFlow.value = tabIndex.coerceIn(0, 5)
+    _requestedProfileTabFlow.value = tabIndex.coerceIn(0, 6)
   }
 
   fun consumeRequestedProfileTab() {
@@ -1959,6 +2000,189 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
       }
+  }
+
+  fun clearQmzhVerifyState() {
+    _qmzhVerifyState.value = QmzhVerifyUiState.Idle
+  }
+
+  fun verifyAndUploadQmzh(
+    userId: String,
+    ownerName: String,
+    sourceUri: Uri,
+    canSyncCloud: Boolean,
+    overrideClassName: String = "",
+  ) {
+    val cleanUid = userId.trim()
+    if (cleanUid.isBlank()) return
+    qmzhVerifyJob?.cancel()
+    qmzhVerifyJob =
+      viewModelScope.launch {
+        var copiedFilePath = ""
+        var copiedFileName = ""
+        try {
+          val submissionId = "qmzh_${System.currentTimeMillis()}"
+          val copyRes =
+            prefsRepository.copyQmzhFileToInternalStorage(
+              submissionId = submissionId,
+              sourceUri = sourceUri,
+            )
+          if (copyRes.isFailure) {
+            _qmzhVerifyState.value =
+              QmzhVerifyUiState.Error(
+                fileName = "",
+                message =
+                  copyRes.exceptionOrNull()?.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "ҚМЖ құжатын оқу мүмкін болмады. Тек PDF, .docx немесе .doc таңдаңыз.",
+              )
+            return@launch
+          }
+          val (fileName, filePath, ext) = copyRes.getOrThrow()
+          copiedFileName = fileName
+          copiedFilePath = filePath
+          _qmzhVerifyState.value =
+            QmzhVerifyUiState.Verifying(
+              fileName = fileName,
+              stageHint = stringsFor(uiState.value.language).planner.qmzhCheckingTitle,
+            )
+
+          val checkResult =
+            QmzhDocumentVerifier.verifyDocument(
+              filePath = filePath,
+              fileName = fileName,
+              fileExtension = ext,
+              expectedTeacherName = ownerName.trim(),
+              onStage = { stage ->
+                _qmzhVerifyState.value =
+                  QmzhVerifyUiState.Verifying(fileName = fileName, stageHint = stage)
+              },
+            )
+
+          if (!checkResult.isAllValid) {
+            // Reject invalid document and delete temporary copied file.
+            runCatching { File(filePath).delete() }
+            _qmzhVerifyState.value =
+              QmzhVerifyUiState.Rejected(fileName = fileName, result = checkResult)
+            return@launch
+          }
+
+          val now = System.currentTimeMillis()
+          val resolvedClass =
+            overrideClassName.trim().ifBlank { checkResult.className.trim() }
+          val draft =
+            QmzhSubmission(
+              id = submissionId,
+              userId = cleanUid,
+              ownerName = ownerName.trim().ifBlank { checkResult.teacherNameCheck.extractedValue },
+              teacherName = checkResult.teacherNameCheck.extractedValue,
+              dateIso = checkResult.dateCheck.extractedValue,
+              className = resolvedClass,
+              subject = checkResult.subject,
+              topic = checkResult.topicCheck.extractedValue,
+              learningObjective = checkResult.learningObjectiveCheck.extractedValue,
+              lessonObjective = checkResult.lessonObjectiveCheck.extractedValue,
+              fileName = fileName,
+              mimeType = QmzhAccessHelper.mimeTypeForExtension(ext),
+              fileExtension = ext,
+              internalFilePath = filePath,
+              aiVerified = true,
+              reviewStatus = QmzhReviewStatus.PENDING,
+              zavuchComment = "",
+              syncedToCloud = false,
+              createdAtMillis = now,
+              updatedAtMillis = now,
+            )
+
+          var cloudSynced = false
+          var cloudNote = ""
+          if (canSyncCloud) {
+            val uploadRes = qmzhCloudRepository.uploadSubmission(draft)
+            if (uploadRes.isSuccess) {
+              cloudSynced = true
+            } else {
+              cloudNote = "Бұлтқа жіберу кезінде қате болды; телефонда сақталды."
+              Log.w("MainViewModel", "ҚМЖ cloud sync failed", uploadRes.exceptionOrNull())
+            }
+          }
+          val finalSubmission = draft.copy(syncedToCloud = cloudSynced)
+          prefsRepository.upsertQmzhSubmission(finalSubmission)
+          _qmzhVerifyState.value =
+            QmzhVerifyUiState.Saved(
+              submission = finalSubmission,
+              syncedToCloud = cloudSynced,
+              cloudNote = cloudNote,
+            )
+        } catch (e: TimeoutCancellationException) {
+          if (copiedFilePath.isNotBlank()) runCatching { File(copiedFilePath).delete() }
+          _qmzhVerifyState.value =
+            QmzhVerifyUiState.Error(
+              fileName = copiedFileName,
+              message = "Уақыт асып кетті. Интернет байланысын тексеріп қайта көріңіз.",
+            )
+        } catch (e: CancellationException) {
+          if (copiedFilePath.isNotBlank()) runCatching { File(copiedFilePath).delete() }
+          throw e
+        } catch (e: Exception) {
+          if (copiedFilePath.isNotBlank()) runCatching { File(copiedFilePath).delete() }
+          Log.e("MainViewModel", "ҚМЖ verification failed", e)
+          _qmzhVerifyState.value =
+            QmzhVerifyUiState.Error(
+              fileName = copiedFileName,
+              message =
+                KmzhPdfAiAnalyzer.toUserFriendlyErrorMessage(
+                  e = e,
+                  fallbackMessage = "ҚМЖ тексеру кезінде қате шықты. Қайта көріңіз.",
+                ),
+            )
+        }
+      }
+  }
+
+  fun deleteQmzhSubmission(submissionId: String, syncedToCloud: Boolean, canSyncCloud: Boolean) {
+    viewModelScope.launch {
+      prefsRepository.deleteQmzhSubmission(submissionId)
+      if (syncedToCloud && canSyncCloud) {
+        qmzhCloudRepository.deleteSubmission(submissionId)
+      }
+    }
+  }
+
+  fun syncQmzhCloudReviews(userId: String, docs: List<QmzhCloudDoc>) {
+    if (userId.isBlank() || docs.isEmpty()) return
+    viewModelScope.launch {
+      val map =
+        docs.mapNotNull { doc ->
+          val id = doc.id.trim()
+          if (id.isBlank()) null
+          else id to (QmzhReviewStatus.fromKey(doc.reviewStatus) to doc.zavuchComment)
+        }.toMap()
+      prefsRepository.mergeQmzhCloudReviews(userId = userId, cloudUpdates = map)
+    }
+  }
+
+  fun reviewSchoolQmzh(
+    submissionId: String,
+    status: QmzhReviewStatus,
+    comment: String,
+    onComplete: (Result<Unit>) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val res = qmzhCloudRepository.updateZavuchReview(submissionId, status, comment)
+      onComplete(res)
+    }
+  }
+
+  fun deleteCloudQmzhAsZavuch(
+    submissionId: String,
+    onComplete: (Result<Unit>) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val res = qmzhCloudRepository.deleteSubmission(submissionId)
+      if (res.isSuccess) {
+        prefsRepository.deleteQmzhSubmission(submissionId)
+      }
+      onComplete(res)
+    }
   }
 
   fun upsertShortTermPlan(

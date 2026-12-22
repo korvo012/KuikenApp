@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="kk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Күйкен ЖББМ — ҚМЖ тексеру порталы (Завуч)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">ҚМЖ</div>
+        <div>
+          <h1 class="brand-title">Күйкен ЖББМ • Завуч порталы</h1>
+          <p class="brand-subtitle">Электронды ҚМЖ тексеру және кері байланыс жүйесі</p>
+        </div>
+      </div>
+      <div class="topbar-actions" id="userControls" hidden>
+        <div class="user-pill">
+          <span class="user-dot" aria-hidden="true"></span>
+          <span id="userEmailLabel">—</span>
+        </div>
+        <button type="button" class="btn btn-outline" id="btnExportCsv">Excel / CSV жүктеу</button>
+        <button type="button" class="btn btn-ghost" id="btnSignOut">Шығу</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Config missing warning -->
+    <section class="panel config-panel" id="configNotice" hidden>
+      <div class="panel-icon" aria-hidden="true">⚙️</div>
+      <h2>Firebase Web кілттері қажет</h2>
+      <p>
+        Сайтты нақты базаға қосу үшін <code>zavuch-web/firebase-config.js</code> файлындағы
+        <code>YOUR_FIREBASE_WEB_API_KEY</code> және <code>YOUR_FIREBASE_WEB_APP_ID</code> мәндерін
+        Firebase Console → <strong>Project settings</strong> → <strong>Web app (&lt;/&gt;)</strong> бөлімінен алып толтырыңыз.
+      </p>
+      <p class="hint">
+        База мен қауіпсіздік ережелері дайын. Толық нұсқаулық <code>zavuch-web/README_KK.md</code> файлында.
+      </p>
+    </section>
+
+    <!-- Step 1: Separate Zavuch credential login -->
+    <section class="panel auth-panel" id="authPanel">
+      <div class="auth-icon" aria-hidden="true">🔐</div>
+      <h2>Завуч панеліне кіру</h2>
+      <p>
+        ҚМЖ тексеру панелін ашу үшін завуч аккаунтының логині мен құпия сөзін енгізіңіз.
+      </p>
+      <form class="login-form" id="zavuchLoginForm" autocomplete="off">
+        <label class="field">
+          <span>Логин</span>
+          <input
+            type="text"
+            id="zavuchLoginInput"
+            placeholder="zavuch@admin"
+            autocomplete="username"
+            required
+          />
+        </label>
+        <label class="field">
+          <span>Құпия сөз</span>
+          <input
+            type="password"
+            id="zavuchPasswordInput"
+            placeholder="Құпия сөзді енгізіңіз"
+            autocomplete="current-password"
+            required
+          />
+        </label>
+        <button type="submit" class="btn btn-primary btn-lg" id="btnZavuchLogin">
+          Кіру
+        </button>
+      </form>
+      <p class="error-banner" id="authError" hidden></p>
+    </section>
+
+    <!-- Step 2: Connect verified Google account to sync cloud Firestore data -->
+    <section class="panel auth-panel" id="googleConnectPanel" hidden>
+      <div class="auth-icon" aria-hidden="true">☁️</div>
+      <h2>Бұлттық ҚМЖ базасына қосылу</h2>
+      <p>
+        Завуч аккаунты расталды (<strong>zavuch@admin</strong>). Барлық мұғалімдер жіберген
+        ҚМЖ-ны нақты уақытта көріп, шешімді сақтау үшін мектептің расталған Google аккаунтымен
+        қосылыңыз.
+      </p>
+      <button type="button" class="btn btn-primary btn-lg" id="btnSignIn">
+        Google аккаунтпен қосылу
+      </button>
+      <div class="panel-actions-secondary">
+        <button type="button" class="btn btn-ghost btn-sm" id="btnLockFromGoogle">
+          Панельден шығу
+        </button>
+      </div>
+      <p class="error-banner" id="googleAuthError" hidden></p>
+    </section>
+
+    <!-- Access denied gate for non-admin Google accounts -->
+    <section class="panel auth-panel" id="deniedPanel" hidden>
+      <div class="auth-icon" aria-hidden="true">⛔</div>
+      <h2>Рұқсат шектелген</h2>
+      <p id="deniedMessage">
+        Бұл портал тек расталған завуч / әкімші Google аккаунтына арналған.
+      </p>
+      <button type="button" class="btn btn-outline" id="btnSwitchAccount">
+        Басқа Google аккаунт таңдау
+      </button>
+    </section>
+
+    <!-- Main Dashboard -->
+    <section id="dashboard" hidden>
+      <!-- KPI cards -->
+      <div class="kpi-grid">
+        <article class="kpi-card">
+          <span class="kpi-label">Барлық ҚМЖ</span>
+          <strong class="kpi-value" id="kpiTotal">0</strong>
+        </article>
+        <article class="kpi-card kpi-pending">
+          <span class="kpi-label">Тексеруде</span>
+          <strong class="kpi-value" id="kpiPending">0</strong>
+        </article>
+        <article class="kpi-card kpi-approved">
+          <span class="kpi-label">Қабылданды</span>
+          <strong class="kpi-value" id="kpiApproved">0</strong>
+        </article>
+        <article class="kpi-card kpi-revision">
+          <span class="kpi-label">Ескерту бар</span>
+          <strong class="kpi-value" id="kpiRevision">0</strong>
+        </article>
+      </div>
+
+      <!-- Toolbar & filters -->
+      <div class="toolbar-card">
+        <div class="filters-grid">
+          <label class="field">
+            <span>Іздеу</span>
+            <input type="search" id="filterSearch" placeholder="Мұғалім, тақырып, мақсат, файл..." />
+          </label>
+          <label class="field">
+            <span>Мұғалім</span>
+            <select id="filterTeacher">
+              <option value="">Барлық мұғалімдер</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Сынып (папка)</span>
+            <select id="filterClass">
+              <option value="">Барлық сыныптар</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Пән</span>
+            <select id="filterSubject">
+              <option value="">Барлық пәндер</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Мәртебе</span>
+            <select id="filterStatus">
+              <option value="">Барлығы</option>
+              <option value="pending">Тексеруде</option>
+              <option value="approved">Қабылданды</option>
+              <option value="needs_revision">Ескерту бар</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Күні</span>
+            <input type="date" id="filterDate" />
+          </label>
+        </div>
+
+        <div class="toolbar-footer">
+          <div class="view-tabs" role="tablist" aria-label="Көрініс түрі">
+            <button type="button" class="tab-btn active" id="tabTable" role="tab" aria-selected="true">
+              Кесте
+            </button>
+            <button type="button" class="tab-btn" id="tabFolders" role="tab" aria-selected="false">
+              Сынып папкалары
+            </button>
+          </div>
+          <div class="toolbar-right">
+            <span class="live-indicator" id="liveIndicator">● Нақты уақыт</span>
+            <span class="count-label" id="resultCountLabel">0 құжат</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnResetFilters">Сүзгіні тазалау</button>
+          </div>
+        </div>
+      </div>
+
+      <p class="error-banner" id="dashError" hidden></p>
+
+      <!-- Table view -->
+      <div class="table-card" id="tableView">
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Күні</th>
+                <th>Мұғалім</th>
+                <th>Сынып / Пән</th>
+                <th>Сабақ тақырыбы</th>
+                <th>Файл</th>
+                <th>ЖИ</th>
+                <th>Мәртебе</th>
+                <th>Әрекет</th>
+              </tr>
+            </thead>
+            <tbody id="tableBody"></tbody>
+          </table>
+        </div>
+        <div class="empty-state" id="tableEmpty" hidden>
+          <p>Сүзгіге сәйкес ҚМЖ табылмады.</p>
+        </div>
+      </div>
+
+      <!-- Class folders view -->
+      <div id="foldersView" hidden>
+        <div class="folder-breadcrumb" id="folderBreadcrumb" hidden>
+          <button type="button" class="btn btn-outline btn-sm" id="btnFolderBack">← Барлық папкалар</button>
+          <strong id="activeFolderTitle">—</strong>
+        </div>
+        <div class="folders-grid" id="foldersGrid"></div>
+        <div class="folder-items-list" id="folderItemsList" hidden></div>
+        <div class="empty-state" id="foldersEmpty" hidden>
+          <p>Сынып папкалары бос.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Review modal -->
+  <div class="modal-backdrop" id="reviewModal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow" id="modalMeta">—</span>
+          <h2 id="modalTitle">ҚМЖ тексеру</h2>
+        </div>
+        <button type="button" class="icon-close" id="btnCloseModal" aria-label="Жабу">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="checklist-grid">
+          <div class="check-item">
+            <span class="check-badge">✓ 1. Аты-жөні (мұғалім)</span>
+            <p id="mTeacherName">—</p>
+          </div>
+          <div class="check-item">
+            <span class="check-badge">✓ 2. Күні</span>
+            <p id="mDate">—</p>
+          </div>
+          <div class="check-item full">
+            <span class="check-badge">✓ 3. Сабақ тақырыбы</span>
+            <p id="mTopic">—</p>
+          </div>
+          <div class="check-item full">
+            <span class="check-badge">✓ 4. Оқу мақсаты</span>
+            <p id="mLearningObj">—</p>
+          </div>
+          <div class="check-item full">
+            <span class="check-badge">✓ 5. Сабақ мақсаты</span>
+            <p id="mLessonObj">—</p>
+          </div>
+        </div>
+
+        <div class="file-meta-bar">
+          <div>
+            <strong>Құжат:</strong> <span id="mFileName">—</span>
+          </div>
+          <span class="chip chip-ai" id="mAiBadge">ЖИ тексерген ✓</span>
+        </div>
+
+        <p class="storage-note">
+          Ескерту: қазір мобильді қосымшадан ЖИ тексерген барлық мәтін деректері мен файл атауы синхрондалады. Түпнұсқа PDF/Word файлы мұғалімнің құрылғысында сақталады.
+        </p>
+
+        <div class="review-form">
+          <label class="field">
+            <span>Завуч шешімі</span>
+            <select id="mReviewStatus">
+              <option value="pending">Тексеруде</option>
+              <option value="approved">Қабылданды</option>
+              <option value="needs_revision">Ескерту бар (түзету керек)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Завуч пікірі / ескерту</span>
+            <textarea id="mZavuchComment" rows="3" maxlength="1000" placeholder="Мысалы: Сабақ мақсаты өлшемді етіп жазылсын немесе ҚМЖ талаптарға сай!"></textarea>
+          </label>
+        </div>
+
+        <p class="error-banner" id="modalError" hidden></p>
+        <p class="success-banner" id="modalSuccess" hidden></p>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-danger-ghost" id="btnDeleteSubmission">Өшіру</button>
+        <div class="modal-footer-right">
+          <button type="button" class="btn btn-outline" id="btnCancelModal">Жабу</button>
+          <button type="button" class="btn btn-primary" id="btnSaveReview">Шешімді сақтау</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

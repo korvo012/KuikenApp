@@ -552,4 +552,100 @@ test("Registration claims: prevent duplicate phone/email claims while allowing o
   await assertSucceeds(verifiedAdminDb.collection("registration_claims").doc(emailClaimId).delete());
 });
 
+test("QMZH submissions: teacher submits verified plan, cannot self-approve, Zavuch reviews, cross-user isolated", async () => {
+  const ADMIN_UID = "zavuch_uid_001";
+  const ADMIN_EMAIL = "zhulaeva.arukhan@mangystauedu.kz";
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const zavuchDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
 
+  const created = new Date(Date.now() - 4000);
+  const basePayload = {
+    userId: ALICE_UID,
+    schoolCode: "kuiken_2010",
+    ownerName: "Айгүл Серікова",
+    teacherName: "Серікова Айгүл Нұрланқызы",
+    dateIso: "2026-12-22",
+    className: "7 «А»",
+    subject: "Алгебра",
+    topic: "Көпмүшелерді көбейту",
+    learningObjective: "7.2.1.8 көпмүшені көпмүшеге көбейтуді орындау",
+    lessonObjective: "Оқушылар көпмүшелерді көбейту ережесін қолданады",
+    fileName: "qmzh_7a.docx",
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    fileExtension: "docx",
+    aiVerified: true,
+    reviewStatus: "pending",
+    zavuchComment: "",
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Unauthenticated denied
+  await assertFails(unauthDb.collection("qmzh_submissions").doc("qmzh_1").set(basePayload));
+
+  // Teacher cannot self-approve on create
+  await assertFails(
+    aliceDb.collection("qmzh_submissions").doc("qmzh_self_ok").set({
+      ...basePayload,
+      reviewStatus: "approved",
+    })
+  );
+
+  // Unverified AI submission rejected
+  await assertFails(
+    aliceDb.collection("qmzh_submissions").doc("qmzh_unverified").set({
+      ...basePayload,
+      aiVerified: false,
+    })
+  );
+
+  // Valid teacher create succeeds
+  await assertSucceeds(aliceDb.collection("qmzh_submissions").doc("qmzh_1").set(basePayload));
+
+  // Teacher's scoped query succeeds; unfiltered list fails
+  await assertSucceeds(
+    aliceDb
+      .collection("qmzh_submissions")
+      .where("schoolCode", "==", "kuiken_2010")
+      .where("userId", "==", ALICE_UID)
+      .get()
+  );
+  await assertFails(aliceDb.collection("qmzh_submissions").get());
+
+  // Cross-user read/update/delete denied
+  await assertFails(bobDb.collection("qmzh_submissions").doc("qmzh_1").get());
+  await assertFails(
+    bobDb
+      .collection("qmzh_submissions")
+      .where("schoolCode", "==", "kuiken_2010")
+      .where("userId", "==", ALICE_UID)
+      .get()
+  );
+  await assertFails(
+    aliceDb.collection("qmzh_submissions").doc("qmzh_1").update({
+      reviewStatus: "approved",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(bobDb.collection("qmzh_submissions").doc("qmzh_1").delete());
+
+  // Verified Zavuch can list school submissions and update reviewStatus/comment
+  await assertSucceeds(
+    zavuchDb.collection("qmzh_submissions").where("schoolCode", "==", "kuiken_2010").get()
+  );
+  await assertSucceeds(
+    zavuchDb.collection("qmzh_submissions").doc("qmzh_1").update({
+      reviewStatus: "approved",
+      zavuchComment: "ҚМЖ талаптарға сай.",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Teacher can delete own submission
+  await assertSucceeds(aliceDb.collection("qmzh_submissions").doc("qmzh_1").delete());
+});

@@ -18,16 +18,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -79,9 +79,11 @@ import com.example.R
 import com.example.data.CommunityRepository
 import com.example.data.GoogleAuthHelper
 import com.example.data.NewsSocialRepository
+import com.example.data.QmzhCloudRepository
 import com.example.data.TeacherProfileHelper
 import com.example.model.KuikenGeoDefaults
 import com.example.model.MapPin
+import com.example.model.QmzhAccessHelper
 import com.example.model.SchoolLifeCategory
 import com.example.model.SchoolNewsItem
 import com.example.model.UserDirectoryEntry
@@ -105,8 +107,8 @@ import com.example.ui.screens.LocalPdfFileViewerScreen
 import com.example.ui.screens.NewsFeedScreen
 import com.example.ui.screens.NewsPostDetailScreen
 import com.example.ui.screens.PasswordRecoveryScreen
-import com.example.ui.screens.PortalBrowserScreen
 import com.example.ui.screens.ProfileAuthScreen
+import com.example.ui.screens.QmzhSubmitScreen
 import com.example.ui.screens.ScheduleScreen
 import com.example.ui.screens.SchoolLifeScreen
 import com.example.ui.screens.SchoolSearchScreen
@@ -118,10 +120,12 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.withContext
 
 private data class NavItemSpec(
@@ -182,6 +186,10 @@ fun KuikenApp(
   val cloudNonAdminPurgeDone by viewModel.cloudNonAdminPurgeDone.collectAsStateWithLifecycle()
   val iinMergeMessage by viewModel.iinMergeMessage.collectAsStateWithLifecycle()
   val kmzhScanState by viewModel.kmzhScanState.collectAsStateWithLifecycle()
+  val qmzhSubmissions by viewModel.qmzhSubmissions.collectAsStateWithLifecycle()
+  val qmzhVerifyState by viewModel.qmzhVerifyState.collectAsStateWithLifecycle()
+  val isZavuchAccount by viewModel.isZavuchAccount.collectAsStateWithLifecycle()
+  val isZavuchPanelUnlocked by viewModel.zavuchPanelUnlocked.collectAsStateWithLifecycle()
   val libraryLanguage by viewModel.libraryLanguage.collectAsStateWithLifecycle()
   val libraryGenre by viewModel.libraryGenre.collectAsStateWithLifecycle()
   val libraryBooksState by viewModel.libraryBooksState.collectAsStateWithLifecycle()
@@ -406,8 +414,8 @@ fun KuikenApp(
         NavItemSpec(
           destination = AppDestination.PORTAL,
           label = strings.navPortal,
-          selectedIcon = Icons.Filled.Public,
-          unselectedIcon = Icons.Outlined.Public,
+          selectedIcon = Icons.Filled.Assignment,
+          unselectedIcon = Icons.Outlined.Assignment,
           testTag = "nav_portal",
         ),
         NavItemSpec(
@@ -746,7 +754,13 @@ fun KuikenApp(
                 strings = strings,
                 currentUser = currentUser,
                 onSignOutAll = signOutAll,
-                onOpenPortal = { url -> viewModel.openPortalUrl(url) },
+                onOpenPortal = { url ->
+                  IntentHelpers.openUrlExternal(
+                    context = context,
+                    url = url.ifBlank { com.example.data.SchoolRepository.PORTAL_URL },
+                    errorMsg = strings.noAppError,
+                  )
+                },
                 onOpenNewsFeed = { viewModel.openNewsFeed() },
                 onOpenSchedule = { viewModel.selectDestination(AppDestination.SCHEDULE) },
                 onOpenSchoolLife = { cat -> viewModel.openSchoolLifeCategory(cat) },
@@ -819,7 +833,13 @@ fun KuikenApp(
                 onSelectShift = { shift -> viewModel.selectShift(shift) },
                 onSelectClass = { className -> viewModel.selectClass(className) },
                 onSelectWeekday = { idx -> viewModel.selectWeekday(idx) },
-                onOpenPortalTimetable = { url -> viewModel.openPortalUrl(url) },
+                onOpenPortalTimetable = { url ->
+                  IntentHelpers.openUrlExternal(
+                    context = context,
+                    url = url.ifBlank { com.example.data.SchoolRepository.PORTAL_URL },
+                    errorMsg = strings.noAppError,
+                  )
+                },
                 onSaveBellPeriod = { period -> viewModel.saveBellPeriod(period) },
                 onDeleteBellPeriod = { shift, num -> viewModel.deleteBellPeriod(shift, num) },
                 onResetSchedule = { viewModel.resetScheduleToDefault() },
@@ -844,7 +864,13 @@ fun KuikenApp(
                 onTeacherQueryChange = { teacherSearchQuery = it },
                 onSelectCategory = { cat -> viewModel.selectSchoolLifeCategory(cat) },
                 onQueryChange = { q -> viewModel.updateSchoolLifeQuery(q) },
-                onOpenPortalUrl = { url -> viewModel.openPortalUrl(url) },
+                onOpenPortalUrl = { url ->
+                  IntentHelpers.openUrlExternal(
+                    context = context,
+                    url = url.ifBlank { com.example.data.SchoolRepository.PORTAL_URL },
+                    errorMsg = strings.noAppError,
+                  )
+                },
                 onSelectWidgetTeacher = { tid -> viewModel.selectWidgetTeacher(tid) },
                 onSetRemindersEnabled = { enabled -> viewModel.setRemindersEnabled(enabled) },
                 onOpenTeacherProfile = { tid -> pushPage(FullScreenPage.TeacherProfile(tid)) },
@@ -889,18 +915,89 @@ fun KuikenApp(
                 },
                 onOpenLibrarySearch = { pushPage(FullScreenPage.LibraryBookSearch()) },
               )
-            AppDestination.PORTAL ->
-              PortalBrowserScreen(
-                uiState = uiState,
+            AppDestination.PORTAL -> {
+              val localReg = uiState.localRegistration?.takeIf { it.isLoggedIn }
+              val effectiveUid =
+                activeUserId.ifBlank { if (uiState.isAdmin) "local_admin" else "" }
+              val qmzhRoleLabel =
+                cloudProfile?.roleLabel?.takeIf { it.isNotBlank() }
+                  ?: localReg?.roleLabel
+              val qmzhLinkedTeacherId =
+                cloudProfile?.linkedTeacherId
+                  ?: localReg?.linkedTeacherId
+                  ?: uiState.personalTeacherByUser[effectiveUid]
+              val qmzhSubject =
+                cloudProfile?.teachingSubject?.takeIf { it.isNotBlank() }
+                  ?: localReg?.teachingSubject
+              val qmzhOwnerName =
+                cloudProfile?.fullName?.takeIf { it.isNotBlank() }
+                  ?: signedInGoogleUser?.displayName?.takeIf { it.isNotBlank() }
+                  ?: localReg?.fullName?.takeIf { it.isNotBlank() }
+                  ?: ""
+              val isTeacherAllowed =
+                isRegisteredUser &&
+                  QmzhAccessHelper.isTeacherAccount(
+                    roleLabel = qmzhRoleLabel,
+                    linkedTeacherId = qmzhLinkedTeacherId,
+                    teachingSubject = qmzhSubject,
+                    isAdmin = uiState.isAdmin || isVerifiedCloudAdmin,
+                  )
+              LaunchedEffect(signedInGoogleUser?.uid) {
+                val uid = signedInGoogleUser?.uid ?: return@LaunchedEffect
+                QmzhCloudRepository(context.applicationContext)
+                  .observeOwnSubmissions()
+                  .catch { error ->
+                    if (error is CancellationException) throw error
+                  }
+                  .collect { docs ->
+                    viewModel.syncQmzhCloudReviews(uid, docs)
+                  }
+              }
+              QmzhSubmitScreen(
+                isTeacherAllowed = isTeacherAllowed,
+                isRegisteredUser = isRegisteredUser,
+                ownerName = qmzhOwnerName,
+                activeUserId = effectiveUid,
+                availableClasses = remember(uiState.classSchedules) { uiState.classSchedules.map { it.className } },
+                submissions = qmzhSubmissions,
+                verifyState = qmzhVerifyState,
                 strings = strings,
+                onUploadDocument = { uri, overrideClass ->
+                  viewModel.verifyAndUploadQmzh(
+                    userId = effectiveUid,
+                    ownerName = qmzhOwnerName,
+                    sourceUri = uri,
+                    canSyncCloud = signedInGoogleUser != null,
+                    overrideClassName = overrideClass,
+                  )
+                },
+                onClearVerifyState = { viewModel.clearQmzhVerifyState() },
+                onOpenProfileAuthOrAccount = {
+                  fullScreenStack.removeAll { it is FullScreenPage.Profile }
+                  pushPage(FullScreenPage.Profile(0))
+                },
+                onOpenProfileFolders = {
+                  fullScreenStack.removeAll { it is FullScreenPage.Profile }
+                  pushPage(FullScreenPage.Profile(4))
+                },
+                onOpenLocalPdf = { path, title, sub ->
+                  pushPage(FullScreenPage.LocalPdfViewer(path, title, sub))
+                },
               )
+            }
             AppDestination.CONTACTS ->
               ContactsScreen(
                 uiState = uiState,
                 strings = strings,
                 onSetLanguage = { lang -> viewModel.setLanguage(lang) },
                 onSetTheme = { pref -> viewModel.setThemePreference(pref) },
-                onOpenPortalUrl = { url -> viewModel.openPortalUrl(url) },
+                onOpenPortalUrl = { url ->
+                  IntentHelpers.openUrlExternal(
+                    context = context,
+                    url = url.ifBlank { com.example.data.SchoolRepository.PORTAL_URL },
+                    errorMsg = strings.noAppError,
+                  )
+                },
                 onLoginLocal = { login, pass -> viewModel.loginLocal(login, pass) },
                 onClearLocalErrors = { viewModel.clearLocalErrors() },
                 onLogoutLocal = { viewModel.logoutLocal() },
@@ -942,6 +1039,25 @@ fun KuikenApp(
           is FullScreenPage.Profile -> {
             if (isRegisteredUser) {
               val effectiveUid = activeUserId.ifBlank { if (uiState.isAdmin) "local_admin" else "" }
+              var zavuchCloudDocs by remember { mutableStateOf<List<com.example.model.QmzhCloudDoc>>(emptyList()) }
+              var zavuchError by remember { mutableStateOf<String?>(null) }
+              LaunchedEffect(signedInGoogleUser?.uid, isVerifiedCloudAdmin, isZavuchPanelUnlocked) {
+                if (!isVerifiedCloudAdmin || !isZavuchPanelUnlocked || signedInGoogleUser == null) {
+                  zavuchCloudDocs = emptyList()
+                  zavuchError = null
+                  return@LaunchedEffect
+                }
+                zavuchError = null
+                QmzhCloudRepository(context.applicationContext)
+                  .observeAllSchoolSubmissions()
+                  .catch { error ->
+                    if (error is CancellationException) throw error
+                    zavuchError = error.localizedMessage ?: "Бұлттан оқу қатесі"
+                  }
+                  .collect { docs ->
+                    zavuchCloudDocs = docs
+                  }
+              }
               UserProfileScreen(
                 uiState = uiState,
                 currentUser = signedInGoogleUser,
@@ -1043,6 +1159,58 @@ fun KuikenApp(
                 onRemoveBookBookmark = { bookId -> viewModel.removeBookBookmark(bookId) },
                 onSelectPersonalTeacher = { tid -> viewModel.selectPersonalTeacher(effectiveUid, tid) },
                 onToggleLockScreenWidget = { enabled -> viewModel.setLockScreenWidgetEnabled(enabled) },
+                qmzhSubmissions = qmzhSubmissions,
+                onDeleteQmzhSubmission = { sub ->
+                  viewModel.deleteQmzhSubmission(
+                    submissionId = sub.id,
+                    syncedToCloud = sub.syncedToCloud,
+                    canSyncCloud = signedInGoogleUser != null,
+                  )
+                },
+                isZavuchAdmin = isVerifiedCloudAdmin,
+                isZavuchAccount = isZavuchAccount,
+                isZavuchUnlocked = isZavuchPanelUnlocked,
+                hasCloudZavuchAuth = isVerifiedCloudAdmin && signedInGoogleUser != null,
+                onUnlockZavuchPanel = { login, password ->
+                  viewModel.unlockZavuchPanel(login, password)
+                },
+                onLockZavuchPanel = { viewModel.lockZavuchPanel() },
+                zavuchCloudDocs = zavuchCloudDocs,
+                zavuchError = zavuchError,
+                onSubmitZavuchReview = { submissionId, status, comment ->
+                  viewModel.reviewSchoolQmzh(submissionId, status, comment) { res ->
+                    if (res.isSuccess) {
+                      android.widget.Toast.makeText(
+                        context,
+                        "Шешім сәтті сақталды",
+                        android.widget.Toast.LENGTH_SHORT,
+                      ).show()
+                    } else {
+                      android.widget.Toast.makeText(
+                        context,
+                        res.exceptionOrNull()?.localizedMessage ?: "Сақтау қатесі",
+                        android.widget.Toast.LENGTH_LONG,
+                      ).show()
+                    }
+                  }
+                },
+                onDeleteZavuchCloudDoc = { submissionId ->
+                  viewModel.deleteCloudQmzhAsZavuch(submissionId) { res ->
+                    if (res.isSuccess) {
+                      android.widget.Toast.makeText(
+                        context,
+                        "ҚМЖ базадан өшірілді",
+                        android.widget.Toast.LENGTH_SHORT,
+                      ).show()
+                    } else {
+                      android.widget.Toast.makeText(
+                        context,
+                        res.exceptionOrNull()?.localizedMessage ?: "Өшіру қатесі",
+                        android.widget.Toast.LENGTH_LONG,
+                      ).show()
+                    }
+                  }
+                },
                 onDismiss = ::popPage,
               )
             } else {

@@ -362,5 +362,77 @@ service cloud.firestore {
                        isValidId(commentId) &&
                        existing().userId == request.auth.uid;
     }
+
+    function isValidQmzhSubmission(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.schoolCode is string && data.schoolCode == 'kuiken_2010' &&
+             data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120 &&
+             data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120 &&
+             data.dateIso is string && data.dateIso.size() >= 1 && data.dateIso.size() <= 32 &&
+             data.className is string && data.className.size() <= 40 &&
+             data.subject is string && data.subject.size() <= 80 &&
+             data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 300 &&
+             data.learningObjective is string && data.learningObjective.size() >= 1 && data.learningObjective.size() <= 1000 &&
+             data.lessonObjective is string && data.lessonObjective.size() >= 1 && data.lessonObjective.size() <= 1000 &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+             data.mimeType is string && data.mimeType.size() <= 120 &&
+             data.fileExtension is string && (data.fileExtension == 'pdf' || data.fileExtension == 'docx' || data.fileExtension == 'doc') &&
+             data.aiVerified is bool &&
+             data.reviewStatus is string && (data.reviewStatus == 'pending' || data.reviewStatus == 'approved' || data.reviewStatus == 'needs_revision') &&
+             data.zavuchComment is string && data.zavuchComment.size() <= 1000;
+    }
+
+    // AI-verified ҚМЖ lesson plans submitted by teachers and reviewed by verified Zavuch/admin
+    match /qmzh_submissions/{submissionId} {
+      allow get: if isSignedIn() &&
+                    isValidId(submissionId) &&
+                    (existing().userId == request.auth.uid || isVerifiedAdminEmail());
+
+      allow list: if isSignedIn() &&
+                     existing().schoolCode == 'kuiken_2010' &&
+                     (existing().userId == request.auth.uid || isVerifiedAdminEmail());
+
+      allow create: if isSignedIn() &&
+                       isValidId(submissionId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'schoolCode', 'ownerName', 'teacherName',
+                         'dateIso', 'className', 'subject', 'topic',
+                         'learningObjective', 'lessonObjective', 'fileName',
+                         'mimeType', 'fileExtension', 'aiVerified',
+                         'reviewStatus', 'zavuchComment', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'schoolCode', 'ownerName', 'teacherName',
+                         'dateIso', 'className', 'subject', 'topic',
+                         'learningObjective', 'lessonObjective', 'fileName',
+                         'mimeType', 'fileExtension', 'aiVerified',
+                         'reviewStatus', 'zavuchComment', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().aiVerified == true &&
+                       incoming().reviewStatus == 'pending' &&
+                       incoming().zavuchComment == '' &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidQmzhSubmission(incoming());
+
+      allow update: if isVerifiedAdminEmail() &&
+                       isValidId(submissionId) &&
+                       isValidQmzhSubmission(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().schoolCode == existing().schoolCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'reviewStatus', 'zavuchComment', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(submissionId) &&
+                       (existing().userId == request.auth.uid || isVerifiedAdminEmail());
+    }
   }
 }

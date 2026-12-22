@@ -2800,6 +2800,146 @@ class SchoolLogicTest {
     assertFalse(lockContent.bigText.contains("[7А Алгебра (2-тоқсан)]"))
     assertTrue(lockContent.bigText.contains("Қауіпсіздік ережелері"))
   }
+
+  @Test
+  fun `qmzh docx parser, AI 5-field verification, teacher gate, and class folders work accurately`() {
+    // 1. Portal tab renamed to ҚМЖ
+    assertEquals("ҚМЖ", stringsFor(AppLanguage.KK).navPortal)
+    assertEquals("ҚМЖ", stringsFor(AppLanguage.RU).navPortal)
+
+    // 2. Teacher-only access gating
+    assertTrue(com.example.model.QmzhAccessHelper.isTeacherAccount("Мұғалім", null, ""))
+    assertTrue(com.example.model.QmzhAccessHelper.isTeacherAccount("Учитель математики", null, ""))
+    assertTrue(com.example.model.QmzhAccessHelper.isTeacherAccount("Қызметкер", 12, ""))
+    assertTrue(com.example.model.QmzhAccessHelper.isTeacherAccount("Қонақ", null, "Алгебра"))
+    assertTrue(com.example.model.QmzhAccessHelper.isTeacherAccount("Әкімшілік", null, "", isAdmin = true))
+    assertFalse(com.example.model.QmzhAccessHelper.isTeacherAccount("Оқушы", null, ""))
+    assertFalse(com.example.model.QmzhAccessHelper.isTeacherAccount("Ата-ана", null, ""))
+    assertFalse(com.example.model.QmzhAccessHelper.isTeacherAccount("", null, ""))
+
+    // 3. Supported file extensions
+    assertEquals("pdf", com.example.model.QmzhAccessHelper.normalizeFileExtension("lesson.PDF", null))
+    assertEquals("docx", com.example.model.QmzhAccessHelper.normalizeFileExtension("plan.docx", null))
+    assertEquals(
+      "docx",
+      com.example.model.QmzhAccessHelper.normalizeFileExtension(
+        "upload_file",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      ),
+    )
+    assertEquals("doc", com.example.model.QmzhAccessHelper.normalizeFileExtension("old.doc", null))
+    assertEquals("", com.example.model.QmzhAccessHelper.normalizeFileExtension("image.png", "image/png"))
+
+    // 4. Pure-JVM .docx ZIP + XML extraction (headers + table cells + entities)
+    val bos = java.io.ByteArrayOutputStream()
+    java.util.zip.ZipOutputStream(bos).use { zos ->
+      zos.putNextEntry(java.util.zip.ZipEntry("word/document.xml"))
+      val xml =
+        """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body>
+            <w:tbl>
+              <w:tr>
+                <w:tc><w:p><w:r><w:t>Педагогтің аты-жөні</w:t></w:r></w:p></w:tc>
+                <w:tc><w:p><w:r><w:t>Серікова Айгүл</w:t></w:r></w:p></w:tc>
+              </w:tr>
+              <w:tr>
+                <w:tc><w:p><w:r><w:t>Сабақ тақырыбы</w:t></w:r></w:p></w:tc>
+                <w:tc><w:p><w:r><w:t xml:space="preserve">Көпмүшелер &amp; теңдеулер</w:t></w:r></w:p></w:tc>
+              </w:tr>
+            </w:tbl>
+          </w:body>
+        </w:document>
+        """.trimIndent()
+      zos.write(xml.toByteArray(Charsets.UTF_8))
+      zos.closeEntry()
+    }
+    val extractedDocx =
+      com.example.data.QmzhDocumentVerifier.extractDocxTextFromStream(bos.toByteArray().inputStream())
+    assertTrue(extractedDocx.contains("Серікова Айгүл"))
+    assertTrue(extractedDocx.contains("Көпмүшелер & теңдеулер"))
+    assertTrue(extractedDocx.contains("|"))
+
+    // 5. AI verification JSON parser: valid 5-field doc passes
+    val validJson =
+      """
+      {
+        "isLessonPlan": true,
+        "className": "7А",
+        "subject": "Алгебра пәні",
+        "teacherName": {"valid": true, "value": "Серікова Айгүл", "error": ""},
+        "date": {"valid": true, "value": "22.12.2026", "error": ""},
+        "topic": {"valid": true, "value": "Көпмүшелерді көбейту", "error": ""},
+        "learningObjective": {"valid": true, "value": "7.2.1.8 көпмүшелерді көбейту", "error": ""},
+        "lessonObjective": {"valid": true, "value": "Көпмүшелерді көбейту ережесін меңгеру", "error": ""}
+      }
+      """.trimIndent()
+    val passRes = com.example.data.QmzhDocumentVerifier.parseVerificationJson(validJson)
+    assertTrue(passRes.isAllValid)
+    assertEquals(5, passRes.passedCount)
+    assertEquals("7 «А»", passRes.className)
+    assertEquals("Алгебра", passRes.subject)
+    assertEquals("2026-12-22", passRes.dateCheck.extractedValue)
+
+    // 6. Placeholder or missing fields strictly rejected
+    val invalidJson =
+      """
+      {
+        "isLessonPlan": true,
+        "className": "8 Б",
+        "subject": "Физика",
+        "teacherName": {"valid": true, "value": "_____", "error": ""},
+        "date": {"valid": false, "value": "", "error": "Күні жазылмаған."},
+        "topic": {"valid": true, "value": "Қысым", "error": ""},
+        "learningObjective": {"valid": true, "value": "7.3.1.2 қысымды есептеу", "error": ""},
+        "lessonObjective": {"valid": false, "value": "", "error": "Сабақ мақсаты жоқ."}
+      }
+      """.trimIndent()
+    val failRes = com.example.data.QmzhDocumentVerifier.parseVerificationJson(invalidJson)
+    assertFalse(failRes.isAllValid)
+    assertEquals(2, failRes.passedCount)
+    assertFalse(failRes.teacherNameCheck.valid)
+    assertFalse(failRes.dateCheck.valid)
+    assertFalse(failRes.lessonObjectiveCheck.valid)
+    assertEquals(3, failRes.errorMessages.size)
+
+    // 7. Serialization round-trip + class-folder grouping order (7 «А», 10 «Б», Unspecified)
+    val s1 =
+      com.example.model.QmzhSubmission(
+        id = "q_1",
+        userId = "u_t",
+        ownerName = "Айгүл",
+        teacherName = "Серікова Айгүл",
+        dateIso = "2026-12-22",
+        className = "10 «Б»",
+        subject = "Алгебра",
+        topic = "Туынды",
+        learningObjective = "10.4.1.1",
+        lessonObjective = "Туынды табу",
+        fileName = "t1.docx",
+        mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        fileExtension = "docx",
+        internalFilePath = "/tmp/t1.docx",
+        reviewStatus = com.example.model.QmzhReviewStatus.APPROVED,
+        zavuchComment = "Өте жақсы",
+        syncedToCloud = true,
+        createdAtMillis = 100L,
+        updatedAtMillis = 200L,
+      )
+    val s2 = s1.copy(id = "q_2", className = "7 «А»", topic = "Дәреже", reviewStatus = com.example.model.QmzhReviewStatus.PENDING)
+    val s3 = s1.copy(id = "q_3", className = "", topic = "Жалпы")
+
+    val json = com.example.model.QmzhSerialization.serializeSubmissions(listOf(s1, s2, s3))
+    val parsed = com.example.model.QmzhSerialization.parseSubmissions(json)
+    assertEquals(3, parsed.size)
+    assertEquals(com.example.model.QmzhReviewStatus.APPROVED, parsed[0].reviewStatus)
+    assertEquals("Өте жақсы", parsed[0].zavuchComment)
+    assertTrue(parsed[0].syncedToCloud)
+
+    val folders = com.example.model.QmzhSerialization.groupByClassFolder(parsed, "Сынып көрсетілмеген")
+    assertEquals(listOf("7 «А»", "10 «Б»", "Сынып көрсетілмеген"), folders.map { it.first })
+  }
 }
 
 

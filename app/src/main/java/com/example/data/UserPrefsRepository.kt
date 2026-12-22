@@ -23,6 +23,10 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.model.PersonalLessonSwapOverride
 import com.example.model.PersonalTempLesson
+import com.example.model.QmzhAccessHelper
+import com.example.model.QmzhReviewStatus
+import com.example.model.QmzhSerialization
+import com.example.model.QmzhSubmission
 import com.example.model.ShortTermPlanItem
 import com.example.model.TestAttemptRecord
 import com.example.model.TestWrongQuestionRecord
@@ -72,6 +76,26 @@ class UserPrefsRepository(private val context: Context) {
     private const val ADMIN_PASSWORD_SHA256 =
       "c69f2271d0da4b51de5d44c732864046a14f2ecdef8157aa3e6a724d1b709d03"
 
+    const val ZAVUCH_USER_ID = "local_zavuch"
+    const val ZAVUCH_LOGIN = "zavuch@admin"
+    private const val ZAVUCH_PASSWORD_SHA256 =
+      "ad29b9975e2eb7322dcf18ea38f4a7483b5f91b345ef56c1e28456927571f034"
+
+    fun verifyZavuchCredentials(login: String, rawPassword: String): Boolean {
+      val cleanLogin = login.trim().lowercase()
+      val cleanPass = rawPassword.trim()
+      if (cleanLogin != ZAVUCH_LOGIN.lowercase() || cleanPass.isEmpty()) return false
+      val input = "$cleanLogin:$cleanPass"
+      val computedHex =
+        MessageDigest.getInstance("SHA-256")
+          .digest(input.toByteArray(Charsets.UTF_8))
+          .joinToString("") { "%02x".format(it) }
+      return MessageDigest.isEqual(
+        computedHex.toByteArray(Charsets.UTF_8),
+        ZAVUCH_PASSWORD_SHA256.toByteArray(Charsets.UTF_8),
+      )
+    }
+
     private fun builtInAdminRecord(isLoggedIn: Boolean): LocalRegistrationRecord =
       LocalRegistrationRecord(
         userId = ADMIN_USER_ID,
@@ -86,6 +110,22 @@ class UserPrefsRepository(private val context: Context) {
         longitude = KuikenGeoDefaults.SCHOOL_LNG,
         isLoggedIn = isLoggedIn,
         isAdmin = true,
+      )
+
+    private fun builtInZavuchRecord(isLoggedIn: Boolean): LocalRegistrationRecord =
+      LocalRegistrationRecord(
+        userId = ZAVUCH_USER_ID,
+        fullName = "Оқу ісі меңгерушісі (Завуч)",
+        phone = "+7 (729) 325-07-34",
+        login = ZAVUCH_LOGIN,
+        passwordHash = ZAVUCH_PASSWORD_SHA256,
+        email = ZAVUCH_LOGIN,
+        roleLabel = "Завуч",
+        areaName = "Шағырлы көшесі (Мектеп маңы)",
+        latitude = KuikenGeoDefaults.SCHOOL_LAT,
+        longitude = KuikenGeoDefaults.SCHOOL_LNG,
+        isLoggedIn = isLoggedIn,
+        isAdmin = false,
       )
 
     fun normalizePhone(raw: String): String {
@@ -120,10 +160,20 @@ class UserPrefsRepository(private val context: Context) {
       identifier: String,
     ): LocalRegistrationRecord? {
       val clean = identifier.trim()
-      if (clean.isBlank() || clean.equals(ADMIN_LOGIN, ignoreCase = true)) return null
+      if (clean.isBlank() ||
+        clean.equals(ADMIN_LOGIN, ignoreCase = true) ||
+        clean.equals(ZAVUCH_LOGIN, ignoreCase = true)
+      ) {
+        return null
+      }
       val normPhone = normalizePhone(clean)
       return accounts.firstOrNull { acc ->
-        if (acc.userId == ADMIN_USER_ID || acc.isAdmin || acc.login.equals(ADMIN_LOGIN, ignoreCase = true)) {
+        if (acc.userId == ADMIN_USER_ID ||
+          acc.userId == ZAVUCH_USER_ID ||
+          acc.isAdmin ||
+          acc.login.equals(ADMIN_LOGIN, ignoreCase = true) ||
+          acc.login.equals(ZAVUCH_LOGIN, ignoreCase = true)
+        ) {
           return@firstOrNull false
         }
         acc.login.equals(clean, ignoreCase = true) ||
@@ -311,6 +361,7 @@ class UserPrefsRepository(private val context: Context) {
     val KMZH_PLANS_JSON = stringPreferencesKey("kmzh_plans_json")
     val PERSONAL_TEACHER_MAP_JSON = stringPreferencesKey("personal_teacher_by_user_json")
     val LOCK_SCREEN_DAY_OFFSET = intPreferencesKey("lock_screen_day_offset")
+    val QMZH_SUBMISSIONS_JSON = stringPreferencesKey("qmzh_submissions_json")
   }
 
   val languageFlow: Flow<AppLanguage> =
@@ -348,6 +399,9 @@ class UserPrefsRepository(private val context: Context) {
         if (activeUid == ADMIN_USER_ID) {
           return@map builtInAdminRecord(isLoggedIn = true)
         }
+        if (activeUid == ZAVUCH_USER_ID) {
+          return@map builtInZavuchRecord(isLoggedIn = true)
+        }
         if (prefs[Keys.NON_ADMIN_PURGE_V1] != true) {
           return@map null
         }
@@ -362,6 +416,9 @@ class UserPrefsRepository(private val context: Context) {
 
   val isAdminFlow: Flow<Boolean> =
     context.dataStore.data.map { prefs -> prefs[Keys.ACTIVE_LOCAL_UID] == ADMIN_USER_ID }
+
+  val isZavuchAccountFlow: Flow<Boolean> =
+    context.dataStore.data.map { prefs -> prefs[Keys.ACTIVE_LOCAL_UID] == ZAVUCH_USER_ID }
 
   val isCloudNonAdminPurgeDoneFlow: Flow<Boolean> =
     context.dataStore.data.map { prefs -> prefs[Keys.CLOUD_NON_ADMIN_PURGE_V1] == true }
@@ -445,6 +502,11 @@ class UserPrefsRepository(private val context: Context) {
 
   val lockScreenDayOffsetFlow: Flow<Int> =
     context.dataStore.data.map { prefs -> prefs[Keys.LOCK_SCREEN_DAY_OFFSET] ?: 0 }
+
+  val qmzhSubmissionsFlow: Flow<List<QmzhSubmission>> =
+    context.dataStore.data
+      .map { prefs -> QmzhSerialization.parseSubmissions(prefs[Keys.QMZH_SUBMISSIONS_JSON]) }
+      .flowOn(Dispatchers.Default)
 
   suspend fun setLanguage(language: AppLanguage) {
     context.dataStore.edit { prefs -> prefs[Keys.LANGUAGE] = language.code }
@@ -565,7 +627,9 @@ class UserPrefsRepository(private val context: Context) {
     val cleanEmail = email.trim()
     val normPhone = normalizePhone(phone)
     val cleanIin = TeacherProfileHelper.normalizeIin(iin)
-    if (cleanLogin.equals(ADMIN_LOGIN, ignoreCase = true)) {
+    if (cleanLogin.equals(ADMIN_LOGIN, ignoreCase = true) ||
+      cleanLogin.equals(ZAVUCH_LOGIN, ignoreCase = true)
+    ) {
       return Result.failure(IllegalArgumentException("RESERVED_ADMIN_LOGIN"))
     }
     val existingList = allLocalAccountsFlow.first().toMutableList()
@@ -889,6 +953,13 @@ class UserPrefsRepository(private val context: Context) {
       }
       return false
     }
+    if (cleanLogin.equals(ZAVUCH_LOGIN, ignoreCase = true)) {
+      if (verifyZavuchCredentials(cleanLogin, cleanPass)) {
+        context.dataStore.edit { prefs -> prefs[Keys.ACTIVE_LOCAL_UID] = ZAVUCH_USER_ID }
+        return true
+      }
+      return false
+    }
 
     val accounts = allLocalAccountsFlow.first()
     val matched =
@@ -913,7 +984,7 @@ class UserPrefsRepository(private val context: Context) {
     newRawPassword: String,
   ): Result<LocalRegistrationRecord> {
     val cleanPass = newRawPassword.trim()
-    if (userId == ADMIN_USER_ID || cleanPass.length < 4) {
+    if (userId == ADMIN_USER_ID || userId == ZAVUCH_USER_ID || cleanPass.length < 4) {
       return Result.failure(IllegalArgumentException("Cannot reset password"))
     }
     val existingList = allLocalAccountsFlow.first().toMutableList()
@@ -922,7 +993,10 @@ class UserPrefsRepository(private val context: Context) {
       return Result.failure(IllegalArgumentException("Account not found"))
     }
     val existing = existingList[targetIdx]
-    if (existing.isAdmin || existing.login.equals(ADMIN_LOGIN, ignoreCase = true)) {
+    if (existing.isAdmin ||
+      existing.login.equals(ADMIN_LOGIN, ignoreCase = true) ||
+      existing.login.equals(ZAVUCH_LOGIN, ignoreCase = true)
+    ) {
       return Result.failure(IllegalArgumentException("Admin password reset disallowed"))
     }
     val now = System.currentTimeMillis()
@@ -949,7 +1023,7 @@ class UserPrefsRepository(private val context: Context) {
   ): Result<LocalRegistrationRecord> {
     val cleanCurrent = currentRawPassword.trim()
     val cleanNew = newRawPassword.trim()
-    if (userId == ADMIN_USER_ID || cleanNew.length < 4) {
+    if (userId == ADMIN_USER_ID || userId == ZAVUCH_USER_ID || cleanNew.length < 4) {
       return Result.failure(IllegalArgumentException("INVALID_NEW_PASSWORD"))
     }
     val existingList = allLocalAccountsFlow.first().toMutableList()
@@ -958,7 +1032,10 @@ class UserPrefsRepository(private val context: Context) {
       return Result.failure(IllegalArgumentException("ACCOUNT_NOT_FOUND"))
     }
     val existing = existingList[targetIdx]
-    if (existing.isAdmin || existing.login.equals(ADMIN_LOGIN, ignoreCase = true)) {
+    if (existing.isAdmin ||
+      existing.login.equals(ADMIN_LOGIN, ignoreCase = true) ||
+      existing.login.equals(ZAVUCH_LOGIN, ignoreCase = true)
+    ) {
       return Result.failure(IllegalArgumentException("ADMIN_DISALLOWED"))
     }
     if (existing.passwordHash != hashPassword(existing.login, cleanCurrent)) {
@@ -1238,6 +1315,102 @@ class UserPrefsRepository(private val context: Context) {
         displayName to outFile.absolutePath
       }
     }
+
+  suspend fun copyQmzhFileToInternalStorage(
+    submissionId: String,
+    sourceUri: Uri,
+  ): Result<Triple<String, String, String>> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val cr = context.contentResolver
+        val rawMime = cr.getType(sourceUri)?.trim().orEmpty()
+        var displayName = ""
+        cr.query(sourceUri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+          if (cursor.moveToFirst()) {
+            val colIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (colIdx >= 0) {
+              displayName = cursor.getString(colIdx)?.trim().orEmpty()
+            }
+          }
+        }
+        val ext = QmzhAccessHelper.normalizeFileExtension(displayName, rawMime)
+        if (ext.isBlank()) {
+          error("Тек PDF, .docx немесе .doc форматтары қабылданады.")
+        }
+        val finalName =
+          displayName.ifBlank { "qmzh_${submissionId}.$ext" }.let { n ->
+            if (n.lowercase().endsWith(".$ext")) n else "$n.$ext"
+          }
+        val dir = File(context.filesDir, "qmzh_docs").apply { mkdirs() }
+        val safeId =
+          submissionId.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.ifBlank {
+            "qmzh_${System.currentTimeMillis()}"
+          }
+        val outFile = File(dir, "${safeId}.$ext")
+        cr.openInputStream(sourceUri)?.use { input ->
+          outFile.outputStream().use { output -> input.copyTo(output) }
+        } ?: error("Құжатты оқу мүмкін болмады.")
+        if (!outFile.exists() || outFile.length() == 0L) {
+          runCatching { outFile.delete() }
+          error("Таңдалған файл бос.")
+        }
+        // Returns Triple(displayName, internalFilePath, extension)
+        Triple(finalName, outFile.absolutePath, ext)
+      }
+    }
+
+  suspend fun upsertQmzhSubmission(submission: QmzhSubmission) {
+    context.dataStore.edit { prefs ->
+      val current = QmzhSerialization.parseSubmissions(prefs[Keys.QMZH_SUBMISSIONS_JSON]).toMutableList()
+      val existingIdx = current.indexOfFirst { it.id == submission.id }
+      if (existingIdx >= 0) {
+        current[existingIdx] = submission
+      } else {
+        current.add(0, submission)
+      }
+      prefs[Keys.QMZH_SUBMISSIONS_JSON] = QmzhSerialization.serializeSubmissions(current)
+    }
+  }
+
+  suspend fun deleteQmzhSubmission(submissionId: String): QmzhSubmission? {
+    var removed: QmzhSubmission? = null
+    context.dataStore.edit { prefs ->
+      val current = QmzhSerialization.parseSubmissions(prefs[Keys.QMZH_SUBMISSIONS_JSON])
+      removed = current.firstOrNull { it.id == submissionId }
+      val remaining = current.filterNot { it.id == submissionId }
+      prefs[Keys.QMZH_SUBMISSIONS_JSON] = QmzhSerialization.serializeSubmissions(remaining)
+    }
+    removed?.internalFilePath?.takeIf { it.isNotBlank() }?.let { path ->
+      withContext(Dispatchers.IO) { runCatching { File(path).delete() } }
+    }
+    return removed
+  }
+
+  suspend fun mergeQmzhCloudReviews(userId: String, cloudUpdates: Map<String, Pair<QmzhReviewStatus, String>>) {
+    if (userId.isBlank() || cloudUpdates.isEmpty()) return
+    context.dataStore.edit { prefs ->
+      val current = QmzhSerialization.parseSubmissions(prefs[Keys.QMZH_SUBMISSIONS_JSON])
+      var changed = false
+      val merged =
+        current.map { item ->
+          val cloudPair = cloudUpdates[item.id]
+          if (item.userId == userId && cloudPair != null) {
+            val (status, comment) = cloudPair
+            if (item.reviewStatus != status || item.zavuchComment != comment || !item.syncedToCloud) {
+              changed = true
+              item.copy(reviewStatus = status, zavuchComment = comment, syncedToCloud = true)
+            } else {
+              item
+            }
+          } else {
+            item
+          }
+        }
+      if (changed) {
+        prefs[Keys.QMZH_SUBMISSIONS_JSON] = QmzhSerialization.serializeSubmissions(merged)
+      }
+    }
+  }
 
   suspend fun logoutLocal() {
     context.dataStore.edit { prefs ->

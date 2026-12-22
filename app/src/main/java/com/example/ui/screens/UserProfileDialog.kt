@@ -87,6 +87,9 @@ import com.example.data.MergedPersonalLesson
 import com.example.data.PersonalScheduleHelper
 import com.example.data.TeacherProfileHelper
 import com.example.model.GoogleBookItem
+import com.example.model.QmzhCloudDoc
+import com.example.model.QmzhReviewStatus
+import com.example.model.QmzhSubmission
 import com.example.model.RegistrationFormInput
 import com.example.model.UserBookLibraryData
 import com.example.model.UserRegistration
@@ -164,6 +167,18 @@ fun UserProfileScreen(
   onRemoveBookBookmark: (String) -> Unit = {},
   onSelectPersonalTeacher: (Int?) -> Unit = {},
   onToggleLockScreenWidget: (Boolean) -> Unit = {},
+  qmzhSubmissions: List<QmzhSubmission> = emptyList(),
+  onDeleteQmzhSubmission: (QmzhSubmission) -> Unit = {},
+  isZavuchAdmin: Boolean = false,
+  isZavuchAccount: Boolean = false,
+  isZavuchUnlocked: Boolean = false,
+  hasCloudZavuchAuth: Boolean = false,
+  onUnlockZavuchPanel: (login: String, password: String) -> Boolean = { _, _ -> false },
+  onLockZavuchPanel: () -> Unit = {},
+  zavuchCloudDocs: List<QmzhCloudDoc> = emptyList(),
+  zavuchError: String? = null,
+  onSubmitZavuchReview: (submissionId: String, status: QmzhReviewStatus, comment: String) -> Unit = { _, _, _ -> },
+  onDeleteZavuchCloudDoc: (submissionId: String) -> Unit = {},
   onDismiss: () -> Unit,
 ) {
   DisposableEffect(Unit) {
@@ -173,7 +188,7 @@ fun UserProfileScreen(
     }
   }
 
-  var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 5)) }
+  var selectedTab by rememberSaveable(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 6)) }
   val localReg = uiState.localRegistration?.takeIf { it.isLoggedIn }
   val isLocalEditableAccount = localReg != null && !uiState.isAdmin
 
@@ -371,9 +386,26 @@ fun UserProfileScreen(
           )
         }
         item(key = "tab_4") {
+          val qmzhCount =
+            remember(qmzhSubmissions, activeUserId) {
+              if (activeUserId.isBlank()) 0
+              else qmzhSubmissions.count { it.userId == activeUserId }
+            }
+          val qmzhTabLabel =
+            if (qmzhCount > 0) "${strings.planner.profileTabQmzh} ($qmzhCount)"
+            else strings.planner.profileTabQmzh
           FilterChip(
             selected = selectedTab == 4,
             onClick = { selectedTab = 4 },
+            colors = chipColors,
+            label = { Text(qmzhTabLabel, maxLines = 1, softWrap = false) },
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_qmzh"),
+          )
+        }
+        item(key = "tab_5") {
+          FilterChip(
+            selected = selectedTab == 5,
+            onClick = { selectedTab = 5 },
             colors = chipColors,
             label = {
               Text(strings.profileTabResults(userResultsCount), maxLines = 1, softWrap = false)
@@ -381,7 +413,7 @@ fun UserProfileScreen(
             modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_results"),
           )
         }
-        item(key = "tab_5") {
+        item(key = "tab_6") {
           val libCount =
             userBookLibraryData.favorites.size +
               userBookLibraryData.bookmarks.size +
@@ -390,8 +422,8 @@ fun UserProfileScreen(
             if (libCount > 0) "${strings.profileTabLibrary} ($libCount)"
             else strings.profileTabLibrary
           FilterChip(
-            selected = selectedTab == 5,
-            onClick = { selectedTab = 5 },
+            selected = selectedTab == 6,
+            onClick = { selectedTab = 6 },
             colors = chipColors,
             label = { Text(tabLabel, maxLines = 1, softWrap = false) },
             modifier = Modifier.minimumInteractiveComponentSize().testTag("tab_profile_library"),
@@ -516,6 +548,26 @@ fun UserProfileScreen(
           )
         }
         4 -> {
+          QmzhFoldersProfileTabContent(
+            activeUserId = activeUserId,
+            submissions = qmzhSubmissions,
+            strings = strings,
+            onDeleteSubmission = onDeleteQmzhSubmission,
+            onOpenLocalPdf = onOpenLocalPdf,
+            isZavuchAdmin = isZavuchAdmin,
+            isZavuchAccount = isZavuchAccount,
+            isZavuchUnlocked = isZavuchUnlocked,
+            hasCloudZavuchAuth = hasCloudZavuchAuth,
+            onUnlockZavuchPanel = onUnlockZavuchPanel,
+            onLockZavuchPanel = onLockZavuchPanel,
+            zavuchCloudDocs = zavuchCloudDocs,
+            zavuchError = zavuchError,
+            onSubmitZavuchReview = onSubmitZavuchReview,
+            onDeleteZavuchCloudDoc = onDeleteZavuchCloudDoc,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+          )
+        }
+        5 -> {
           Box(
             modifier =
               Modifier.fillMaxWidth()
