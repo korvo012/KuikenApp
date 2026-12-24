@@ -91,6 +91,10 @@ data class QmzhSubmission(
   val syncedToCloud: Boolean = false,
   val createdAtMillis: Long = 0L,
   val updatedAtMillis: Long = 0L,
+  val pdfFilePath: String = "",
+  val trashed: Boolean = false,
+  val trashedAtMillis: Long = 0L,
+  val trashedBy: String = "",
 )
 
 @Keep
@@ -113,6 +117,11 @@ data class QmzhCloudDoc(
   val aiVerified: Boolean = true,
   val reviewStatus: String = QmzhReviewStatus.PENDING.key,
   val zavuchComment: String = "",
+  val pdfBase64: String = "",
+  val pdfFileName: String = "",
+  val trashed: Boolean = false,
+  val trashedAt: Timestamp? = null,
+  val trashedBy: String = "",
   val createdAt: Timestamp? = null,
   val updatedAt: Timestamp? = null,
 )
@@ -144,7 +153,21 @@ sealed interface QmzhVerifyUiState {
 
 object QmzhAccessHelper {
   private val TEACHER_ROLE_KEYWORDS =
-    listOf("мұғалім", "мугалим", "учител", "педагог", "завуч", "орынбасар", "директор", "teacher")
+    listOf(
+      "мұғалім",
+      "мугалим",
+      "учител",
+      "педагог",
+      "сынып жетекші",
+      "классн",
+      "тәлімгер",
+      "әкімші",
+      "админ",
+      "завуч",
+      "орынбасар",
+      "директор",
+      "teacher",
+    )
 
   fun isTeacherAccount(
     roleLabel: String?,
@@ -234,6 +257,10 @@ object QmzhSerialization {
       sb.append(",\"syncedToCloud\":").append(if (item.syncedToCloud) "true" else "false")
       sb.append(",\"createdAtMillis\":").append(item.createdAtMillis)
       sb.append(",\"updatedAtMillis\":").append(item.updatedAtMillis)
+      appendStringField(sb, "pdfFilePath", item.pdfFilePath)
+      sb.append(",\"trashed\":").append(if (item.trashed) "true" else "false")
+      sb.append(",\"trashedAtMillis\":").append(item.trashedAtMillis)
+      appendStringField(sb, "trashedBy", item.trashedBy)
       sb.append('}')
     }
     sb.append(']')
@@ -270,6 +297,10 @@ object QmzhSerialization {
           syncedToCloud = (obj["syncedToCloud"] as? Boolean) ?: false,
           createdAtMillis = (obj["createdAtMillis"] as? Number)?.toLong() ?: 0L,
           updatedAtMillis = (obj["updatedAtMillis"] as? Number)?.toLong() ?: 0L,
+          pdfFilePath = (obj["pdfFilePath"] as? String).orEmpty(),
+          trashed = (obj["trashed"] as? Boolean) ?: false,
+          trashedAtMillis = (obj["trashedAtMillis"] as? Number)?.toLong() ?: 0L,
+          trashedBy = (obj["trashedBy"] as? String).orEmpty(),
         )
       }
     }.getOrDefault(emptyList())

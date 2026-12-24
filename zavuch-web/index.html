@@ -45,6 +45,13 @@
       </p>
     </section>
 
+    <!-- Loading state while persisted Firebase session restores -->
+    <section class="panel auth-panel" id="authLoadingPanel" hidden>
+      <div class="auth-icon" aria-hidden="true">⏳</div>
+      <h2>Сессия тексерілуде...</h2>
+      <p>Бұлттық аккаунт автоматты түрде қалпына келтірілуде.</p>
+    </section>
+
     <!-- Step 1: Separate Zavuch credential login -->
     <section class="panel auth-panel" id="authPanel">
       <div class="auth-icon" aria-hidden="true">🔐</div>
@@ -164,7 +171,7 @@
             <select id="filterStatus">
               <option value="">Барлығы</option>
               <option value="pending">Тексеруде</option>
-              <option value="approved">Қабылданды</option>
+              <option value="approved">Тексерілді ✓</option>
               <option value="needs_revision">Ескерту бар</option>
             </select>
           </label>
@@ -179,8 +186,14 @@
             <button type="button" class="tab-btn active" id="tabTable" role="tab" aria-selected="true">
               Кесте
             </button>
+            <button type="button" class="tab-btn" id="tabSchedule" role="tab" aria-selected="false">
+              Сабақ кестесі
+            </button>
             <button type="button" class="tab-btn" id="tabFolders" role="tab" aria-selected="false">
               Сынып папкалары
+            </button>
+            <button type="button" class="tab-btn" id="tabTrash" role="tab" aria-selected="false">
+              Себет (<span id="trashCountBadge">0</span>)
             </button>
           </div>
           <div class="toolbar-right">
@@ -229,6 +242,56 @@
           <p>Сынып папкалары бос.</p>
         </div>
       </div>
+
+      <!-- Daily school schedule view (mirrors app class_schedules.json + substitutions + clickable ҚМЖ) -->
+      <div id="scheduleView" hidden>
+        <div class="schedule-controls">
+          <div class="day-chips" id="scheduleDayChips" role="group" aria-label="Апта күні"></div>
+          <div class="schedule-filters-row">
+            <label class="field">
+              <span>Сабақ күні</span>
+              <input type="date" id="scheduleDateInput" />
+            </label>
+            <label class="field">
+              <span>Ауысым</span>
+              <select id="scheduleShiftSelect">
+                <option value="">Барлық ауысым</option>
+                <option value="1">1-ауысым</option>
+                <option value="2">2-ауысым</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Сынып</span>
+              <select id="scheduleClassSelect">
+                <option value="">Барлық сыныптар</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Мұғалім / пән</span>
+              <input type="search" id="scheduleSearchInput" placeholder="Іздеу..." />
+            </label>
+          </div>
+        </div>
+        <p class="storage-note" id="scheduleMetaNote">
+          ҚМЖ салынған пәнді басып PDF нұсқасын бірден ашуға болады. Қаралып, қабылданған сабақтардың тұсында <strong>✓</strong> белгісі тұрады.
+        </p>
+        <div class="schedule-classes-grid" id="scheduleClassesGrid"></div>
+        <div class="empty-state" id="scheduleEmpty" hidden>
+          <p>Таңдалған сүзгі бойынша сабақ табылмады.</p>
+        </div>
+      </div>
+
+      <!-- Trash view (soft-deleted items only; NO empty trash / permanent delete button) -->
+      <div id="trashView" hidden>
+        <div class="trash-notice">
+          <strong>Себет:</strong> Жойылған ҚМЖ құжаттары осында сақталады және біржола өшірілмейді.
+          Қажет болса кез келген уақытта <strong>«Қалпына келтіру»</strong> батырмасы арқылы қайтара аласыз.
+        </div>
+        <div class="folder-items-list" id="trashList"></div>
+        <div class="empty-state" id="trashEmpty" hidden>
+          <p>Себет бос.</p>
+        </div>
+      </div>
     </section>
   </main>
 
@@ -274,16 +337,27 @@
           <span class="chip chip-ai" id="mAiBadge">ЖИ тексерген ✓</span>
         </div>
 
-        <p class="storage-note">
-          Ескерту: қазір мобильді қосымшадан ЖИ тексерген барлық мәтін деректері мен файл атауы синхрондалады. Түпнұсқа PDF/Word файлы мұғалімнің құрылғысында сақталады.
+        <div class="pdf-toolbar" id="pdfToolbar">
+          <button type="button" class="btn btn-primary btn-sm" id="btnTogglePdf">📄 PDF ашу</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btnDownloadPdf">PDF жүктеу</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btnOpenPdfTab">Жаңа қойындыда</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btnPrintPdfFallback" hidden>PDF есеп (басып шығару)</button>
+        </div>
+
+        <p class="storage-note" id="mPdfStatusNote">
+          Барлық жүктелген ҚМЖ (PDF және Word) осы жерде PDF форматында ашылады.
         </p>
+
+        <div class="pdf-preview-wrap" id="pdfPreviewWrap" hidden>
+          <iframe id="pdfPreviewFrame" class="pdf-preview-frame" title="ҚМЖ PDF құжаты"></iframe>
+        </div>
 
         <div class="review-form">
           <label class="field">
             <span>Завуч шешімі</span>
             <select id="mReviewStatus">
               <option value="pending">Тексеруде</option>
-              <option value="approved">Қабылданды</option>
+              <option value="approved">Тексерілді ✓ (Қабылданды)</option>
               <option value="needs_revision">Ескерту бар (түзету керек)</option>
             </select>
           </label>
@@ -298,10 +372,44 @@
       </div>
 
       <div class="modal-footer">
-        <button type="button" class="btn btn-danger-ghost" id="btnDeleteSubmission">Өшіру</button>
+        <button type="button" class="btn btn-danger-ghost" id="btnDeleteSubmission">Себетке салу</button>
+        <button type="button" class="btn btn-restore" id="btnRestoreSubmission" hidden>Қалпына келтіру</button>
         <div class="modal-footer-right">
           <button type="button" class="btn btn-outline" id="btnCancelModal">Жабу</button>
           <button type="button" class="btn btn-primary" id="btnSaveReview">Шешімді сақтау</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Substitution (Замен / Ауыстыру) modal -->
+  <div class="modal-backdrop" id="swapModal" hidden role="dialog" aria-modal="true" aria-labelledby="swapModalTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow" id="swapModalMeta">—</span>
+          <h2 id="swapModalTitle">Замен / Ауыстыру</h2>
+        </div>
+        <button type="button" class="icon-close" id="btnCloseSwapModal" aria-label="Жабу">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="storage-note" id="swapOriginalTeacher">Негізгі мұғалім: —</p>
+        <label class="field">
+          <span>Ауыстыратын мұғалім (тізімнен таңдаңыз)</span>
+          <select id="swapTeacherSelect">
+            <option value="">— Таңдаңыз —</option>
+          </select>
+        </label>
+        <label class="field" style="margin-top: 10px;">
+          <span>Немесе атын қолмен жазыңыз</span>
+          <input type="text" id="swapCustomTeacher" maxlength="80" placeholder="Мысалы: Айжанова А" />
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-danger-ghost" id="btnClearSwap" hidden>Заменді алып тастау</button>
+        <div class="modal-footer-right">
+          <button type="button" class="btn btn-outline" id="btnCancelSwap">Жабу</button>
+          <button type="button" class="btn btn-primary" id="btnSaveSwap">Сақтау</button>
         </div>
       </div>
     </div>

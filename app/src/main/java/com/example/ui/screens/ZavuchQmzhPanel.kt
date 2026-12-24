@@ -24,7 +24,9 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.RateReview
+import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -58,11 +60,16 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.widget.Toast
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.example.data.QmzhPdfExporter
 import com.example.data.UserPrefsRepository
 import com.example.model.QmzhCloudDoc
 import com.example.model.QmzhReviewStatus
 import com.example.ui.AppStrings
+import kotlinx.coroutines.launch
 
 @Composable
 fun ZavuchLoginGate(
@@ -186,35 +193,48 @@ fun ZavuchQmzhPanelContent(
   strings: AppStrings,
   onSubmitReview: (submissionId: String, status: QmzhReviewStatus, comment: String) -> Unit,
   onDeleteDoc: (submissionId: String) -> Unit,
+  onRestoreDoc: (submissionId: String) -> Unit = {},
+  onOpenLocalPdf: (filePath: String, title: String, subtitle: String) -> Unit = { _, _, _ -> },
   onLockPanel: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   val p = strings.planner
   var searchQuery by rememberSaveable { mutableStateOf("") }
   var selectedStatusKey by rememberSaveable { mutableStateOf("all") }
   var activeDoc by remember { mutableStateOf<QmzhCloudDoc?>(null) }
   var pendingDeleteDoc by remember { mutableStateOf<QmzhCloudDoc?>(null) }
 
-  val totalCount = cloudDocs.size
+  val activeDocs = remember(cloudDocs) { cloudDocs.filter { !it.trashed } }
+  val trashedDocs = remember(cloudDocs) { cloudDocs.filter { it.trashed } }
+
+  val totalCount = activeDocs.size
   val pendingCount =
-    remember(cloudDocs) {
-      cloudDocs.count { QmzhReviewStatus.fromKey(it.reviewStatus) == QmzhReviewStatus.PENDING }
+    remember(activeDocs) {
+      activeDocs.count { QmzhReviewStatus.fromKey(it.reviewStatus) == QmzhReviewStatus.PENDING }
     }
   val approvedCount =
-    remember(cloudDocs) {
-      cloudDocs.count { QmzhReviewStatus.fromKey(it.reviewStatus) == QmzhReviewStatus.APPROVED }
+    remember(activeDocs) {
+      activeDocs.count { QmzhReviewStatus.fromKey(it.reviewStatus) == QmzhReviewStatus.APPROVED }
     }
   val revisionCount =
-    remember(cloudDocs) {
-      cloudDocs.count { QmzhReviewStatus.fromKey(it.reviewStatus) == QmzhReviewStatus.NEEDS_REVISION }
+    remember(activeDocs) {
+      activeDocs.count { QmzhReviewStatus.fromKey(it.reviewStatus) == QmzhReviewStatus.NEEDS_REVISION }
     }
+  val trashCount = trashedDocs.size
 
+  val isTrashMode = selectedStatusKey == "trash"
   val filteredDocs =
-    remember(cloudDocs, searchQuery, selectedStatusKey) {
+    remember(activeDocs, trashedDocs, searchQuery, selectedStatusKey) {
       val q = searchQuery.trim().lowercase()
-      cloudDocs.filter { doc ->
+      val source = if (selectedStatusKey == "trash") trashedDocs else activeDocs
+      source.filter { doc ->
         val status = QmzhReviewStatus.fromKey(doc.reviewStatus)
-        val statusOk = selectedStatusKey == "all" || status.key == selectedStatusKey
+        val statusOk =
+          selectedStatusKey == "trash" ||
+            selectedStatusKey == "all" ||
+            status.key == selectedStatusKey
         val searchOk =
           q.isBlank() ||
             listOf(
@@ -285,6 +305,7 @@ fun ZavuchQmzhPanelContent(
           ZavuchStatBadge("${p.qmzhStatusPending}: $pendingCount")
           ZavuchStatBadge("${p.qmzhStatusApproved}: $approvedCount")
           ZavuchStatBadge("${p.qmzhStatusNeedsRevision}: $revisionCount")
+          ZavuchStatBadge("Себет: $trashCount")
         }
       }
     }
@@ -342,6 +363,7 @@ fun ZavuchQmzhPanelContent(
           QmzhReviewStatus.PENDING.key to p.qmzhStatusPending,
           QmzhReviewStatus.APPROVED.key to p.qmzhStatusApproved,
           QmzhReviewStatus.NEEDS_REVISION.key to p.qmzhStatusNeedsRevision,
+          "trash" to "Себет ($trashCount)",
         )
       filterOptions.forEach { (key, label) ->
         FilterChip(
@@ -353,13 +375,28 @@ fun ZavuchQmzhPanelContent(
       }
     }
 
+    if (isTrashMode) {
+      Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+      ) {
+        Text(
+          text = "Себеттегі ҚМЖ біржола өшірілмейді. Қажет болса кез келген уақытта қалпына келтіруге болады.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(10.dp),
+        )
+      }
+    }
+
     if (filteredDocs.isEmpty()) {
       Box(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         contentAlignment = Alignment.Center,
       ) {
         Text(
-          text = "Тексеруге арналған ҚМЖ табылмады.",
+          text = if (isTrashMode) "Себет бос." else "Тексеруге арналған ҚМЖ табылмады.",
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -370,12 +407,33 @@ fun ZavuchQmzhPanelContent(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize(),
       ) {
-        items(filteredDocs, key = { it.id }) { doc ->
+        items(filteredDocs.distinctBy { it.id }, key = { it.id }) { doc ->
           ZavuchDocCard(
             doc = doc,
             strings = strings,
+            onOpenPdfClick = {
+              scope.launch {
+                val res = QmzhPdfExporter.decodeCloudDocToCachePdf(context, doc)
+                res.onSuccess { file ->
+                  onOpenLocalPdf(
+                    file.absolutePath,
+                    doc.topic.ifBlank { doc.pdfFileName.ifBlank { doc.fileName } },
+                    listOf(doc.teacherName.ifBlank { doc.ownerName }, doc.className, doc.dateIso)
+                      .filter { it.isNotBlank() }
+                      .joinToString(" • "),
+                  )
+                }.onFailure { err ->
+                  Toast.makeText(
+                    context,
+                    err.localizedMessage ?: "PDF ашу мүмкін болмады",
+                    Toast.LENGTH_SHORT,
+                  ).show()
+                }
+              }
+            },
             onReviewClick = { activeDoc = doc },
             onDeleteClick = { pendingDeleteDoc = doc },
+            onRestoreClick = { onRestoreDoc(doc.id) },
           )
         }
       }
@@ -386,6 +444,26 @@ fun ZavuchQmzhPanelContent(
     ZavuchReviewDialog(
       doc = target,
       strings = strings,
+      onOpenPdf = {
+        scope.launch {
+          val res = QmzhPdfExporter.decodeCloudDocToCachePdf(context, target)
+          res.onSuccess { file ->
+            onOpenLocalPdf(
+              file.absolutePath,
+              target.topic.ifBlank { target.pdfFileName.ifBlank { target.fileName } },
+              listOf(target.teacherName.ifBlank { target.ownerName }, target.className, target.dateIso)
+                .filter { it.isNotBlank() }
+                .joinToString(" • "),
+            )
+          }.onFailure { err ->
+            Toast.makeText(
+              context,
+              err.localizedMessage ?: "PDF ашу мүмкін болмады",
+              Toast.LENGTH_SHORT,
+            ).show()
+          }
+        }
+      },
       onDismiss = { activeDoc = null },
       onSave = { status, comment ->
         onSubmitReview(target.id, status, comment)
@@ -442,22 +520,32 @@ private fun ZavuchStatBadge(text: String) {
 private fun ZavuchDocCard(
   doc: QmzhCloudDoc,
   strings: AppStrings,
+  onOpenPdfClick: () -> Unit,
   onReviewClick: () -> Unit,
   onDeleteClick: () -> Unit,
+  onRestoreClick: () -> Unit,
 ) {
   val p = strings.planner
   val status = QmzhReviewStatus.fromKey(doc.reviewStatus)
   val statusLabel =
-    when (status) {
-      QmzhReviewStatus.APPROVED -> p.qmzhStatusApproved
-      QmzhReviewStatus.NEEDS_REVISION -> p.qmzhStatusNeedsRevision
-      QmzhReviewStatus.PENDING -> p.qmzhStatusPending
+    if (doc.trashed) {
+      if (doc.trashedBy == "teacher") "Себетте (мұғалім салды)" else "Себетте"
+    } else {
+      when (status) {
+        QmzhReviewStatus.APPROVED -> "Тексерілді ✓"
+        QmzhReviewStatus.NEEDS_REVISION -> p.qmzhStatusNeedsRevision
+        QmzhReviewStatus.PENDING -> p.qmzhStatusPending
+      }
     }
   val statusBg =
-    when (status) {
-      QmzhReviewStatus.APPROVED -> MaterialTheme.colorScheme.primaryContainer
-      QmzhReviewStatus.NEEDS_REVISION -> MaterialTheme.colorScheme.errorContainer
-      QmzhReviewStatus.PENDING -> MaterialTheme.colorScheme.surfaceVariant
+    if (doc.trashed) {
+      MaterialTheme.colorScheme.surfaceVariant
+    } else {
+      when (status) {
+        QmzhReviewStatus.APPROVED -> MaterialTheme.colorScheme.primaryContainer
+        QmzhReviewStatus.NEEDS_REVISION -> MaterialTheme.colorScheme.errorContainer
+        QmzhReviewStatus.PENDING -> MaterialTheme.colorScheme.surfaceVariant
+      }
     }
 
   ElevatedCard(
@@ -555,25 +643,47 @@ private fun ZavuchDocCard(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         OutlinedButton(
-          onClick = onReviewClick,
-          modifier =
-            Modifier.weight(1f)
-              .minimumInteractiveComponentSize()
-              .testTag("zavuch_review_btn_${doc.id}"),
+          onClick = onOpenPdfClick,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("zavuch_pdf_btn_${doc.id}"),
         ) {
-          Icon(Icons.Filled.RateReview, contentDescription = null, modifier = Modifier.size(16.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text("Тексеру / пікір")
+          Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("PDF")
         }
-        IconButton(
-          onClick = onDeleteClick,
-          modifier = Modifier.minimumInteractiveComponentSize(),
-        ) {
-          Icon(
-            Icons.Filled.DeleteOutline,
-            contentDescription = p.qmzhDeleteBtn,
-            tint = MaterialTheme.colorScheme.error,
-          )
+        if (doc.trashed) {
+          Button(
+            onClick = onRestoreClick,
+            modifier =
+              Modifier.weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("zavuch_restore_btn_${doc.id}"),
+          ) {
+            Icon(Icons.Filled.RestoreFromTrash, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Қалпына келтіру")
+          }
+        } else {
+          OutlinedButton(
+            onClick = onReviewClick,
+            modifier =
+              Modifier.weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("zavuch_review_btn_${doc.id}"),
+          ) {
+            Icon(Icons.Filled.RateReview, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Тексеру")
+          }
+          IconButton(
+            onClick = onDeleteClick,
+            modifier = Modifier.minimumInteractiveComponentSize(),
+          ) {
+            Icon(
+              Icons.Filled.DeleteOutline,
+              contentDescription = p.qmzhDeleteBtn,
+              tint = MaterialTheme.colorScheme.error,
+            )
+          }
         }
       }
     }
@@ -585,6 +695,7 @@ private fun ZavuchDocCard(
 private fun ZavuchReviewDialog(
   doc: QmzhCloudDoc,
   strings: AppStrings,
+  onOpenPdf: () -> Unit,
   onDismiss: () -> Unit,
   onSave: (status: QmzhReviewStatus, comment: String) -> Unit,
 ) {
@@ -612,6 +723,14 @@ private fun ZavuchReviewDialog(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
+        OutlinedButton(
+          onClick = onOpenPdf,
+          modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("zavuch_dialog_open_pdf_btn"),
+        ) {
+          Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("ҚМЖ-ны PDF форматында ашу")
+        }
         ReviewFieldLine(p.qmzhFieldTeacherName, doc.teacherName.ifBlank { doc.ownerName })
         ReviewFieldLine(p.qmzhFieldDate, doc.dateIso)
         ReviewFieldLine(p.qmzhFieldTopic, doc.topic)

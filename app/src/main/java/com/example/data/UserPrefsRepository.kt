@@ -362,6 +362,9 @@ class UserPrefsRepository(private val context: Context) {
     val PERSONAL_TEACHER_MAP_JSON = stringPreferencesKey("personal_teacher_by_user_json")
     val LOCK_SCREEN_DAY_OFFSET = intPreferencesKey("lock_screen_day_offset")
     val QMZH_SUBMISSIONS_JSON = stringPreferencesKey("qmzh_submissions_json")
+    val QMZH_NOTIFIED_REVIEWS_JSON = stringPreferencesKey("qmzh_notified_reviews_json")
+    val QMZH_RESET_V1_DONE = booleanPreferencesKey("qmzh_reset_v1_done")
+    val ZAVUCH_PANEL_UNLOCKED = booleanPreferencesKey("zavuch_panel_unlocked")
   }
 
   val languageFlow: Flow<AppLanguage> =
@@ -419,6 +422,21 @@ class UserPrefsRepository(private val context: Context) {
 
   val isZavuchAccountFlow: Flow<Boolean> =
     context.dataStore.data.map { prefs -> prefs[Keys.ACTIVE_LOCAL_UID] == ZAVUCH_USER_ID }
+
+  val zavuchPanelUnlockedFlow: Flow<Boolean> =
+    context.dataStore.data.map { prefs ->
+      prefs[Keys.ZAVUCH_PANEL_UNLOCKED] == true || prefs[Keys.ACTIVE_LOCAL_UID] == ZAVUCH_USER_ID
+    }
+
+  suspend fun setZavuchPanelUnlocked(unlocked: Boolean) {
+    context.dataStore.edit { prefs ->
+      if (unlocked) {
+        prefs[Keys.ZAVUCH_PANEL_UNLOCKED] = true
+      } else {
+        prefs.remove(Keys.ZAVUCH_PANEL_UNLOCKED)
+      }
+    }
+  }
 
   val isCloudNonAdminPurgeDoneFlow: Flow<Boolean> =
     context.dataStore.data.map { prefs -> prefs[Keys.CLOUD_NON_ADMIN_PURGE_V1] == true }
@@ -1347,8 +1365,22 @@ class UserPrefsRepository(private val context: Context) {
             "qmzh_${System.currentTimeMillis()}"
           }
         val outFile = File(dir, "${safeId}.$ext")
+        val maxBytes = 20L * 1024L * 1024L
+        var copiedTotal = 0L
         cr.openInputStream(sourceUri)?.use { input ->
-          outFile.outputStream().use { output -> input.copyTo(output) }
+          outFile.outputStream().use { output ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+              val read = input.read(buf)
+              if (read <= 0) break
+              copiedTotal += read
+              if (copiedTotal > maxBytes) {
+                runCatching { outFile.delete() }
+                error("Файл өлшемі 20 МБ-тан аспауы керек.")
+              }
+              output.write(buf, 0, read)
+            }
+          }
         } ?: error("Құжатты оқу мүмкін болмады.")
         if (!outFile.exists() || outFile.length() == 0L) {
           runCatching { outFile.delete() }
@@ -1372,36 +1404,139 @@ class UserPrefsRepository(private val context: Context) {
     }
   }
 
-  suspend fun deleteQmzhSubmission(submissionId: String): QmzhSubmission? {
-    var removed: QmzhSubmission? = null
+  suspend fun runOneTimeQmzhCleanupIfNeeded() {
+    var shouldClearFiles = false
     context.dataStore.edit { prefs ->
-      val current = QmzhSerialization.parseSubmissions(prefs[Keys.QMZH_SUBMISSIONS_JSON])
-      removed = current.firstOrNull { it.id == submissionId }
-      val remaining = current.filterNot { it.id == submissionId }
-      prefs[Keys.QMZH_SUBMISSIONS_JSON] = QmzhSerialization.serializeSubmissions(remaining)
+      if (prefs[Keys.QMZH_RESET_V1_DONE] == true) return@edit
+      prefs[Keys.QMZH_SUBMISSIONS_JSON] = "[]"
+      prefs[Keys.QMZH_NOTIFIED_REVIEWS_JSON] = "[]"
+      prefs[Keys.QMZH_RESET_V1_DONE] = true
+      shouldClearFiles = true
     }
-    removed?.internalFilePath?.takeIf { it.isNotBlank() }?.let { path ->
-      withContext(Dispatchers.IO) { runCatching { File(path).delete() } }
+    if (shouldClearFiles) {
+      withContext(Dispatchers.IO) {
+        listOf(
+          File(context.filesDir, "qmzh_docs"),
+          File(context.cacheDir, "qmzh_preview"),
+        ).forEach { dir ->
+          if (dir.exists() && dir.isDirectory) {
+            dir.listFiles()?.forEach { file ->
+              runCatching { file.deleteRecursively() }
+            }
+          }
+        }
+      }
     }
-    return removed
   }
 
-  suspend fun mergeQmzhCloudReviews(userId: String, cloudUpdates: Map<String, Pair<QmzhReviewStatus, String>>) {
-    if (userId.isBlank() || cloudUpdates.isEmpty()) return
+  suspend fun moveQmzhToTrash(submissionId: String, trashedBy: String): QmzhSubmission? {
+    var moved: QmzhSubmission? = null
+    val now = System.currentTimeMillis()
+    val safeActor = trashedBy.trim().ifBlank { "teacher" }
     context.dataStore.edit { prefs ->
       val current = QmzhSerialization.parseSubmissions(prefs[Keys.QMZH_SUBMISSIONS_JSON])
+      val updated =
+        current.map { item ->
+          if (item.id == submissionId) {
+            val next =
+              item.copy(
+                trashed = true,
+                trashedAtMillis = now,
+                trashedBy = safeActor,
+                updatedAtMillis = now,
+              )
+            moved = next
+            next
+          } else {
+            item
+          }
+        }
+      if (moved != null) {
+        prefs[Keys.QMZH_SUBMISSIONS_JSON] = QmzhSerialization.serializeSubmissions(updated)
+      }
+    }
+    return moved
+  }
+
+  suspend fun restoreQmzhFromTrash(submissionId: String): QmzhSubmission? {
+    var restored: QmzhSubmission? = null
+    val now = System.currentTimeMillis()
+    context.dataStore.edit { prefs ->
+      val current = QmzhSerialization.parseSubmissions(prefs[Keys.QMZH_SUBMISSIONS_JSON])
+      val updated =
+        current.map { item ->
+          if (item.id == submissionId) {
+            val next =
+              item.copy(
+                trashed = false,
+                trashedAtMillis = 0L,
+                trashedBy = "",
+                updatedAtMillis = now,
+              )
+            restored = next
+            next
+          } else {
+            item
+          }
+        }
+      if (restored != null) {
+        prefs[Keys.QMZH_SUBMISSIONS_JSON] = QmzhSerialization.serializeSubmissions(updated)
+      }
+    }
+    return restored
+  }
+
+  suspend fun mergeQmzhCloudReviews(
+    userId: String,
+    cloudUpdates: Map<String, QmzhCloudSyncPatch>,
+  ): List<QmzhSubmission> {
+    if (userId.isBlank() || cloudUpdates.isEmpty()) return emptyList()
+    val newlyReviewed = mutableListOf<QmzhSubmission>()
+    context.dataStore.edit { prefs ->
+      val current = QmzhSerialization.parseSubmissions(prefs[Keys.QMZH_SUBMISSIONS_JSON])
+      val notifiedSet =
+        runCatching {
+          val arr = JSONArray(prefs[Keys.QMZH_NOTIFIED_REVIEWS_JSON] ?: "[]")
+          buildSet {
+            for (i in 0 until arr.length()) add(arr.optString(i))
+          }
+        }.getOrDefault(emptySet()).toMutableSet()
+
       var changed = false
+      var notifiedChanged = false
       val merged =
         current.map { item ->
-          val cloudPair = cloudUpdates[item.id]
-          if (item.userId == userId && cloudPair != null) {
-            val (status, comment) = cloudPair
-            if (item.reviewStatus != status || item.zavuchComment != comment || !item.syncedToCloud) {
-              changed = true
-              item.copy(reviewStatus = status, zavuchComment = comment, syncedToCloud = true)
-            } else {
-              item
+          val patch = cloudUpdates[item.id]
+          if (item.userId == userId && patch != null) {
+            val reviewChanged =
+              item.reviewStatus != patch.status || item.zavuchComment != patch.comment
+            val trashChanged =
+              item.trashed != patch.trashed || item.trashedBy != patch.trashedBy
+            val updated =
+              if (reviewChanged || trashChanged || !item.syncedToCloud) {
+                changed = true
+                item.copy(
+                  reviewStatus = patch.status,
+                  zavuchComment = patch.comment,
+                  trashed = patch.trashed,
+                  trashedAtMillis =
+                    if (patch.trashed) {
+                      patch.trashedAtMillis.takeIf { it > 0L } ?: item.trashedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    } else 0L,
+                  trashedBy = if (patch.trashed) patch.trashedBy else "",
+                  syncedToCloud = true,
+                )
+              } else {
+                item
+              }
+            if (!patch.trashed && patch.status != QmzhReviewStatus.PENDING) {
+              val notifyKey = "${item.id}|${patch.status.key}|${patch.comment.trim().hashCode()}"
+              if (notifiedSet.add(notifyKey)) {
+                notifiedChanged = true
+                newlyReviewed += updated
+              }
             }
+            updated
           } else {
             item
           }
@@ -1409,13 +1544,27 @@ class UserPrefsRepository(private val context: Context) {
       if (changed) {
         prefs[Keys.QMZH_SUBMISSIONS_JSON] = QmzhSerialization.serializeSubmissions(merged)
       }
+      if (notifiedChanged) {
+        val capped = notifiedSet.toList().takeLast(300)
+        prefs[Keys.QMZH_NOTIFIED_REVIEWS_JSON] = JSONArray(capped).toString()
+      }
     }
+    return newlyReviewed
   }
+
+  data class QmzhCloudSyncPatch(
+    val status: QmzhReviewStatus,
+    val comment: String,
+    val trashed: Boolean,
+    val trashedAtMillis: Long,
+    val trashedBy: String,
+  )
 
   suspend fun logoutLocal() {
     context.dataStore.edit { prefs ->
       prefs.remove(Keys.ACTIVE_LOCAL_UID)
       prefs.remove(Keys.ACTIVE_WIDGET_USER_ID)
+      prefs.remove(Keys.ZAVUCH_PANEL_UNLOCKED)
       val legacy = prefs[Keys.LOCAL_REG]?.let { parseRecord(it) }
       if (legacy != null) {
         prefs[Keys.LOCAL_REG] = serializeRecord(legacy.copy(isLoggedIn = false))

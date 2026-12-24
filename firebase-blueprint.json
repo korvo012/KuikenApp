@@ -122,6 +122,9 @@
         "aiVerified": { "type": "boolean", "description": "True when all 5 required fields passed AI verification." },
         "reviewStatus": { "type": "string", "enum": ["pending", "approved", "needs_revision"], "description": "Zavuch review status." },
         "zavuchComment": { "type": "string", "description": "Optional feedback written by the Zavuch." },
+        "trashed": { "type": "boolean", "description": "True when soft-deleted into the Trash (Себет); never permanently deleted." },
+        "trashedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when moved to Trash." },
+        "trashedBy": { "type": "string", "description": "Who moved the submission to Trash ('teacher' or 'zavuch')." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },

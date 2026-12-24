@@ -658,8 +658,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
   init {
+    viewModelScope.launch {
+      prefsRepository.zavuchPanelUnlockedFlow.collect { unlocked ->
+        _zavuchPanelUnlocked.value = unlocked
+      }
+    }
     viewModelScope.launch(Dispatchers.IO) {
       prefsRepository.purgeNonAdminAccountsOnUpgradeIfNeeded()
+      prefsRepository.runOneTimeQmzhCleanupIfNeeded()
       if (prefsRepository.pruneExpiredPersonalTempLessons(PersonalScheduleHelper.todayIso())) {
         KuikenTeacherWidget.updateAllWidgets(getApplication())
         KuikenDailyLessonWidget.updateAllWidgets(getApplication())
@@ -1679,6 +1685,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       if (ok) {
         if (cleanLogin.equals(UserPrefsRepository.ZAVUCH_LOGIN, ignoreCase = true)) {
           _zavuchPanelUnlocked.value = true
+          prefsRepository.setZavuchPanelUnlocked(true)
         }
         val activeClass = prefsRepository.localRegistrationFlow.first()?.schoolClass.orEmpty()
         if (activeClass.isNotBlank()) {
@@ -1692,12 +1699,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val ok = UserPrefsRepository.verifyZavuchCredentials(login, rawPassword)
     if (ok) {
       _zavuchPanelUnlocked.value = true
+      viewModelScope.launch {
+        prefsRepository.setZavuchPanelUnlocked(true)
+      }
     }
     return ok
   }
 
   fun lockZavuchPanel() {
     _zavuchPanelUnlocked.value = false
+    viewModelScope.launch {
+      prefsRepository.setZavuchPanelUnlocked(false)
+    }
   }
 
   fun resetPasswordChangeState() {
@@ -2012,6 +2025,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     sourceUri: Uri,
     canSyncCloud: Boolean,
     overrideClassName: String = "",
+    targetDateIso: String = "",
+    targetSubject: String = "",
   ) {
     val cleanUid = userId.trim()
     if (cleanUid.isBlank()) return
@@ -2020,6 +2035,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       viewModelScope.launch {
         var copiedFilePath = ""
         var copiedFileName = ""
+        var generatedPdfPath = ""
         try {
           val submissionId = "qmzh_${System.currentTimeMillis()}"
           val copyRes =
@@ -2069,15 +2085,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           val now = System.currentTimeMillis()
           val resolvedClass =
             overrideClassName.trim().ifBlank { checkResult.className.trim() }
-          val draft =
+          val resolvedDate =
+            targetDateIso.trim().ifBlank { checkResult.dateCheck.extractedValue }
+          val resolvedSubject =
+            targetSubject.trim().ifBlank { checkResult.subject }
+          val draftBase =
             QmzhSubmission(
               id = submissionId,
               userId = cleanUid,
               ownerName = ownerName.trim().ifBlank { checkResult.teacherNameCheck.extractedValue },
               teacherName = checkResult.teacherNameCheck.extractedValue,
-              dateIso = checkResult.dateCheck.extractedValue,
+              dateIso = resolvedDate,
               className = resolvedClass,
-              subject = checkResult.subject,
+              subject = resolvedSubject,
               topic = checkResult.topicCheck.extractedValue,
               learningObjective = checkResult.learningObjectiveCheck.extractedValue,
               lessonObjective = checkResult.lessonObjectiveCheck.extractedValue,
@@ -2093,16 +2113,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               updatedAtMillis = now,
             )
 
+          _qmzhVerifyState.value =
+            QmzhVerifyUiState.Verifying(
+              fileName = fileName,
+              stageHint = "Завуч көруі үшін PDF нұсқасы дайындалуда...",
+            )
+          val extractedText =
+            if (ext.equals("pdf", ignoreCase = true)) ""
+            else QmzhDocumentVerifier.extractDocumentTextForPdf(filePath, ext)
+          val docxBlocks =
+            if (ext.equals("docx", ignoreCase = true)) {
+              QmzhDocumentVerifier.extractDocxBlocksForPdf(filePath, ext)
+            } else emptyList()
+          val preparedPdf =
+            runCatching {
+              com.example.data.QmzhPdfExporter.prepareSubmissionPdf(draftBase, extractedText, docxBlocks)
+            }.getOrNull()
+          if (preparedPdf != null && preparedPdf.pdfFilePath != filePath) {
+            generatedPdfPath = preparedPdf.pdfFilePath
+          }
+          val draft = draftBase.copy(pdfFilePath = preparedPdf?.pdfFilePath.orEmpty())
+
           var cloudSynced = false
           var cloudNote = ""
           if (canSyncCloud) {
-            val uploadRes = qmzhCloudRepository.uploadSubmission(draft)
+            val uploadRes =
+              qmzhCloudRepository.uploadSubmission(
+                submission = draft,
+                pdfBase64 = preparedPdf?.pdfBase64.orEmpty(),
+                pdfFileName = preparedPdf?.pdfFileName.orEmpty(),
+              )
             if (uploadRes.isSuccess) {
               cloudSynced = true
             } else {
-              cloudNote = "Бұлтқа жіберу кезінде қате болды; телефонда сақталды."
+              val errMsg = uploadRes.exceptionOrNull()?.localizedMessage?.take(120).orEmpty()
+              cloudNote =
+                if (errMsg.isNotBlank()) "Бұлтқа жіберілмеді: $errMsg (телефонда сақталды)."
+                else "Бұлтқа жіберу кезінде қате болды; телефонда сақталды."
               Log.w("MainViewModel", "ҚМЖ cloud sync failed", uploadRes.exceptionOrNull())
             }
+          } else {
+            cloudNote = "ҚМЖ папкаңызға сәтті сақталды."
           }
           val finalSubmission = draft.copy(syncedToCloud = cloudSynced)
           prefsRepository.upsertQmzhSubmission(finalSubmission)
@@ -2114,6 +2165,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         } catch (e: TimeoutCancellationException) {
           if (copiedFilePath.isNotBlank()) runCatching { File(copiedFilePath).delete() }
+          if (generatedPdfPath.isNotBlank()) runCatching { File(generatedPdfPath).delete() }
           _qmzhVerifyState.value =
             QmzhVerifyUiState.Error(
               fileName = copiedFileName,
@@ -2121,9 +2173,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         } catch (e: CancellationException) {
           if (copiedFilePath.isNotBlank()) runCatching { File(copiedFilePath).delete() }
+          if (generatedPdfPath.isNotBlank()) runCatching { File(generatedPdfPath).delete() }
           throw e
         } catch (e: Exception) {
           if (copiedFilePath.isNotBlank()) runCatching { File(copiedFilePath).delete() }
+          if (generatedPdfPath.isNotBlank()) runCatching { File(generatedPdfPath).delete() }
           Log.e("MainViewModel", "ҚМЖ verification failed", e)
           _qmzhVerifyState.value =
             QmzhVerifyUiState.Error(
@@ -2138,12 +2192,119 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       }
   }
 
-  fun deleteQmzhSubmission(submissionId: String, syncedToCloud: Boolean, canSyncCloud: Boolean) {
+  fun moveQmzhToTrash(
+    submissionId: String,
+    syncedToCloud: Boolean,
+    canSyncCloud: Boolean,
+    onComplete: (Result<Unit>) -> Unit = {},
+  ) {
     viewModelScope.launch {
-      prefsRepository.deleteQmzhSubmission(submissionId)
-      if (syncedToCloud && canSyncCloud) {
-        qmzhCloudRepository.deleteSubmission(submissionId)
+      prefsRepository.moveQmzhToTrash(submissionId, trashedBy = "teacher")
+      val res =
+        if (syncedToCloud && canSyncCloud) {
+          qmzhCloudRepository.moveToTrash(submissionId, trashedBy = "teacher")
+        } else {
+          Result.success(Unit)
+        }
+      onComplete(res)
+    }
+  }
+
+  fun restoreQmzhFromTrash(
+    submissionId: String,
+    syncedToCloud: Boolean,
+    canSyncCloud: Boolean,
+    onComplete: (Result<Unit>) -> Unit = {},
+  ) {
+    viewModelScope.launch {
+      prefsRepository.restoreQmzhFromTrash(submissionId)
+      val res =
+        if (syncedToCloud && canSyncCloud) {
+          qmzhCloudRepository.restoreFromTrash(submissionId)
+        } else {
+          Result.success(Unit)
+        }
+      onComplete(res)
+    }
+  }
+
+  fun syncPendingLocalQmzhToCloud(googleUid: String, localUserId: String = "") {
+    val uid = googleUid.trim()
+    val localUid = localUserId.trim()
+    if (uid.isBlank()) return
+    viewModelScope.launch {
+      val pending =
+        prefsRepository.qmzhSubmissionsFlow.first().filter { item ->
+          val matchesAccount =
+            item.userId == uid || (localUid.isNotBlank() && item.userId == localUid)
+          matchesAccount && !item.syncedToCloud && item.aiVerified && !item.trashed
+        }
+      for (item in pending) {
+        val migrated = if (item.userId != uid) item.copy(userId = uid) else item
+        val extracted =
+          if (migrated.fileExtension.equals("pdf", ignoreCase = true)) ""
+          else QmzhDocumentVerifier.extractDocumentTextForPdf(migrated.internalFilePath, migrated.fileExtension)
+        val docxBlocks =
+          if (migrated.fileExtension.equals("docx", ignoreCase = true)) {
+            QmzhDocumentVerifier.extractDocxBlocksForPdf(migrated.internalFilePath, migrated.fileExtension)
+          } else emptyList()
+        val prepared =
+          runCatching {
+            com.example.data.QmzhPdfExporter.prepareSubmissionPdf(migrated, extracted, docxBlocks)
+          }.getOrNull()
+        val uploadRes =
+          qmzhCloudRepository.uploadSubmission(
+            submission = migrated.copy(pdfFilePath = prepared?.pdfFilePath ?: migrated.pdfFilePath),
+            pdfBase64 = prepared?.pdfBase64.orEmpty(),
+            pdfFileName = prepared?.pdfFileName.orEmpty(),
+          )
+        if (uploadRes.isSuccess) {
+          prefsRepository.upsertQmzhSubmission(
+            migrated.copy(
+              syncedToCloud = true,
+              pdfFilePath = prepared?.pdfFilePath ?: migrated.pdfFilePath,
+            )
+          )
+        } else {
+          Log.w("MainViewModel", "Pending ҚМЖ retry failed: ${migrated.id}", uploadRes.exceptionOrNull())
+        }
       }
+    }
+  }
+
+  fun uploadSingleQmzhToCloud(
+    submission: QmzhSubmission,
+    onComplete: (Result<Unit>) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val extracted =
+        if (submission.fileExtension.equals("pdf", ignoreCase = true)) ""
+        else QmzhDocumentVerifier.extractDocumentTextForPdf(submission.internalFilePath, submission.fileExtension)
+      val docxBlocks =
+        if (submission.fileExtension.equals("docx", ignoreCase = true)) {
+          QmzhDocumentVerifier.extractDocxBlocksForPdf(submission.internalFilePath, submission.fileExtension)
+        } else emptyList()
+      val prepared =
+        runCatching {
+          com.example.data.QmzhPdfExporter.prepareSubmissionPdf(submission, extracted, docxBlocks)
+        }.getOrNull()
+      val uploadRes =
+        qmzhCloudRepository.uploadSubmission(
+          submission = submission.copy(pdfFilePath = prepared?.pdfFilePath ?: submission.pdfFilePath),
+          pdfBase64 = prepared?.pdfBase64.orEmpty(),
+          pdfFileName = prepared?.pdfFileName.orEmpty(),
+        )
+      if (uploadRes.isSuccess) {
+        prefsRepository.upsertQmzhSubmission(
+          submission.copy(
+            syncedToCloud = true,
+            pdfFilePath = prepared?.pdfFilePath ?: submission.pdfFilePath,
+          )
+        )
+      } else {
+        Log.w("MainViewModel", "Manual ҚМЖ cloud sync failed: ${submission.id}", uploadRes.exceptionOrNull())
+      }
+      onComplete(uploadRes)
     }
   }
 
@@ -2154,9 +2315,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         docs.mapNotNull { doc ->
           val id = doc.id.trim()
           if (id.isBlank()) null
-          else id to (QmzhReviewStatus.fromKey(doc.reviewStatus) to doc.zavuchComment)
+          else id to
+            UserPrefsRepository.QmzhCloudSyncPatch(
+              status = QmzhReviewStatus.fromKey(doc.reviewStatus),
+              comment = doc.zavuchComment,
+              trashed = doc.trashed,
+              trashedAtMillis = doc.trashedAt?.toDate()?.time ?: 0L,
+              trashedBy = doc.trashedBy,
+            )
         }.toMap()
-      prefsRepository.mergeQmzhCloudReviews(userId = userId, cloudUpdates = map)
+      val newlyReviewed = prefsRepository.mergeQmzhCloudReviews(userId = userId, cloudUpdates = map)
+      newlyReviewed.forEach { item ->
+        com.example.notifications.QmzhReviewNotifier.notifyReviewed(
+          context = getApplication(),
+          submissionId = item.id,
+          topic = item.topic.ifBlank { item.fileName },
+          className = item.className,
+          status = item.reviewStatus,
+          comment = item.zavuchComment,
+        )
+      }
     }
   }
 
@@ -2172,14 +2350,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun deleteCloudQmzhAsZavuch(
+  fun trashCloudQmzhAsZavuch(
     submissionId: String,
     onComplete: (Result<Unit>) -> Unit,
   ) {
     viewModelScope.launch {
-      val res = qmzhCloudRepository.deleteSubmission(submissionId)
+      val res = qmzhCloudRepository.moveToTrash(submissionId, trashedBy = "zavuch")
       if (res.isSuccess) {
-        prefsRepository.deleteQmzhSubmission(submissionId)
+        prefsRepository.moveQmzhToTrash(submissionId, trashedBy = "zavuch")
+      }
+      onComplete(res)
+    }
+  }
+
+  fun restoreCloudQmzhAsZavuch(
+    submissionId: String,
+    onComplete: (Result<Unit>) -> Unit,
+  ) {
+    viewModelScope.launch {
+      val res = qmzhCloudRepository.restoreFromTrash(submissionId)
+      if (res.isSuccess) {
+        prefsRepository.restoreQmzhFromTrash(submissionId)
       }
       onComplete(res)
     }

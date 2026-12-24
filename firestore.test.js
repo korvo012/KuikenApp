@@ -646,6 +646,65 @@ test("QMZH submissions: teacher submits verified plan, cannot self-approve, Zavu
     })
   );
 
-  // Teacher can delete own submission
-  await assertSucceeds(aliceDb.collection("qmzh_submissions").doc("qmzh_1").delete());
+  // Teacher cannot tamper with reviewStatus even when moving to Trash
+  await assertFails(
+    aliceDb.collection("qmzh_submissions").doc("qmzh_1").update({
+      trashed: true,
+      trashedAt: new Date(Date.now() - 1000),
+      trashedBy: "teacher",
+      reviewStatus: "needs_revision",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Cross-user (Bob) cannot trash Alice's submission
+  await assertFails(
+    bobDb.collection("qmzh_submissions").doc("qmzh_1").update({
+      trashed: true,
+      trashedAt: new Date(Date.now() - 1000),
+      trashedBy: "teacher",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Teacher can move own submission to Trash (soft-delete) and restore it
+  await assertSucceeds(
+    aliceDb.collection("qmzh_submissions").doc("qmzh_1").update({
+      trashed: true,
+      trashedAt: new Date(Date.now() - 1000),
+      trashedBy: "teacher",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("qmzh_submissions").doc("qmzh_1").update({
+      trashed: false,
+      trashedAt: null,
+      trashedBy: "",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Zavuch can move submission to Trash and restore it
+  await assertSucceeds(
+    zavuchDb.collection("qmzh_submissions").doc("qmzh_1").update({
+      trashed: true,
+      trashedAt: new Date(Date.now() - 400),
+      trashedBy: "zavuch",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertSucceeds(
+    zavuchDb.collection("qmzh_submissions").doc("qmzh_1").update({
+      trashed: false,
+      trashedAt: null,
+      trashedBy: "",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
+
+  // Permanent deletion (empty trash) is prohibited for everyone
+  await assertFails(aliceDb.collection("qmzh_submissions").doc("qmzh_1").delete());
+  await assertFails(zavuchDb.collection("qmzh_submissions").doc("qmzh_1").delete());
+  await assertFails(bobDb.collection("qmzh_submissions").doc("qmzh_1").delete());
 });

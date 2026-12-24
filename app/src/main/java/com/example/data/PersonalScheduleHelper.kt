@@ -1144,7 +1144,7 @@ object PersonalScheduleHelper {
   private val COMPACT_CLASS_SUFFIX_REGEX =
     Regex("(?iu)(?:сынып|сыныбы|класс|кл\\.?|сын\\.?)")
 
-  private fun compactClassToken(raw: String): String =
+  internal fun compactClassToken(raw: String): String =
     raw
       .trim()
       .lowercase(Locale.ROOT)

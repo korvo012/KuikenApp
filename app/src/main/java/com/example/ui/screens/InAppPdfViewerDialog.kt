@@ -1,10 +1,13 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -221,12 +224,28 @@ internal fun LocalPdfFileViewerScreen(
   strings: AppStrings,
   onBack: () -> Unit,
 ) {
+  val context = LocalContext.current
   var zoomScale by remember { mutableFloatStateOf(1f) }
   val file = remember(filePath) { File(filePath) }
   val exists by
     produceState<Boolean?>(initialValue = null, key1 = filePath) {
       value = withContext(Dispatchers.IO) { file.exists() && file.length() > 0L }
     }
+
+  val openExternally: () -> Unit = {
+    runCatching {
+      val uri =
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+      val intent =
+        Intent(Intent.ACTION_VIEW).apply {
+          setDataAndType(uri, "application/pdf")
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+      context.startActivity(Intent.createChooser(intent, title))
+    }.onFailure {
+      Toast.makeText(context, strings.noAppError, Toast.LENGTH_SHORT).show()
+    }
+  }
 
   FullScreenPageScaffold(
     title = title,
@@ -237,6 +256,17 @@ internal fun LocalPdfFileViewerScreen(
     backButtonTestTag = "local_pdf_viewer_close_btn",
     constrainMaxWidth = false,
     actions = {
+      if (exists == true) {
+        IconButton(
+          onClick = openExternally,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("local_pdf_open_external_btn"),
+        ) {
+          Icon(
+            Icons.AutoMirrored.Filled.OpenInNew,
+            contentDescription = strings.openExternalBrowser,
+          )
+        }
+      }
       IconButton(
         onClick = { zoomScale = (zoomScale - 0.3f).coerceAtLeast(1f) },
         enabled = zoomScale > 1f,
@@ -273,6 +303,7 @@ internal fun LocalPdfFileViewerScreen(
           file = file,
           zoomScale = zoomScale,
           strings = strings,
+          onOpenExternally = openExternally,
         )
       }
     }
@@ -287,11 +318,18 @@ private class PdfRendererHolder(
   @Volatile var isClosed: Boolean = false,
 )
 
+private sealed interface PdfPageRenderState {
+  data object Loading : PdfPageRenderState
+  data class Ready(val bitmap: ImageBitmap) : PdfPageRenderState
+  data object Failed : PdfPageRenderState
+}
+
 @Composable
 private fun PdfPagesBody(
   file: File,
   zoomScale: Float,
   strings: AppStrings,
+  onOpenExternally: (() -> Unit)? = null,
 ) {
   var rendererHolder by remember(file.absolutePath) { mutableStateOf<PdfRendererHolder?>(null) }
   var isOpening by remember(file.absolutePath) { mutableStateOf(true) }
@@ -351,8 +389,27 @@ private fun PdfPagesBody(
 
   val activeHolder = rendererHolder
   if (activeHolder == null) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Column(
+      modifier = Modifier.fillMaxSize().padding(24.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
+    ) {
       Text(text = strings.olympiadPdfErrorMsg, style = MaterialTheme.typography.bodyMedium)
+      if (onOpenExternally != null) {
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedButton(
+          onClick = onOpenExternally,
+          modifier = Modifier.minimumInteractiveComponentSize(),
+        ) {
+          Icon(
+            Icons.AutoMirrored.Filled.OpenInNew,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(strings.openExternalBrowser)
+        }
+      }
     }
     return
   }
@@ -405,9 +462,9 @@ private fun PdfPagesBody(
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           items(count = pageCount, key = { it }, contentType = { "pdf_page" }) { pageIdx ->
-            val bitmapState by
-              produceState<ImageBitmap?>(
-                initialValue = null,
+            val pageState by
+              produceState<PdfPageRenderState>(
+                initialValue = PdfPageRenderState.Loading,
                 key1 = activeHolder,
                 key2 = pageIdx,
                 key3 = targetPixelWidth,
@@ -416,20 +473,21 @@ private fun PdfPagesBody(
                   withContext(Dispatchers.Default) {
                     activeHolder.mutex.withLock {
                       if (activeHolder.isClosed) {
-                        null
+                        PdfPageRenderState.Failed
                       } else {
                         runCatching {
                             activeHolder.renderer.openPage(pageIdx).use { page ->
                               val ratio = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
                               val bmpW = targetPixelWidth
                               val bmpH = (bmpW * ratio).roundToInt().coerceIn(200, 2400)
-                              val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
+                              // PdfRenderer.Page.render strictly requires ARGB_8888 (RGB_565 throws IllegalArgumentException).
+                              val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
                               Canvas(bmp).drawColor(AndroidColor.WHITE)
                               page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                              bmp.asImageBitmap()
+                              PdfPageRenderState.Ready(bmp.asImageBitmap())
                             }
                           }
-                          .getOrNull()
+                          .getOrElse { PdfPageRenderState.Failed }
                       }
                     }
                   }
@@ -439,29 +497,58 @@ private fun PdfPagesBody(
               modifier = Modifier.fillMaxWidth(),
               verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              val rendered = bitmapState
-              if (rendered != null) {
-                Image(
-                  bitmap = rendered,
-                  contentDescription = strings.olympiadPdfPageLabel(pageIdx + 1, pageCount),
-                  contentScale = ContentScale.FillWidth,
-                  modifier =
-                    Modifier.fillMaxWidth()
-                      .background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(8.dp))
-                      .border(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant,
-                        RoundedCornerShape(8.dp),
-                      ),
-                )
-              } else {
-                Surface(
-                  color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                  shape = RoundedCornerShape(8.dp),
-                  modifier = Modifier.fillMaxWidth().height(340.dp),
-                ) {
-                  Box(contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
+              when (val state = pageState) {
+                is PdfPageRenderState.Ready -> {
+                  Image(
+                    bitmap = state.bitmap,
+                    contentDescription = strings.olympiadPdfPageLabel(pageIdx + 1, pageCount),
+                    contentScale = ContentScale.FillWidth,
+                    modifier =
+                      Modifier.fillMaxWidth()
+                        .background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(8.dp))
+                        .border(
+                          1.dp,
+                          MaterialTheme.colorScheme.outlineVariant,
+                          RoundedCornerShape(8.dp),
+                        ),
+                  )
+                }
+                PdfPageRenderState.Loading -> {
+                  Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth().height(340.dp),
+                  ) {
+                    Box(contentAlignment = Alignment.Center) {
+                      CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                    }
+                  }
+                }
+                PdfPageRenderState.Failed -> {
+                  Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                  ) {
+                    Column(
+                      modifier = Modifier.fillMaxWidth().padding(18.dp),
+                      horizontalAlignment = Alignment.CenterHorizontally,
+                      verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                      Text(
+                        text = strings.kmzhPdfReadError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                      )
+                      if (onOpenExternally != null) {
+                        OutlinedButton(
+                          onClick = onOpenExternally,
+                          modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                          Text(strings.openExternalBrowser)
+                        }
+                      }
+                    }
                   }
                 }
               }

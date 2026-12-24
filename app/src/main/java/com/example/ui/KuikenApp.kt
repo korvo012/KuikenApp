@@ -232,6 +232,28 @@ fun KuikenApp(
     if (isRegisteredUser) activeUserId.ifBlank { if (uiState.isAdmin) "local_admin" else "" }
     else ""
 
+  // Observe own ҚМЖ submissions across ALL tabs so sound notifications arrive immediately when Zavuch reviews.
+  LaunchedEffect(currentUser?.uid, uiState.localRegistration?.userId) {
+    val uid = currentUser?.uid ?: return@LaunchedEffect
+    val localUid = uiState.localRegistration?.userId.orEmpty()
+    viewModel.syncPendingLocalQmzhToCloud(googleUid = uid, localUserId = localUid)
+    try {
+      QmzhCloudRepository(context.applicationContext)
+        .observeOwnSubmissions()
+        .catch { error ->
+          if (error is CancellationException) throw error
+          android.util.Log.w("KuikenApp", "QMZH review stream failed", error)
+        }
+        .collect { docs ->
+          viewModel.syncQmzhCloudReviews(uid, docs)
+        }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      android.util.Log.w("KuikenApp", "QMZH repository init failed", e)
+    }
+  }
+
   val fullScreenStack = remember { mutableStateListOf<FullScreenPage>() }
   fun pushPage(page: FullScreenPage) {
     fullScreenStack.add(page)
@@ -942,33 +964,59 @@ fun KuikenApp(
                     teachingSubject = qmzhSubject,
                     isAdmin = uiState.isAdmin || isVerifiedCloudAdmin,
                   )
-              LaunchedEffect(signedInGoogleUser?.uid) {
-                val uid = signedInGoogleUser?.uid ?: return@LaunchedEffect
-                QmzhCloudRepository(context.applicationContext)
-                  .observeOwnSubmissions()
-                  .catch { error ->
-                    if (error is CancellationException) throw error
+              val linkedTeacherSchedule =
+                remember(uiState.teacherSchedules, qmzhLinkedTeacherId) {
+                  qmzhLinkedTeacherId?.let { tid ->
+                    uiState.teacherSchedules.firstOrNull { it.teacherId == tid }
                   }
-                  .collect { docs ->
-                    viewModel.syncQmzhCloudReviews(uid, docs)
-                  }
-              }
+                }
+              val qmzhScheduleSlots =
+                remember(
+                  linkedTeacherSchedule,
+                  effectiveUid,
+                  uiState.personalTempLessons,
+                  uiState.personalSwaps,
+                  uiState.shortTermPlans,
+                  uiState.firstShiftPeriods,
+                  uiState.secondShiftPeriods,
+                  qmzhSubmissions,
+                ) {
+                  runCatching {
+                    com.example.data.QmzhScheduleWindowHelper.buildUpcomingSlots(
+                      teacher = linkedTeacherSchedule,
+                      userId = effectiveUid,
+                      userTempLessons = uiState.personalTempLessons,
+                      userSwaps = uiState.personalSwaps,
+                      allShortTermPlans = uiState.shortTermPlans,
+                      firstShiftPeriods = uiState.firstShiftPeriods,
+                      secondShiftPeriods = uiState.secondShiftPeriods,
+                      submissions = qmzhSubmissions,
+                    )
+                  }.onFailure { err ->
+                    android.util.Log.w("KuikenApp", "Failed building ҚМЖ schedule slots", err)
+                  }.getOrDefault(emptyList())
+                }
               QmzhSubmitScreen(
                 isTeacherAllowed = isTeacherAllowed,
                 isRegisteredUser = isRegisteredUser,
                 ownerName = qmzhOwnerName,
                 activeUserId = effectiveUid,
-                availableClasses = remember(uiState.classSchedules) { uiState.classSchedules.map { it.className } },
+                availableClasses = remember(uiState.classSchedules) { uiState.classSchedules.map { it.className }.distinct() },
+                scheduleSlots = qmzhScheduleSlots,
+                hasLinkedTeacherSchedule = linkedTeacherSchedule != null,
+                canSyncToCloud = signedInGoogleUser != null,
                 submissions = qmzhSubmissions,
                 verifyState = qmzhVerifyState,
                 strings = strings,
-                onUploadDocument = { uri, overrideClass ->
+                onUploadDocument = { uri, overrideClass, targetDateIso, targetSubject ->
                   viewModel.verifyAndUploadQmzh(
                     userId = effectiveUid,
                     ownerName = qmzhOwnerName,
                     sourceUri = uri,
                     canSyncCloud = signedInGoogleUser != null,
                     overrideClassName = overrideClass,
+                    targetDateIso = targetDateIso,
+                    targetSubject = targetSubject,
                   )
                 },
                 onClearVerifyState = { viewModel.clearQmzhVerifyState() },
@@ -979,6 +1027,10 @@ fun KuikenApp(
                 onOpenProfileFolders = {
                   fullScreenStack.removeAll { it is FullScreenPage.Profile }
                   pushPage(FullScreenPage.Profile(4))
+                },
+                onOpenPersonalSchedule = {
+                  fullScreenStack.removeAll { it is FullScreenPage.Profile }
+                  pushPage(FullScreenPage.Profile(1))
                 },
                 onOpenLocalPdf = { path, title, sub ->
                   pushPage(FullScreenPage.LocalPdfViewer(path, title, sub))
@@ -1048,15 +1100,21 @@ fun KuikenApp(
                   return@LaunchedEffect
                 }
                 zavuchError = null
-                QmzhCloudRepository(context.applicationContext)
-                  .observeAllSchoolSubmissions()
-                  .catch { error ->
-                    if (error is CancellationException) throw error
-                    zavuchError = error.localizedMessage ?: "Бұлттан оқу қатесі"
-                  }
-                  .collect { docs ->
-                    zavuchCloudDocs = docs
-                  }
+                try {
+                  QmzhCloudRepository(context.applicationContext)
+                    .observeAllSchoolSubmissions()
+                    .catch { error ->
+                      if (error is CancellationException) throw error
+                      zavuchError = error.localizedMessage ?: "Бұлттан оқу қатесі"
+                    }
+                    .collect { docs ->
+                      zavuchCloudDocs = docs
+                    }
+                } catch (e: CancellationException) {
+                  throw e
+                } catch (e: Exception) {
+                  zavuchError = e.localizedMessage ?: "Бұлттан оқу қатесі"
+                }
               }
               UserProfileScreen(
                 uiState = uiState,
@@ -1161,16 +1219,42 @@ fun KuikenApp(
                 onToggleLockScreenWidget = { enabled -> viewModel.setLockScreenWidgetEnabled(enabled) },
                 qmzhSubmissions = qmzhSubmissions,
                 onDeleteQmzhSubmission = { sub ->
-                  viewModel.deleteQmzhSubmission(
+                  viewModel.moveQmzhToTrash(
                     submissionId = sub.id,
                     syncedToCloud = sub.syncedToCloud,
                     canSyncCloud = signedInGoogleUser != null,
-                  )
+                  ) { res ->
+                    val msg =
+                      if (res.isSuccess) "ҚМЖ себетке салынды"
+                      else "Телефонда себетке салынды (бұлт қатесі)"
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                  }
+                },
+                onRestoreQmzhSubmission = { sub ->
+                  viewModel.restoreQmzhFromTrash(
+                    submissionId = sub.id,
+                    syncedToCloud = sub.syncedToCloud,
+                    canSyncCloud = signedInGoogleUser != null,
+                  ) { res ->
+                    val msg =
+                      if (res.isSuccess) "ҚМЖ қалпына келтірілді"
+                      else "Телефонда қалпына келтірілді (бұлт қатесі)"
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                  }
                 },
                 isZavuchAdmin = isVerifiedCloudAdmin,
                 isZavuchAccount = isZavuchAccount,
                 isZavuchUnlocked = isZavuchPanelUnlocked,
                 hasCloudZavuchAuth = isVerifiedCloudAdmin && signedInGoogleUser != null,
+                canSyncQmzhToCloud = signedInGoogleUser != null,
+                onSyncQmzhToCloud = { sub ->
+                  viewModel.uploadSingleQmzhToCloud(sub) { res ->
+                    val msg =
+                      if (res.isSuccess) "ҚМЖ бұлтқа жіберілді"
+                      else res.exceptionOrNull()?.localizedMessage ?: "Бұлтқа жіберу қатесі"
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                  }
+                },
                 onUnlockZavuchPanel = { login, password ->
                   viewModel.unlockZavuchPanel(login, password)
                 },
@@ -1195,17 +1279,34 @@ fun KuikenApp(
                   }
                 },
                 onDeleteZavuchCloudDoc = { submissionId ->
-                  viewModel.deleteCloudQmzhAsZavuch(submissionId) { res ->
+                  viewModel.trashCloudQmzhAsZavuch(submissionId) { res ->
                     if (res.isSuccess) {
                       android.widget.Toast.makeText(
                         context,
-                        "ҚМЖ базадан өшірілді",
+                        "ҚМЖ себетке салынды",
                         android.widget.Toast.LENGTH_SHORT,
                       ).show()
                     } else {
                       android.widget.Toast.makeText(
                         context,
-                        res.exceptionOrNull()?.localizedMessage ?: "Өшіру қатесі",
+                        res.exceptionOrNull()?.localizedMessage ?: "Себетке салу қатесі",
+                        android.widget.Toast.LENGTH_LONG,
+                      ).show()
+                    }
+                  }
+                },
+                onRestoreZavuchCloudDoc = { submissionId ->
+                  viewModel.restoreCloudQmzhAsZavuch(submissionId) { res ->
+                    if (res.isSuccess) {
+                      android.widget.Toast.makeText(
+                        context,
+                        "ҚМЖ қалпына келтірілді",
+                        android.widget.Toast.LENGTH_SHORT,
+                      ).show()
+                    } else {
+                      android.widget.Toast.makeText(
+                        context,
+                        res.exceptionOrNull()?.localizedMessage ?: "Қалпына келтіру қатесі",
                         android.widget.Toast.LENGTH_LONG,
                       ).show()
                     }

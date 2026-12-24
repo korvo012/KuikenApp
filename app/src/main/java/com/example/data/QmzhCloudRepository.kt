@@ -72,7 +72,11 @@ class QmzhCloudRepository(
     )
   }
 
-  suspend fun uploadSubmission(submission: QmzhSubmission): Result<Unit> {
+  suspend fun uploadSubmission(
+    submission: QmzhSubmission,
+    pdfBase64: String = "",
+    pdfFileName: String = "",
+  ): Result<Unit> {
     var docPath = COLLECTION_QMZH
     return try {
       val uid = requireUserId()
@@ -82,26 +86,33 @@ class QmzhCloudRepository(
       docPath = docRef.path
 
       val payload =
-        mapOf(
+        mutableMapOf<String, Any>(
           "userId" to uid,
           "schoolCode" to KuikenGeoDefaults.SCHOOL_CODE,
-          "ownerName" to submission.ownerName.trim().ifBlank { submission.teacherName.trim() }.take(120),
-          "teacherName" to submission.teacherName.trim().take(120),
-          "dateIso" to submission.dateIso.trim().take(32),
+          "ownerName" to submission.ownerName.trim().ifBlank { submission.teacherName.trim() }.ifBlank { "Мұғалім" }.take(120),
+          "teacherName" to submission.teacherName.trim().ifBlank { submission.ownerName.trim() }.ifBlank { "Мұғалім" }.take(120),
+          "dateIso" to submission.dateIso.trim().ifBlank { PersonalScheduleHelper.todayIso() }.take(32),
           "className" to submission.className.trim().take(40),
           "subject" to submission.subject.trim().take(80),
-          "topic" to submission.topic.trim().take(300),
-          "learningObjective" to submission.learningObjective.trim().take(1000),
-          "lessonObjective" to submission.lessonObjective.trim().take(1000),
-          "fileName" to submission.fileName.trim().take(200),
+          "topic" to submission.topic.trim().ifBlank { submission.fileName.trim() }.ifBlank { "ҚМЖ" }.take(300),
+          "learningObjective" to submission.learningObjective.trim().ifBlank { "—" }.take(1000),
+          "lessonObjective" to submission.lessonObjective.trim().ifBlank { "—" }.take(1000),
+          "fileName" to submission.fileName.trim().ifBlank { "qmzh.pdf" }.take(200),
           "mimeType" to submission.mimeType.trim().take(120),
           "fileExtension" to submission.fileExtension.trim().lowercase().take(10),
           "aiVerified" to submission.aiVerified,
           "reviewStatus" to QmzhReviewStatus.PENDING.key,
           "zavuchComment" to "",
+          "trashed" to false,
+          "trashedBy" to "",
           "createdAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp(),
         )
+      if (pdfBase64.isNotBlank() && pdfBase64.length <= 840_000) {
+        payload["pdfBase64"] = pdfBase64
+        payload["pdfFileName"] =
+          pdfFileName.trim().ifBlank { QmzhPdfExporter.buildPdfFileName(submission.fileName) }.take(200)
+      }
       docRef.set(payload).await()
       Result.success(Unit)
     } catch (e: CancellationException) {
@@ -176,7 +187,10 @@ class QmzhCloudRepository(
     }
   }
 
-  suspend fun deleteSubmission(submissionId: String): Result<Unit> {
+  suspend fun moveToTrash(
+    submissionId: String,
+    trashedBy: String,
+  ): Result<Unit> {
     var docPath = COLLECTION_QMZH
     return try {
       requireUserId()
@@ -184,12 +198,45 @@ class QmzhCloudRepository(
       require(isValidFirestoreId(safeId)) { "Invalid ҚМЖ document ID" }
       val docRef = db.collection(COLLECTION_QMZH).document(safeId)
       docPath = docRef.path
-      docRef.delete().await()
+      val safeActor = trashedBy.trim().ifBlank { "teacher" }.take(40)
+      docRef.update(
+        mapOf(
+          "trashed" to true,
+          "trashedAt" to FieldValue.serverTimestamp(),
+          "trashedBy" to safeActor,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      ).await()
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.DELETE, docPath)
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun restoreFromTrash(submissionId: String): Result<Unit> {
+    var docPath = COLLECTION_QMZH
+    return try {
+      requireUserId()
+      val safeId = submissionId.trim().take(120)
+      require(isValidFirestoreId(safeId)) { "Invalid ҚМЖ document ID" }
+      val docRef = db.collection(COLLECTION_QMZH).document(safeId)
+      docPath = docRef.path
+      docRef.update(
+        mapOf(
+          "trashed" to false,
+          "trashedAt" to null,
+          "trashedBy" to "",
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      ).await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, docPath)
       Result.failure(e)
     }
   }

@@ -34,6 +34,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
+sealed interface DocxBlock {
+  data class Paragraph(val text: String) : DocxBlock
+  data class Table(val rows: List<List<String>>) : DocxBlock
+}
+
 object QmzhDocumentVerifier {
   private const val TAG = "QmzhDocumentVerifier"
   private const val PRIMARY_TIMEOUT_MS = 25_000L
@@ -161,6 +166,37 @@ object QmzhDocumentVerifier {
     }
     return parseVerificationJson(rawJson)
   }
+
+  suspend fun extractDocumentTextForPdf(
+    filePath: String,
+    fileExtension: String,
+  ): String =
+    withContext(Dispatchers.IO) {
+      val file = File(filePath)
+      if (!file.exists() || file.length() == 0L) return@withContext ""
+      val ext = fileExtension.lowercase(Locale.ROOT)
+      runCatching {
+        val bytes = file.readBytes()
+        when (ext) {
+          "docx" -> bytes.inputStream().use { extractDocxTextFromStream(it) }
+          "doc" -> extractReadableTextFromLegacyDoc(bytes)
+          else -> ""
+        }
+      }.getOrDefault("")
+    }
+
+  suspend fun extractDocxBlocksForPdf(
+    filePath: String,
+    fileExtension: String,
+  ): List<DocxBlock> =
+    withContext(Dispatchers.IO) {
+      if (!fileExtension.equals("docx", ignoreCase = true)) return@withContext emptyList()
+      val file = File(filePath)
+      if (!file.exists() || file.length() == 0L) return@withContext emptyList()
+      runCatching {
+        file.inputStream().use { extractDocxBlocksFromStream(it) }
+      }.getOrDefault(emptyList())
+    }
 
   private suspend fun verifyPdf(
     file: File,
@@ -334,6 +370,137 @@ object QmzhDocumentVerifier {
       }
       append(bodyText.trim())
     }.trim()
+  }
+
+  internal fun extractDocxBlocksFromStream(inputStream: InputStream): List<DocxBlock> {
+    val headerBlocks = mutableListOf<Pair<String, List<DocxBlock>>>()
+    var bodyBlocks: List<DocxBlock> = emptyList()
+    ZipInputStream(inputStream).use { zis ->
+      var entry = zis.nextEntry
+      while (entry != null) {
+        val name = entry.name.lowercase(Locale.ROOT)
+        if (!entry.isDirectory && (name == "word/document.xml" || name.startsWith("word/header"))) {
+          val xml = readEntryBytesLimited(zis, 4 * 1024 * 1024).toString(Charsets.UTF_8)
+          val parsed = extractWordXmlBlocks(xml)
+          if (name == "word/document.xml") {
+            bodyBlocks = parsed
+          } else if (parsed.isNotEmpty()) {
+            headerBlocks += name to parsed
+          }
+        }
+        zis.closeEntry()
+        entry = zis.nextEntry
+      }
+    }
+    return buildList {
+      headerBlocks.sortedBy { it.first }.forEach { addAll(it.second) }
+      addAll(bodyBlocks)
+    }
+  }
+
+  internal fun extractWordXmlBlocks(xml: String): List<DocxBlock> {
+    val blocks = mutableListOf<DocxBlock>()
+    val curText = StringBuilder()
+    var inTextTag = false
+    var tableDepth = 0
+    var rowDepth = 0
+    var cellDepth = 0
+    val currentTableRows = mutableListOf<List<String>>()
+    val currentRowCells = mutableListOf<String>()
+    val currentCellText = StringBuilder()
+    var cursor = 0
+
+    fun flushParagraph() {
+      val clean = curText.toString().replace(Regex("[ \\t\\r]+"), " ").trim()
+      if (clean.isNotEmpty()) {
+        blocks += DocxBlock.Paragraph(clean)
+      }
+      curText.setLength(0)
+    }
+
+    fun appendChunk(raw: String) {
+      if (tableDepth > 0 && cellDepth > 0) {
+        currentCellText.append(raw)
+      } else if (tableDepth == 0) {
+        curText.append(raw)
+      }
+    }
+
+    for (match in WORD_TAG_REGEX.findAll(xml)) {
+      if (inTextTag && match.range.first > cursor) {
+        appendChunk(decodeXmlEntities(xml.substring(cursor, match.range.first)))
+      }
+      val isClosing = match.groupValues[1] == "/"
+      val tag = match.groupValues[2]
+      val isSelfClosing = match.groupValues[3] == "/"
+
+      when (tag) {
+        "t" -> inTextTag = !isClosing && !isSelfClosing
+        "tab" -> appendChunk(" ")
+        "br", "cr" -> appendChunk("\n")
+        "tbl" -> {
+          if (!isClosing && !isSelfClosing) {
+            if (tableDepth == 0) {
+              flushParagraph()
+              currentTableRows.clear()
+            }
+            tableDepth++
+          } else if (isClosing && tableDepth > 0) {
+            tableDepth--
+            if (tableDepth == 0 && currentTableRows.isNotEmpty()) {
+              blocks += DocxBlock.Table(currentTableRows.toList())
+              currentTableRows.clear()
+            }
+          }
+        }
+        "tr" -> {
+          if (!isClosing && !isSelfClosing && tableDepth == 1) {
+            rowDepth++
+            currentRowCells.clear()
+          } else if (isClosing && tableDepth == 1 && rowDepth > 0) {
+            rowDepth--
+            if (currentRowCells.any { it.isNotBlank() }) {
+              currentTableRows += currentRowCells.toList()
+            }
+            currentRowCells.clear()
+          }
+        }
+        "tc" -> {
+          if (!isClosing && !isSelfClosing && tableDepth == 1 && rowDepth == 1) {
+            cellDepth++
+            currentCellText.setLength(0)
+          } else if (isClosing && tableDepth == 1 && rowDepth == 1 && cellDepth > 0) {
+            cellDepth--
+            val cleanedCell =
+              currentCellText
+                .toString()
+                .lines()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .joinToString("\n")
+            currentRowCells += cleanedCell
+            currentCellText.setLength(0)
+          } else if (tableDepth > 1 && isClosing) {
+            // Preserve nested table cells cleanly inline with separator
+            currentCellText.append(" | ")
+          }
+        }
+        "p" -> {
+          if (isClosing || isSelfClosing) {
+            if (tableDepth > 0 && cellDepth > 0) {
+              if (currentCellText.isNotEmpty() && currentCellText.last() != '\n') {
+                currentCellText.append('\n')
+              }
+            } else if (tableDepth == 0) {
+              flushParagraph()
+            }
+          }
+        }
+      }
+      cursor = match.range.last + 1
+    }
+    flushParagraph()
+    return blocks
   }
 
   internal fun extractWordXmlText(xml: String): String {

@@ -2940,6 +2940,74 @@ class SchoolLogicTest {
     val folders = com.example.model.QmzhSerialization.groupByClassFolder(parsed, "Сынып көрсетілмеген")
     assertEquals(listOf("7 «А»", "10 «Б»", "Сынып көрсетілмеген"), folders.map { it.first })
   }
+
+  @Test
+  fun qmzhScheduleWindowAndPdfName_enforcePrevDay19AndFiveMinBeforeStart() {
+    assertEquals("lesson_plan.pdf", com.example.data.QmzhPdfExporter.buildPdfFileName("lesson_plan.docx"))
+    assertEquals("sabaq.pdf", com.example.data.QmzhPdfExporter.buildPdfFileName("sabaq.doc"))
+    assertEquals("qmzh_plan.pdf", com.example.data.QmzhPdfExporter.buildPdfFileName("   "))
+
+    // Lesson is on 2026-12-23 at 08:00 (480 min) -> window is [2026-12-22 19:00, 2026-12-23 07:55)
+    val baseCal = Calendar.getInstance()
+    val bounds =
+      com.example.data.QmzhScheduleWindowHelper.computeWindowBoundsMillis(
+        dateIso = "2026-12-23",
+        startTotalMinutes = 8 * 60,
+        baseCalendar = baseCal,
+      )
+    assertNotNull(bounds)
+    val (openAt, closeAt) = bounds!!
+    val openCal = Calendar.getInstance().apply { timeInMillis = openAt }
+    val closeCal = Calendar.getInstance().apply { timeInMillis = closeAt }
+    assertEquals(22, openCal.get(Calendar.DAY_OF_MONTH))
+    assertEquals(19, openCal.get(Calendar.HOUR_OF_DAY))
+    assertEquals(0, openCal.get(Calendar.MINUTE))
+    assertEquals(23, closeCal.get(Calendar.DAY_OF_MONTH))
+    assertEquals(7, closeCal.get(Calendar.HOUR_OF_DAY))
+    assertEquals(55, closeCal.get(Calendar.MINUTE))
+
+    val eval = com.example.data.QmzhScheduleWindowHelper::evaluateWindowStatus
+    assertEquals(com.example.data.QmzhWindowStatus.UPCOMING, eval(openAt - 60_000L, openAt, closeAt, null))
+    assertEquals(com.example.data.QmzhWindowStatus.OPEN, eval(openAt, openAt, closeAt, null))
+    assertEquals(com.example.data.QmzhWindowStatus.OPEN, eval(closeAt - 1_000L, openAt, closeAt, null))
+    assertEquals(com.example.data.QmzhWindowStatus.CLOSED, eval(closeAt, openAt, closeAt, null))
+
+    val sampleSub =
+      com.example.model.QmzhSubmission(
+        id = "q_win",
+        userId = "u_1",
+        ownerName = "Мұғалім",
+        teacherName = "Мұғалім",
+        dateIso = "2026-12-23",
+        className = "8 «А»",
+        subject = "Алгебра",
+        topic = "Теңдеулер",
+        learningObjective = "8.2.1.1",
+        lessonObjective = "Теңдеу шешу",
+        fileName = "alg.docx",
+        mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        fileExtension = "docx",
+        internalFilePath = "/tmp/alg.docx",
+        pdfFilePath = "/tmp/alg_view.pdf",
+        reviewStatus = com.example.model.QmzhReviewStatus.NEEDS_REVISION,
+        zavuchComment = "Мақсатты нақтылаңыз",
+        syncedToCloud = true,
+        createdAtMillis = 1L,
+        updatedAtMillis = 2L,
+      )
+    // NEEDS_REVISION allows re-upload while inside window
+    assertEquals(com.example.data.QmzhWindowStatus.OPEN, eval(openAt + 60_000L, openAt, closeAt, sampleSub))
+    // NEEDS_REVISION after window closes becomes SUBMITTED
+    assertEquals(com.example.data.QmzhWindowStatus.SUBMITTED, eval(closeAt + 60_000L, openAt, closeAt, sampleSub))
+    // APPROVED stays SUBMITTED even inside window
+    val approvedSub = sampleSub.copy(reviewStatus = com.example.model.QmzhReviewStatus.APPROVED)
+    assertEquals(com.example.data.QmzhWindowStatus.SUBMITTED, eval(openAt + 60_000L, openAt, closeAt, approvedSub))
+    // Round-trip pdfFilePath in serialization
+    val rt = com.example.model.QmzhSerialization.parseSubmissions(
+      com.example.model.QmzhSerialization.serializeSubmissions(listOf(approvedSub))
+    )
+    assertEquals("/tmp/alg_view.pdf", rt.first().pdfFilePath)
+  }
 }
 
 

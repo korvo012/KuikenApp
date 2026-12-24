@@ -379,10 +379,16 @@ service cloud.firestore {
              data.fileExtension is string && (data.fileExtension == 'pdf' || data.fileExtension == 'docx' || data.fileExtension == 'doc') &&
              data.aiVerified is bool &&
              data.reviewStatus is string && (data.reviewStatus == 'pending' || data.reviewStatus == 'approved' || data.reviewStatus == 'needs_revision') &&
-             data.zavuchComment is string && data.zavuchComment.size() <= 1000;
+             data.zavuchComment is string && data.zavuchComment.size() <= 1000 &&
+             (!('pdfBase64' in data) || (data.pdfBase64 is string && data.pdfBase64.size() <= 850000)) &&
+             (!('pdfFileName' in data) || (data.pdfFileName is string && data.pdfFileName.size() <= 200)) &&
+             (!('trashed' in data) || data.trashed is bool) &&
+             (!('trashedAt' in data) || data.trashedAt == null || (data.trashedAt is timestamp && data.trashedAt <= request.time)) &&
+             (!('trashedBy' in data) || (data.trashedBy is string && data.trashedBy.size() <= 40));
     }
 
-    // AI-verified ҚМЖ lesson plans submitted by teachers and reviewed by verified Zavuch/admin
+    // AI-verified ҚМЖ lesson plans submitted by teachers and reviewed by verified Zavuch/admin.
+    // Soft-delete only (Trash / Себет): permanent deletion is prohibited.
     match /qmzh_submissions/{submissionId} {
       allow get: if isSignedIn() &&
                     isValidId(submissionId) &&
@@ -407,18 +413,23 @@ service cloud.firestore {
                          'dateIso', 'className', 'subject', 'topic',
                          'learningObjective', 'lessonObjective', 'fileName',
                          'mimeType', 'fileExtension', 'aiVerified',
-                         'reviewStatus', 'zavuchComment', 'createdAt', 'updatedAt'
+                         'reviewStatus', 'zavuchComment', 'pdfBase64', 'pdfFileName',
+                         'trashed', 'trashedAt', 'trashedBy',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        incoming().aiVerified == true &&
                        incoming().reviewStatus == 'pending' &&
                        incoming().zavuchComment == '' &&
+                       (!('trashed' in incoming()) || incoming().trashed == false) &&
+                       (!('trashedBy' in incoming()) || incoming().trashedBy == '') &&
+                       (!('trashedAt' in incoming()) || incoming().trashedAt == null) &&
                        incoming().createdAt is timestamp &&
                        incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp &&
                        incoming().updatedAt <= request.time &&
                        isValidQmzhSubmission(incoming());
 
-      allow update: if isVerifiedAdminEmail() &&
+      allow update: if isSignedIn() &&
                        isValidId(submissionId) &&
                        isValidQmzhSubmission(incoming()) &&
                        incoming().userId == existing().userId &&
@@ -426,13 +437,19 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt is timestamp &&
                        incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'reviewStatus', 'zavuchComment', 'updatedAt'
-                       ]);
+                       (
+                         (isVerifiedAdminEmail() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'reviewStatus', 'zavuchComment', 'trashed', 'trashedAt', 'trashedBy', 'updatedAt'
+                          ])) ||
+                         (existing().userId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'trashed', 'trashedAt', 'trashedBy', 'updatedAt'
+                          ]))
+                       );
 
-      allow delete: if isSignedIn() &&
-                       isValidId(submissionId) &&
-                       (existing().userId == request.auth.uid || isVerifiedAdminEmail());
+      // Permanent delete (empty trash) is intentionally prohibited.
+      allow delete: if false;
     }
   }
 }

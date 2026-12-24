@@ -729,4 +729,96 @@ class ExampleRobolectricTest {
       val remainingSwaps = prefsRepo.personalLessonSwapsFlow.first().filter { it.userId == uid }
       assertTrue(remainingSwaps.isEmpty())
     }
+
+  @Test
+  fun `zavuch panel unlock persists across reads and clears on logout`() =
+    kotlinx.coroutines.runBlocking {
+      val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+      val prefsRepo = UserPrefsRepository(context)
+      assertFalse(prefsRepo.zavuchPanelUnlockedFlow.first())
+      prefsRepo.setZavuchPanelUnlocked(true)
+      assertTrue(prefsRepo.zavuchPanelUnlockedFlow.first())
+      prefsRepo.logoutLocal()
+      assertFalse(prefsRepo.zavuchPanelUnlockedFlow.first())
+    }
+
+  @Test
+  fun `qmzh schedule slots keep unique keys even with duplicate temp lesson entries`() =
+    kotlinx.coroutines.runBlocking {
+      val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+      val classRepo = com.example.data.ClassScheduleRepository()
+      val schoolRepo = SchoolRepository()
+      val bundle = classRepo.loadBundleFromAssets(context)
+    val teachers =
+      classRepo.buildTeacherSchedules(
+        bundle,
+        schoolRepo.firstShiftPeriods,
+        schoolRepo.secondShiftPeriods,
+      )
+    val targetTeacher = teachers.first()
+    val monday =
+      Calendar.getInstance().apply {
+        set(Calendar.YEAR, 2026)
+        set(Calendar.MONTH, Calendar.DECEMBER)
+        set(Calendar.DAY_OF_MONTH, 21) // Monday
+        set(Calendar.HOUR_OF_DAY, 20)
+        set(Calendar.MINUTE, 0)
+      }
+    val dupTemps =
+      listOf(
+        com.example.model.PersonalTempLesson(
+          id = "dup1",
+          userId = "u_t1",
+          startDateIso = "2026-12-21",
+          endDateIso = "2026-12-27",
+          dayIndex = 0,
+          lessonNumber = 1,
+          shift = 1,
+          timeRange = "08:00 – 08:40",
+          subject = "Алгебра",
+          className = "8 «А»",
+        ),
+        com.example.model.PersonalTempLesson(
+          id = "dup2",
+          userId = "u_t1",
+          startDateIso = "2026-12-21",
+          endDateIso = "2026-12-27",
+          dayIndex = 0,
+          lessonNumber = 1,
+          shift = 1,
+          timeRange = "08:00 – 08:40",
+          subject = "Геометрия",
+          className = "8 «А»",
+        ),
+      )
+    val slots =
+      com.example.data.QmzhScheduleWindowHelper.buildUpcomingSlots(
+        teacher = targetTeacher,
+        userId = "u_t1",
+        userTempLessons = dupTemps,
+        userSwaps = emptyList(),
+        allShortTermPlans = emptyList(),
+        firstShiftPeriods = schoolRepo.firstShiftPeriods,
+        secondShiftPeriods = schoolRepo.secondShiftPeriods,
+        submissions = emptyList(),
+        nowCalendar = monday,
+      )
+    assertEquals(slots.size, slots.map { it.slotKey }.toSet().size)
+    // Also verify zero crashes across all 117 real teachers
+    teachers.forEach { t ->
+      val tSlots =
+        com.example.data.QmzhScheduleWindowHelper.buildUpcomingSlots(
+          teacher = t,
+          userId = "u_${t.teacherId}",
+          userTempLessons = emptyList(),
+          userSwaps = emptyList(),
+          allShortTermPlans = emptyList(),
+          firstShiftPeriods = schoolRepo.firstShiftPeriods,
+          secondShiftPeriods = schoolRepo.secondShiftPeriods,
+          submissions = emptyList(),
+          nowCalendar = monday,
+        )
+      assertEquals(tSlots.size, tSlots.map { it.slotKey }.toSet().size)
+    }
+  }
 }
